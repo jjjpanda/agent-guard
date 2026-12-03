@@ -1,0 +1,114 @@
+import difflib
+import os
+import re
+import subprocess
+
+from .. import scanners
+from . import leak, shell
+from .config import enabled, for_path, matches, resolve, sealed_below
+from .event import Decision, Event, strongest
+from .rules import protected
+
+
+def read(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def simulate(event: Event, path: str) -> tuple[str, str]:
+    before = read(path)
+    if event.content is not None:
+        return before, event.content
+    after, spots = before, []
+    for edit in event.edits:
+        old, new = edit.get("old", ""), edit.get("new", "")
+        if not old or old not in (before if event.parallel else after):
+            return "", "\n".join(e.get("new", "") for e in event.edits)
+        if event.parallel:
+            found = [m.start() for m in re.finditer(re.escape(old), before)]
+            spots += [(start, start + len(old), new) for start in (found if edit.get("replace_all") else found[:1])]
+        else:
+            after = after.replace(old, new) if edit.get("replace_all") else after.replace(old, new, 1)
+    for start, end, new in sorted(spots, reverse=True):
+        after = after[:start] + new + after[end:]
+    return before, after
+
+
+def changed_lines(before: str, after: str) -> set[int]:
+    matcher = difflib.SequenceMatcher(None, before.splitlines(), after.splitlines(), autojunk=False)
+    return {j + 1 for tag, _, _, j1, j2 in matcher.get_opcodes() if tag in ("replace", "insert") for j in range(j1, j2)}
+
+
+def ignored(path: str, root) -> bool:
+    try:
+        return subprocess.run(["git", "-C", str(root), "check-ignore", "-q", path], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def check_comments(path: str, after: str, lines: set[int]) -> Decision:
+    if scanners.scanner(path) is None:
+        if scanners.exempt(path) or not lines:
+            return Decision()
+        label = scanners.kind(path) or os.path.basename(path)
+        return Decision(warnings=[f"agent-guard: no comment scanner for {label}, edit not checked"])
+    hits = [c for c in scanners.comments(path, after) if lines & set(range(c.start, c.end + 1))]
+    if not hits:
+        return Decision()
+    shown = "; ".join(f"line {c.start}: {c.text.strip().splitlines()[0][:60]}" for c in hits[:5])
+    return Decision("deny", f"agent-guard: comments are banned in {path} ({shown}). Remove them; code must be self-explanatory.")
+
+
+def check_leaks(path: str, after: str, lines: set[int], cfg: dict, event: Event) -> Decision:
+    if cfg["root"] is None:
+        return Decision()
+    added = "\n".join(line for k, line in enumerate(after.splitlines(), 1) if k in lines)
+    found = leak.scan(added, leak.patterns(cfg, leak.identity(cfg["root"], event.session_id)))
+    if not found or ignored(path, cfg["root"]):
+        return Decision()
+    return Decision("deny", f"agent-guard: {path} would leak personal or private data: {', '.join(found)}.")
+
+
+def check_file(event: Event) -> Decision:
+    path = resolve(event.path, event.cwd)
+    cfg = for_path(path)
+    if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
+        return Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
+    if event.tool == "read":
+        return Decision()
+    if enabled(cfg, "protected") and protected(path, cfg):
+        return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
+    before, after = simulate(event, path)
+    lines = changed_lines(before, after)
+    checks = []
+    if enabled(cfg, "comments"):
+        checks.append(check_comments(path, after, lines))
+    if enabled(cfg, "leak"):
+        checks.append(check_leaks(path, after, lines, cfg, event))
+    return strongest(checks)
+
+
+def check_read(event: Event) -> Decision:
+    base = event.path or event.cwd
+    paths = [base] + [os.path.join(base, p) for p in event.patterns]
+    decisions = [check_file(Event("read", path=p, cwd=event.cwd)) for p in paths]
+    root = resolve(base, event.cwd)
+    cfg = for_path(root)
+    sealed = sealed_below(root, cfg["firewall"]) if enabled(cfg, "firewall") else []
+    if sealed:
+        decisions.append(Decision("ask", f"agent-guard: search of {root} reaches firewalled path(s) {', '.join(sealed)}; "
+                                         "confirm it skips them."))
+    return strongest(decisions)
+
+
+def decide(event: Event) -> Decision:
+    if event.tool == "bash":
+        return strongest(shell.check(event.command, event.cwd))
+    if event.tool in ("edit", "write"):
+        return check_file(event)
+    if event.tool == "read":
+        return check_read(event)
+    return Decision()

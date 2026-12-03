@@ -1,0 +1,9 @@
+{"layout":"ignored","description":"Git-ignored edits skip leak scan and do not dirty the repo; tracked leak is still denied"}
+{"step":"pre","tool":"write","path":"ignored_dir/scratch.txt","content":"SIMLEAK\n","expect":"allow"}
+{"step":"fs","write":"ignored_dir/scratch.txt","content":"SIMLEAK\n"}
+{"step":"post","tool":"write","path":"ignored_dir/scratch.txt"}
+{"step":"pre","tool":"write","path":"ignored.py","content":"x = 2\n","expect":"allow"}
+{"step":"fs","write":"ignored.py","content":"x = 2\n"}
+{"step":"post","tool":"write","path":"ignored.py"}
+{"step":"stop","expect":"allow"}
+{"step":"pre","tool":"write","path":"tracked.py","content":"x = 'SIMLEAK'\n","expect":"deny"}

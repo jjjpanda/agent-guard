@@ -1,0 +1,9 @@
+disable = []
+protected = ["docs/spec.md"]
+firewall = ["data/sealed"]
+leak_patterns = ["\\bACME\\b"]
+leak_patterns_file = ".agents/leaks.local"
+test_command = "python -m pytest -q"
+max_file_lines = 800
+max_block_lines = 150
+plugins = []

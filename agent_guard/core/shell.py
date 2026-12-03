@@ -1,0 +1,97 @@
+import os
+import re
+
+from .. import scanners
+from .config import enabled, for_path, matches, resolve, sealed_below
+from .event import Decision
+from .rules import protected
+
+WRITERS = {"set-content", "add-content", "out-file", "tee-object", "tee", "sc", "ac"}
+DOTNET_WRITER = re.compile(r"\b(?:writealltext|appendalltext|writealllines|appendalllines|writeallbytes)\b", re.I)
+IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compile(r"^-[A-Za-z]*i")}
+REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?<![-=<])\d?>[>|]?(?!&)\s*(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)")
+NULL_TARGETS = {"/dev/null", "nul", "$null"}
+MUTATORS = {"new-item", "copy-item", "move-item", "rename-item", "remove-item", "cp", "mv", "rm", "rmdir", "del", "erase",
+            "copy", "move", "ren", "touch", "ni", "cpi", "mi", "rni", "ri"}
+COPIERS = {"cp", "copy", "copy-item", "cpi"}
+GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
+CHDIR = {"cd", "chdir", "set-location", "sl", "pushd", "push-location"}
+TOKEN = re.compile(r'"([^"]+)"|\'([^\']+)\'|([^\s"\'<>|;&(),]+)')
+SEGMENTS = re.compile(r";|&&|\|\||\n")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+LISTING = {"ls", "dir", "gci", "get-childitem", "test-path", "wc", "measure", "measure-object"}
+
+
+def tokens(text: str) -> list[str]:
+    return [next(g for g in groups if g) for groups in TOKEN.findall(text)]
+
+
+def command(stage: str) -> tuple[str, list[str]]:
+    words = tokens(stage)
+    while words and ASSIGNMENT.match(words[0]):
+        words.pop(0)
+    if not words:
+        return "", []
+    return os.path.basename(words[0]).lower().removesuffix(".exe"), words[1:]
+
+
+def operands(args: list[str]) -> list[str]:
+    return [a for a in args if not a.startswith("-")]
+
+
+def write_targets(stage: str) -> list[str]:
+    name, args = command(stage)
+    if name in COPIERS:
+        return operands(args)[-1:]
+    if name in WRITERS or name in MUTATORS or DOTNET_WRITER.search(stage):
+        return args
+    if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
+        return args
+    if name == "git" and args[:1] and args[0].lower() in GIT_MUTATORS:
+        return args[1:]
+    return []
+
+
+def listing_only(segment: str) -> bool:
+    return all(command(stage)[0] in LISTING for stage in segment.split("|"))
+
+
+def is_code(path: str) -> bool:
+    return scanners.scanner(path) is not None
+
+
+def check_segment(segment: str, cwd: str):
+    targets = {resolve(t, cwd) for t in REDIRECT.findall(segment) if t and t.strip("\"'").lower() not in NULL_TARGETS}
+    for stage in segment.split("|"):
+        targets |= {resolve(t, cwd) for t in write_targets(stage)}
+    configs = {}
+    for token in tokens(segment):
+        path = resolve(token, cwd)
+        if token.startswith("-") and path not in targets:
+            continue
+        directory = path if os.path.isdir(path) else os.path.dirname(path)
+        if directory not in configs:
+            configs[directory] = for_path(path)
+        cfg = configs[directory]
+        if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
+            if listing_only(segment) and not targets:
+                yield Decision("ask", f"agent-guard: shell listing of firewalled path {path}; confirm it only lists.")
+            else:
+                yield Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
+        elif path in targets and enabled(cfg, "firewall") and sealed_below(path, cfg["firewall"]):
+            yield Decision("deny", f"agent-guard: {path} contains firewalled path(s); mutation blocked.")
+        elif path in targets and enabled(cfg, "protected") and protected(path, cfg):
+            yield Decision("force_ask", f"agent-guard: shell write to protected file {path}; manual review required.")
+        elif path in targets and is_code(path) and enabled(cfg, "shell_write"):
+            yield Decision("ask", f"agent-guard: shell write to {path} skips the comment and leak checks; use the edit tool.")
+
+
+def check(command_line: str, cwd: str):
+    decisions = []
+    for segment in SEGMENTS.split(command_line or ""):
+        decisions += check_segment(segment, cwd)
+        name, args = command(segment)
+        dirs = [a for a in operands(args) if a.lower() != "/d"]
+        if name in CHDIR and dirs:
+            cwd = resolve(dirs[-1], cwd)
+    return decisions

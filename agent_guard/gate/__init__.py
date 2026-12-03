@@ -1,0 +1,77 @@
+import argparse
+import importlib
+import sys
+import time
+from pathlib import Path
+
+from ..core import leak, loop
+from ..core.config import enabled, load
+from . import checks, files, tools
+from .install import install
+
+
+def parse(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="agent-guard gate")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--changed", action="store_true", help="check only lines changed since HEAD, plus untracked files")
+    scope.add_argument("--staged", action="store_true", help="check only staged lines (pre-commit)")
+    parser.add_argument("--run-tests", action="store_true", help="also run the project tests")
+    parser.add_argument("--install-hooks", action="store_true", help="write pre-commit and pre-push hooks into this repo")
+    parser.add_argument("--repo", default=".", help="repo path (default: cwd)")
+    parser.add_argument("--dirty", metavar="SESSION", help="gate every repo this session edited and did not verify (ignores --repo)")
+    return parser.parse_args(argv)
+
+
+def check(root: Path, cfg: dict, mode: str, with_tests: bool) -> tuple[list[str], list[str]]:
+    errors, warnings = [], []
+    changed = files.collect(root, mode)
+    regexes = leak.patterns(cfg, leak.identity(root))
+    for rel, lines in sorted(changed.items()):
+        text = files.content(root, rel, mode == "staged")
+        if text is not None:
+            errors += checks.run(rel, text, lines, cfg, regexes)
+    if enabled(cfg, "tools"):
+        found, warned = tools.run_tools(root, [r for r, lines in changed.items() if lines is None or lines])
+        errors, warnings = errors + found, warnings + warned
+    for name in cfg["plugins"]:
+        try:
+            found, warned = importlib.import_module(f"agent_guard.plugins.{name}").check(root, cfg)
+            errors, warnings = errors + found, warnings + warned
+        except ModuleNotFoundError:
+            errors.append(f"unknown plugin: {name}")
+    if with_tests and enabled(cfg, "tests") and not errors:
+        found, warned = tools.run_tests(root, cfg)
+        errors, warnings = errors + found, warnings + warned
+    return errors, warnings
+
+
+def main(argv: list[str]) -> int:
+    args = parse(argv)
+    paths = [args.repo] if args.dirty is None else loop.dirty(args.dirty)
+    if not paths:
+        print("agent-guard gate: no unverified repos in this session")
+        return 0
+    return max([gate(path, args) for path in paths])
+
+
+def gate(path: str, args: argparse.Namespace) -> int:
+    root = files.toplevel(Path(path).resolve())
+    if root is None:
+        print(f"agent-guard: {path} is not inside a git repo", file=sys.stderr)
+        return 2
+    if args.install_hooks:
+        return install(root)
+    started = time.time()
+    mode = "staged" if args.staged else "changed" if args.changed else "all"
+    errors, warnings = check(root, load(root), mode, args.run_tests)
+    for warning in warnings:
+        print(f"[WARN] {warning}")
+    for error in errors:
+        print(f"[FAIL] {error}")
+    if errors:
+        print(f"agent-guard gate: FAIL ({len(errors)} problem(s)) in {root}")
+        return 1
+    if args.run_tests and mode != "staged":
+        loop.record_pass(root, started)
+    print(f"agent-guard gate: PASS in {root}")
+    return 0

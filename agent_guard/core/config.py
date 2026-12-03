@@ -1,0 +1,91 @@
+import fnmatch
+import os
+import re
+import tomllib
+from pathlib import Path
+
+GUARD_ROOT = Path(__file__).resolve().parents[2]
+STATE_DIR = Path(os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp") / "agent-guard"
+CONFIG = Path(".agents") / "guard.toml"
+DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
+DEFAULTS = {
+    "disable": [],
+    "protected": [],
+    "firewall": [],
+    "leak_patterns": [],
+    "leak_patterns_file": "",
+    "test_command": "",
+    "plugins": [],
+    "max_file_lines": 800,
+    "max_block_lines": 150,
+}
+MERGED = ("protected", "firewall")
+
+
+def resolve(path: str, cwd: str) -> str:
+    path = os.path.expanduser(path.strip().strip("\"'"))
+    if os.name == "nt":
+        path = DRIVE.sub(r"\1:", path)
+    return os.path.realpath(os.path.join(cwd or os.getcwd(), path))
+
+
+def under(path, root) -> bool:
+    key, base = os.path.normcase(os.path.normpath(path)), os.path.normcase(os.path.normpath(root))
+    return key == base or key.startswith(base.rstrip(os.sep) + os.sep)
+
+
+def same(a, b) -> bool:
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def repo_root(path: str) -> Path | None:
+    start = Path(path)
+    return next((d for d in (start, *start.parents) if (d / ".git").exists()), None)
+
+
+def load(root: Path | None) -> dict:
+    cfg = dict(DEFAULTS, root=root)
+    for base in reversed((root, *root.parents) if root else ()):
+        if not (base / CONFIG).is_file():
+            continue
+        data = tomllib.loads((base / CONFIG).read_text(encoding="utf-8"))
+        for key in MERGED:
+            data[key] = cfg[key] + [(base, pattern) for pattern in data.get(key, [])]
+        if data.get("leak_patterns_file"):
+            data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
+        cfg.update(data)
+    return cfg
+
+
+def for_path(path: str) -> dict:
+    return load(repo_root(path))
+
+
+def enabled(cfg: dict, check: str) -> bool:
+    return not {check, "all"} & set(cfg["disable"])
+
+
+def relative(path: str, root: Path | None) -> str | None:
+    if root is None or not under(path, root):
+        return None
+    try:
+        return os.path.relpath(path, root).replace(os.sep, "/")
+    except ValueError:
+        return None
+
+
+def sealed_below(path: str, patterns: list[tuple[Path, str]]) -> list[str]:
+    found = (os.path.normpath(os.path.join(base, pattern.strip("/\\"))) for base, pattern in patterns)
+    return [entry for entry in found if under(entry, path)]
+
+
+def matches(path: str, patterns: list[tuple[Path, str]]) -> bool:
+    fold = str.lower if os.name == "nt" else str
+    for base, pattern in patterns:
+        rel = relative(path, base)
+        if rel is None:
+            continue
+        rel, pattern = fold(rel), fold(pattern.replace("\\", "/").strip("/"))
+        if rel == pattern or rel.startswith(pattern + "/") or fnmatch.fnmatch(rel, pattern):
+            return True
+    return False

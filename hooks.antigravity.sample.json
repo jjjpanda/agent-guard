@@ -1,0 +1,18 @@
+{
+  "agent-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "^(edit_file|replace_file_content|write_file|write_to_file|run_command|read_file|view_file|list_dir|grep_search|find_by_name)$",
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py antigravity", "timeout": 15}]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(edit_file|replace_file_content|write_file|write_to_file)$",
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py antigravity", "timeout": 15}]
+      }
+    ],
+    "Stop": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py antigravity", "timeout": 30}],
+    "PreInvocation": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py antigravity", "timeout": 10}]
+  }
+}

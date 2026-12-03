@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|Bash|Read|Glob|Grep",
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py claude", "timeout": 15}]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|Bash|Read|Glob|Grep",
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py claude", "timeout": 15}]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py claude", "timeout": 10}]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py claude", "timeout": 30}]
+      }
+    ]
+  }
+}

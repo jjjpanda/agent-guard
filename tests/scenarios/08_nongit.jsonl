@@ -1,0 +1,6 @@
+{"layout":"nongit","description":"Non-git folder: clean edits are allowed and not recorded, Stop allows, comment ban still applies"}
+{"step":"pre","tool":"edit","path":"note.py","edits":[{"old":"x = 1","new":"x = 2"}],"expect":"allow"}
+{"step":"fs","write":"note.py","content":"x = 2\n"}
+{"step":"post","tool":"edit","path":"note.py"}
+{"step":"stop","expect":"allow"}
+{"step":"pre","tool":"edit","path":"note.py","edits":[{"old":"x = 2","new":"x = 2  # c"}],"expect":"deny"}

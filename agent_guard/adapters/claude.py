@@ -1,0 +1,90 @@
+import json
+import sys
+
+from ..core import brevity, guard, loop
+from ..core.event import Decision, Event
+from ..core.rules import MANUAL_ONLY
+
+TOOLS = {"Write": "write", "Edit": "edit", "MultiEdit": "edit", "Bash": "bash", "Read": "read", "Glob": "read", "Grep": "read"}
+PATTERN_KEY = {"Glob": "pattern", "Grep": "glob"}
+
+
+def to_event(payload: dict) -> Event | None:
+    name = payload["tool_name"] if payload.get("hook_event_name") in ("PreToolUse", "PostToolUse") else ""
+    data = payload.get("tool_input") or {}
+    tool = TOOLS.get(name)
+    if tool is None and name:
+        return None
+    pattern = data.get(PATTERN_KEY.get(name, ""))
+    edits = data.get("edits") or ([data] if name == "Edit" else [])
+    return Event(
+        tool=tool or "",
+        path=data.get("file_path") or data.get("path") or "",
+        edits=[{"old": e.get("old_string", ""), "new": e.get("new_string", ""), "replace_all": bool(e.get("replace_all"))} for e in edits],
+        content=data.get("content", "") if name == "Write" else None,
+        command=data.get("command", ""),
+        patterns=[pattern] if isinstance(pattern, str) else [],
+        cwd=payload.get("cwd", ""),
+        session_id=payload.get("session_id", ""),
+        stop_retry=bool(payload.get("stop_hook_active")),
+    )
+
+
+def pre_output(decision: Decision) -> dict:
+    specific = {"hookEventName": "PreToolUse"}
+    if decision.action != "allow":
+        specific["permissionDecision"] = "deny" if decision.action == "deny" else "ask"
+        specific["permissionDecisionReason"] = decision.reason
+    out = {}
+    if decision.warnings:
+        specific["additionalContext"] = "\n".join(decision.warnings)
+        out["systemMessage"] = "\n".join(decision.warnings)
+    if len(specific) > 1:
+        out["hookSpecificOutput"] = specific
+    return out
+
+
+def context(event_name: str, cwd: str) -> dict:
+    text = brevity.prompt(cwd)
+    return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}} if text else {}
+
+
+def handle(payload: dict) -> dict:
+    event_name = payload["hook_event_name"]
+    event = to_event(payload)
+    if event_name == "PreToolUse":
+        if event is None:
+            return {}
+        decision = guard.decide(event)
+        if decision.action == "force_ask" and payload.get("permission_mode", "default") != "default":
+            decision = Decision("deny", f"{MANUAL_ONLY} {decision.reason}", decision.warnings)
+        return pre_output(decision)
+    if event_name == "PostToolUse":
+        if event:
+            loop.record_edit(event)
+        return context(event_name, payload.get("cwd", ""))
+    if event_name == "UserPromptSubmit":
+        return context(event_name, payload.get("cwd", ""))
+    if event_name == "Stop":
+        decision = loop.stop(event)
+        return {"decision": "block", "reason": decision.reason} if decision.action != "allow" else {}
+    return {}
+
+
+def main() -> int:
+    payload = None
+    try:
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
+        if not isinstance(payload, dict):
+            raise ValueError("payload is not an object")
+        out = handle(payload)
+    except Exception as error:
+        reason = f"agent-guard: hook failed ({type(error).__name__}: {error}); manual review required."
+        fields = payload if isinstance(payload, dict) else {}
+        event_name = fields.get("hook_event_name")
+        if event_name == "Stop":
+            out = {} if fields.get("stop_hook_active") else {"decision": "block", "reason": reason}
+        else:
+            out = {} if event_name in ("PostToolUse", "UserPromptSubmit") else pre_output(Decision("ask", reason))
+    sys.stdout.write(json.dumps(out) if out else "")
+    return 0

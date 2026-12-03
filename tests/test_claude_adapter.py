@@ -1,0 +1,111 @@
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from agent_guard.adapters import claude
+from agent_guard.core import brevity
+from agent_guard.core.rules import MANUAL_ONLY
+
+from .helpers import RepoCase
+
+ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
+SAMPLE = ENTRY.parent / "hooks.sample.json"
+
+
+def run_hook(stdin: bytes) -> dict:
+    out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "claude"], input=stdin, capture_output=True, timeout=30)
+    return json.loads(out.stdout) if out.stdout.strip() else {}
+
+
+def pre(payload: dict) -> dict:
+    return payload | {"hook_event_name": "PreToolUse", "session_id": "s1"}
+
+
+class AdapterTest(RepoCase):
+    def test_edit_payload_denied(self):
+        self.write("a.py", "x = 1\n")
+        payload = pre({"tool_name": "Edit", "cwd": str(self.repo),
+                       "tool_input": {"file_path": "a.py", "old_string": "x = 1", "new_string": "x = 1  # c"}})
+        specific = claude.handle(payload)["hookSpecificOutput"]
+        self.assertEqual(specific["permissionDecision"], "deny")
+
+    def test_multiedit_payload(self):
+        self.write("a.py", "x = 1\n")
+        payload = pre({"tool_name": "MultiEdit", "cwd": str(self.repo), "tool_input": {
+            "file_path": str(self.repo / "a.py"), "edits": [{"old_string": "x = 1", "new_string": '"""d"""\nx = 1'}]}})
+        self.assertEqual(claude.handle(payload)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_allow_emits_nothing(self):
+        payload = pre({"tool_name": "Write", "cwd": str(self.repo), "tool_input": {"file_path": "a.py", "content": "x = 1\n"}})
+        self.assertEqual(claude.handle(payload), {})
+
+    def test_force_ask_maps_to_ask_only_in_default_mode(self):
+        payload = pre({"tool_name": "Write", "cwd": str(self.repo), "tool_input": {"file_path": "AGENTS.md", "content": "x"}})
+        expected = {"default": "ask", None: "ask", "auto": "deny", "acceptEdits": "deny", "bypassPermissions": "deny", "plan": "deny"}
+        for mode, action in expected.items():
+            specific = claude.handle(payload | ({"permission_mode": mode} if mode else {}))["hookSpecificOutput"]
+            self.assertEqual(specific["permissionDecision"], action, mode)
+            if action == "deny":
+                self.assertTrue(specific["permissionDecisionReason"].startswith(MANUAL_ONLY))
+
+    def test_plain_ask_stays_ask_in_auto_mode(self):
+        payload = pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": "echo x > a.py"}, "permission_mode": "auto"})
+        self.assertEqual(claude.handle(payload)["hookSpecificOutput"]["permissionDecision"], "ask")
+
+    def test_warning_goes_to_additional_context(self):
+        payload = pre({"tool_name": "Write", "cwd": str(self.repo), "tool_input": {"file_path": "a.rb", "content": "x\n"}})
+        out = claude.handle(payload)
+        self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
+        self.assertIn(".rb", out["hookSpecificOutput"]["additionalContext"])
+
+    def test_read_tools(self):
+        self.write(".agents/guard.toml", 'firewall = ["secret"]\n')
+        for name, data in (("Read", {"file_path": "secret/a"}), ("Glob", {"pattern": "secret/*"}),
+                           ("Grep", {"pattern": "x", "path": "secret"})):
+            out = claude.handle(pre({"tool_name": name, "cwd": str(self.repo), "tool_input": data}))
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny", name)
+
+    def test_unknown_tool_ignored(self):
+        self.assertEqual(claude.handle(pre({"tool_name": "WebFetch", "tool_input": {}})), {})
+
+    def test_brevity_context(self):
+        for event in ("UserPromptSubmit", "PostToolUse"):
+            payload = {"hook_event_name": event, "session_id": "s1", "cwd": str(self.repo), "tool_name": "Write",
+                       "tool_input": {"file_path": "a.py", "content": "x = 1\n"}}
+            expected = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": brevity.PROMPT}}
+            self.assertEqual(claude.handle(payload), expected, event)
+            self.write(".agents/guard.toml", 'disable = ["brevity"]\n')
+            self.assertEqual(claude.handle(payload), {}, event)
+            (self.repo / ".agents" / "guard.toml").unlink()
+
+
+class WiringTest(unittest.TestCase):
+    def test_sample_hooks(self):
+        spec = json.loads(SAMPLE.read_text(encoding="utf-8"))["hooks"]
+        self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop"})
+        for event in ("PreToolUse", "PostToolUse"):
+            self.assertEqual(set(spec[event][0]["matcher"].split("|")), set(claude.TOOLS), event)
+
+
+class FailSafeTest(RepoCase):
+    def test_malformed_payloads_ask(self):
+        for stdin in (b"not json", b"[1]", b'{"hook_event_name": "PreToolUse"}', b""):
+            out = run_hook(stdin)
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask", stdin)
+
+    def test_internal_error_asks(self):
+        payload = pre({"tool_name": "Edit", "cwd": str(self.repo), "tool_input": {"file_path": "a.py", "edits": "bad"}})
+        out = run_hook(json.dumps(payload).encode())
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+
+    def test_post_error_is_silent(self):
+        payload = {"hook_event_name": "PostToolUse", "tool_name": "Edit", "cwd": str(self.repo),
+                   "tool_input": {"file_path": "a.py", "edits": "bad"}}
+        self.assertEqual(run_hook(json.dumps(payload).encode()), {})
+
+    def test_end_to_end_deny(self):
+        payload = pre({"tool_name": "Write", "cwd": str(self.repo), "tool_input": {"file_path": "a.c", "content": "int a; // x\n"}})
+        out = run_hook(json.dumps(payload).encode())
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")

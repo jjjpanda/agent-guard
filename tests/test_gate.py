@@ -1,0 +1,146 @@
+import contextlib
+import io
+from unittest import mock
+
+from agent_guard.core import loop
+from agent_guard.gate import files, main, tools
+
+from .helpers import IDENTITY, RepoCase
+
+
+class GateTest(RepoCase):
+    def gate(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main([*args, "--repo", str(self.repo)])
+        return code, out.getvalue()
+
+    def test_changed_ignores_legacy_comments(self):
+        self.write("a.py", "# legacy\nx = 1\n")
+        self.commit()
+        self.write("a.py", "# legacy\nx = 2\n")
+        self.assertEqual(self.gate("--changed")[0], 0)
+        self.assertEqual(self.gate()[0], 1)
+
+    def test_changed_flags_new_comment_ratchet_and_leak(self):
+        self.write("a.py", "x = 1\n")
+        self.commit()
+        self.write("a.py", f"x = 1  # new\nbreakpoint()\ny = '{IDENTITY['email']}'\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        for needle in ("comment is banned", "debug leftover", "leaks"):
+            self.assertIn(needle, out)
+
+    def test_ratchet_ignores_strings(self):
+        self.write("a.py", "MARKERS = ('TODO', 'debugger;')\n")
+        self.assertEqual(self.gate("--changed")[0], 0)
+
+    def test_length_ratchet_and_test_exemption(self):
+        self.write(".agents/guard.toml", "max_file_lines = 3\n")
+        self.write("a.py", "a = 1\nb = 2\nc = 3\nd = 4\n")
+        self.write("tests/test_a.py", "a = 1\nb = 2\nc = 3\nd = 4\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("a.py: 4 lines", out)
+        self.assertNotIn("test_a.py", out)
+
+    def test_length_ratchet_spares_legacy(self):
+        self.write(".agents/guard.toml", "max_file_lines = 3\nmax_block_lines = 2\n")
+        legacy = "def f():\n    a = 1\n    b = 2\n    return a + b\n\n\nx = 1\n"
+        self.write("a.py", legacy)
+        self.commit()
+        self.write("a.py", legacy.replace("x = 1", "x = 2"))
+        for args in (("--changed",), ("--staged",)):
+            self.git("add", "a.py")
+            self.assertEqual(self.gate(*args)[0], 0, args)
+        self.write("a.py", legacy.replace("a = 1", "a = 2"))
+        self.git("add", "a.py")
+        for args in (("--changed",), ("--staged",)):
+            code, out = self.gate(*args)
+            self.assertEqual(code, 1, args)
+            self.assertIn("a.py:1: block is 4 lines", out)
+            self.assertNotIn("a.py: 7 lines", out)
+
+    def test_length_ratchet_new_staged_file(self):
+        self.write(".agents/guard.toml", "max_file_lines = 3\n")
+        self.commit()
+        self.write("b.py", "a = 1\nb = 2\nc = 3\nd = 4\n")
+        self.git("add", "b.py")
+        for args in (("--changed",), ("--staged",)):
+            code, out = self.gate(*args)
+            self.assertEqual(code, 1, args)
+            self.assertIn("b.py: 4 lines", out)
+
+    def test_staged(self):
+        self.write("a.py", "x = 1\n")
+        self.commit()
+        self.write("a.py", "x = 1  # staged\n")
+        self.git("add", "a.py")
+        self.write("a.py", "x = 1\n")
+        self.assertEqual(self.gate("--staged")[0], 1)
+
+    def test_run_tests_pass_records_stamp(self):
+        self.write(".agents/guard.toml", 'test_command = "python -c \\"raise SystemExit(0)\\""\n')
+        self.assertEqual(self.gate("--changed", "--run-tests")[0], 0)
+        self.assertGreater(loop.last_pass(self.repo), 0)
+
+    def test_failing_tests_do_not_record(self):
+        self.write(".agents/guard.toml", 'test_command = "python -c \\"raise SystemExit(3)\\""\n')
+        self.assertEqual(self.gate("--changed", "--run-tests")[0], 1)
+        self.assertEqual(loop.last_pass(self.repo), 0.0)
+
+    def test_no_tests_passes_with_warning(self):
+        code, out = self.gate("--changed", "--run-tests")
+        self.assertEqual(code, 0)
+        self.assertIn("no test command found", out)
+
+    def test_explicit_test_command_must_run(self):
+        self.write(".agents/guard.toml", 'test_command = "no-such-runner-xyz --all"\n')
+        code, out = self.gate("--changed", "--run-tests")
+        self.assertEqual(code, 1)
+        self.assertIn("cannot run", out)
+        self.assertEqual(loop.last_pass(self.repo), 0.0)
+
+    def test_runner_probing(self):
+        self.write("run.sh", "exit 0\n")
+        self.assertIsNotNone(tools.runnable(self.repo, "FOO=1 python -c x"))
+        self.assertIsNotNone(tools.runnable(self.repo, "./run.sh --x"))
+        self.assertIsNone(tools.runnable(self.repo, "./missing.sh"))
+        self.assertIsNone(tools.runnable(self.repo, '"C:/no such/x.exe" -q'))
+        with mock.patch("shutil.which", side_effect=lambda name, **_: name if name == "python3" else None):
+            self.assertEqual(tools.runnable(self.repo, "python -m pytest"), "python3 -m pytest")
+
+    def test_rust_edition(self):
+        self.assertEqual(tools.rust_edition(self.repo), [])
+        self.write("Cargo.toml", '[package]\nname = "x"\nedition = "2018"\n')
+        self.assertEqual(tools.rust_edition(self.repo), ["--edition", "2018"])
+
+    def test_diff_body_cannot_hijack_header(self):
+        diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -0,0 +1,2 @@\n+x = 1\n+++ evil\n@@ -9,0 +10 @@\n+y\n"
+        self.assertEqual(files.parse_diff(diff), {"a.py": {1, 2, 10}})
+
+    def test_noprefix_config_ignored(self):
+        self.write("a.py", "x = 1\n")
+        self.commit()
+        self.git("config", "diff.noprefix", "true")
+        self.write("a.py", "x = 1  # new\n")
+        self.assertEqual(files.collect(self.repo, "changed"), {"a.py": {1}})
+
+    def test_install_hooks_chains_existing(self):
+        hooks = self.repo / ".git" / "hooks"
+        hooks.mkdir(exist_ok=True)
+        (hooks / "pre-commit").write_text("#!/bin/sh\nexit 0\n")
+        self.assertEqual(self.gate("--install-hooks")[0], 0)
+        self.assertTrue((hooks / "pre-commit.local").is_file())
+        self.assertIn("gate --staged", (hooks / "pre-commit").read_text())
+        self.assertIn("gate --run-tests", (hooks / "pre-push").read_text())
+        self.assertEqual(self.gate("--install-hooks")[0], 0)
+        self.assertIn("exit 0", (hooks / "pre-commit.local").read_text())
+
+    def test_plugins(self):
+        self.write(".agents/guard.toml", 'plugins = ["stale_binary", "no_such_plugin"]\n[stale_binary]\n"bin/app" = ["src/*.c"]\n')
+        self.write("src/a.c", "int a;\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("binary missing", out)
+        self.assertIn("unknown plugin: no_such_plugin", out)

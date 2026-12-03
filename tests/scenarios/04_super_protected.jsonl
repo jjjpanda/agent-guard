@@ -1,0 +1,11 @@
+{"layout":"super","description":"Built-in protected files and merged root/child protected patterns force_ask inside children"}
+{"step":"pre","tool":"write","cwd":"child-a","path":"AGENTS.md","content":"x\n","expect":"force_ask"}
+{"step":"pre","tool":"edit","cwd":"child-a","path":"AGENTS.md","edits":[{"old":"# Child A rules","new":"x"}],"expect":"force_ask"}
+{"step":"pre","tool":"write","cwd":"child-a","path":".claude/settings.local.json","content":"{}\n","expect":"force_ask"}
+{"step":"pre","tool":"write","cwd":"child-a","path":".agents/hooks.json","content":"{}\n","expect":"force_ask"}
+{"step":"pre","tool":"write","cwd":"child-a","path":".agents/guard.toml","content":"disable = []\n","expect":"force_ask"}
+{"step":"pre","tool":"edit","cwd":"child-a","path":"docs/spec.md","edits":[{"old":"spec","new":"changed"}],"expect":"force_ask"}
+{"step":"pre","tool":"edit","cwd":"child-a","path":"local_rules.md","edits":[{"old":"local","new":"changed"}],"expect":"force_ask"}
+{"step":"pre","tool":"write","cwd":"child-b","path":".agents/guard.toml","content":"disable = []\n","expect":"force_ask"}
+{"step":"pre","tool":"edit","cwd":"child-b","path":"docs/spec.md","edits":[{"old":"spec","new":"changed"}],"expect":"force_ask"}
+{"step":"pre","tool":"edit","cwd":"child-b","path":"extra.md","edits":[{"old":"extra","new":"changed"}],"expect":"force_ask"}

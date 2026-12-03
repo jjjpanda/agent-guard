@@ -1,0 +1,5 @@
+{"layout":"single","description":"Comment ban checks only edited lines; legacy comments outside the edit are allowed"}
+{"step":"pre","tool":"edit","path":"legacy.py","edits":[{"old":"y = 2","new":"y = 3"}],"expect":"allow"}
+{"step":"pre","tool":"edit","path":"legacy.py","edits":[{"old":"y = 2","new":"y = 3  # new"}],"expect":"deny"}
+{"step":"pre","tool":"write","path":"legacy.py","content":"# legacy comment\nx = 1\ny = 3\n","expect":"allow"}
+{"step":"pre","tool":"write","path":"legacy.py","content":"# legacy comment\nx = 1\ny = 3  # added\n","expect":"deny"}
