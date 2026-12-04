@@ -117,16 +117,18 @@ class AdapterTest(RepoCase):
         invocation = {"hookEventName": "PreInvocation", "conversationId": "c1"}
         out = antigravity.handle(invocation)
         self.assertIn(".rb", out["injectSteps"][0]["systemMessage"]["systemMessage"])
-        self.assertEqual(antigravity.handle(invocation), {})
+        self.assertNotIn(".rb", str(antigravity.handle(invocation)))
 
-    def test_brevity_on_later_invocations(self):
+    def test_self_first_then_brevity(self):
         invocation = {"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo)}
-        self.assertEqual(antigravity.handle(invocation | {"invocationNum": 0}), {})
+        out = antigravity.handle(invocation | {"invocationNum": 0})
+        self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], brevity.SELF)
         loop.queue_warnings("c1", ["w1"])
         out = antigravity.handle(invocation | {"invocationNum": 2})
         self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], f"w1\n{brevity.PROMPT}")
-        self.write(".agents/guard.toml", 'disable = ["brevity"]\n')
+        self.write(".agents/guard.toml", 'disable = ["brevity", "self"]\n')
         self.assertEqual(antigravity.handle(invocation | {"invocationNum": 3}), {})
+        self.assertEqual(antigravity.handle(invocation | {"invocationNum": 0}), {})
 
     def test_edit_file_edits_apply_to_original(self):
         path = self.write("a.py", "x = 1\ny = 1\ny = 1\n")

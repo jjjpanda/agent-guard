@@ -153,6 +153,12 @@ class GuardTest(RepoCase):
         parallel = simulate(Event("edit", path=str(path), edits=edits, parallel=True), str(path))[1]
         self.assertEqual((chained, parallel), ("b = 3\nb = 3\nb = 3\n", "b = 2\nb = 3\nb = 3\n"))
 
+    def test_edit_matches_despite_line_endings(self):
+        path = self.repo / "a.py"
+        path.write_bytes(b'S = (\r\n    "a"  \r\n\r\n)\r\n')
+        edits = [{"old": '    "a"\n\n', "new": '    "a"\n    "b"\n'}]
+        self.assertEqual(simulate(Event("edit", path=str(path), edits=edits), str(path))[1], 'S = (\n    "a"\n    "b"\n)\n')
+
     def test_leak_user_boundary(self):
         regexes = leak.patterns(load(None), {"user": "bob"})
         self.assertEqual(leak.scan("bob_count = bob2 + x_bob", regexes), [])

@@ -1,4 +1,4 @@
-disable = []
+disable = ["self"]
 protected = ["docs/spec.md"]
 firewall = ["data/sealed"]
 leak_patterns = ["\\bACME\\b"]

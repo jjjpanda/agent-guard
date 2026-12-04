@@ -18,13 +18,18 @@ def read(path: str) -> str:
         return ""
 
 
+def normalize(text: str) -> str:
+    return re.sub(r"[ \t]+$", "", text.replace("\r\n", "\n"), flags=re.M)
+
+
 def simulate(event: Event, path: str) -> tuple[str, str]:
     before = read(path)
     if event.content is not None:
         return before, event.content
+    before = normalize(before)
     after, spots = before, []
     for edit in event.edits:
-        old, new = edit.get("old", ""), edit.get("new", "")
+        old, new = normalize(edit.get("old", "")), normalize(edit.get("new", ""))
         if not old or old not in (before if event.parallel else after):
             return "", "\n".join(e.get("new", "") for e in event.edits)
         if event.parallel:

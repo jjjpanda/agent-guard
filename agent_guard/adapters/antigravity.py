@@ -63,7 +63,8 @@ def handle(payload: dict) -> dict:
     event_name = payload["hookEventName"]
     if event_name == "PreInvocation":
         messages = loop.take_warnings(payload.get("conversationId", ""))
-        if payload.get("invocationNum", 0) > 0 and (text := brevity.prompt(payload.get("cwd", ""))):
+        first = payload.get("invocationNum", 0) == 0
+        if text := (brevity.session_prompt if first else brevity.prompt)(payload.get("cwd", "")):
             messages.append(text)
         return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}
     event = to_event(payload)

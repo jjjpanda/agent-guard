@@ -12,6 +12,11 @@
         "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py claude", "timeout": 15}]
       }
     ],
+    "SessionStart": [
+      {
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py claude", "timeout": 10}]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py claude", "timeout": 10}]

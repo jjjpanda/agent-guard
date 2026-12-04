@@ -3,6 +3,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from agent_guard.adapters import claude
 from agent_guard.core import brevity
@@ -80,11 +81,23 @@ class AdapterTest(RepoCase):
             self.assertEqual(claude.handle(payload), {}, event)
             (self.repo / ".agents" / "guard.toml").unlink()
 
+    def test_self_on_session_start(self):
+        payload = {"hook_event_name": "SessionStart", "session_id": "s1", "cwd": str(self.repo)}
+        self.assertIn("Act as a self", brevity.SELF)
+        expected = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": brevity.SELF}}
+        self.assertEqual(claude.handle(payload), expected)
+        self.write(".agents/guard.toml", 'disable = ["self"]\n')
+        self.assertEqual(claude.handle(payload), {})
+
+    def test_self_empty_without_readme(self):
+        with mock.patch.object(brevity, "GUARD_ROOT", self.repo):
+            self.assertEqual(brevity.self_prompt(), "")
+
 
 class WiringTest(unittest.TestCase):
     def test_sample_hooks(self):
         spec = json.loads(SAMPLE.read_text(encoding="utf-8"))["hooks"]
-        self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop"})
+        self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
         for event in ("PreToolUse", "PostToolUse"):
             self.assertEqual(set(spec[event][0]["matcher"].split("|")), set(claude.TOOLS), event)
 
@@ -103,6 +116,11 @@ class FailSafeTest(RepoCase):
     def test_post_error_is_silent(self):
         payload = {"hook_event_name": "PostToolUse", "tool_name": "Edit", "cwd": str(self.repo),
                    "tool_input": {"file_path": "a.py", "edits": "bad"}}
+        self.assertEqual(run_hook(json.dumps(payload).encode()), {})
+
+    def test_session_start_error_is_silent(self):
+        self.write(".agents/guard.toml", "disable = [\n")
+        payload = {"hook_event_name": "SessionStart", "cwd": str(self.repo)}
         self.assertEqual(run_hook(json.dumps(payload).encode()), {})
 
     def test_end_to_end_deny(self):

@@ -45,7 +45,7 @@ def pre_output(decision: Decision) -> dict:
 
 
 def context(event_name: str, cwd: str) -> dict:
-    text = brevity.prompt(cwd)
+    text = brevity.session_prompt(cwd) if event_name == "SessionStart" else brevity.prompt(cwd)
     return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}} if text else {}
 
 
@@ -63,7 +63,7 @@ def handle(payload: dict) -> dict:
         if event:
             loop.record_edit(event)
         return context(event_name, payload.get("cwd", ""))
-    if event_name == "UserPromptSubmit":
+    if event_name in ("UserPromptSubmit", "SessionStart"):
         return context(event_name, payload.get("cwd", ""))
     if event_name == "Stop":
         decision = loop.stop(event)
@@ -85,6 +85,6 @@ def main() -> int:
         if event_name == "Stop":
             out = {} if fields.get("stop_hook_active") else {"decision": "block", "reason": reason}
         else:
-            out = {} if event_name in ("PostToolUse", "UserPromptSubmit") else pre_output(Decision("ask", reason))
+            out = {} if event_name in ("PostToolUse", "UserPromptSubmit", "SessionStart") else pre_output(Decision("ask", reason))
     sys.stdout.write(json.dumps(out) if out else "")
     return 0
