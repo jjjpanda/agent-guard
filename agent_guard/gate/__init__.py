@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..core import leak, loop
 from ..core.config import enabled, load
-from . import checks, files, tools
+from . import checks, commit, files, tools
 from .install import install
 
 
@@ -16,7 +16,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     scope.add_argument("--changed", action="store_true", help="check only lines changed since HEAD, plus untracked files")
     scope.add_argument("--staged", action="store_true", help="check only staged lines (pre-commit)")
     parser.add_argument("--run-tests", action="store_true", help="also run the project tests")
-    parser.add_argument("--install-hooks", action="store_true", help="write pre-commit and pre-push hooks into this repo")
+    scope.add_argument("--commit-msg", metavar="FILE", help="check a commit message and the commit identity (commit-msg)")
+    parser.add_argument("--install-hooks", action="store_true", help="write commit and push hooks into this repo")
     parser.add_argument("--repo", default=".", help="repo path (default: cwd)")
     parser.add_argument("--dirty", metavar="SESSION", help="gate every repo this session edited and did not verify (ignores --repo)")
     return parser.parse_args(argv)
@@ -45,6 +46,12 @@ def check(root: Path, cfg: dict, mode: str, with_tests: bool) -> tuple[list[str]
     return errors, warnings
 
 
+def check_commit(root: Path, path: str) -> tuple[list[str], list[str]]:
+    if not enabled(load(root), "commit"):
+        return [], []
+    return commit.message(Path(path)) + commit.identity(root), []
+
+
 def main(argv: list[str]) -> int:
     args = parse(argv)
     paths = [args.repo] if args.dirty is None else loop.dirty(args.dirty)
@@ -63,7 +70,7 @@ def gate(path: str, args: argparse.Namespace) -> int:
         return install(root)
     started = time.time()
     mode = "staged" if args.staged else "changed" if args.changed else "all"
-    errors, warnings = check(root, load(root), mode, args.run_tests)
+    errors, warnings = check_commit(root, args.commit_msg) if args.commit_msg else check(root, load(root), mode, args.run_tests)
     for warning in warnings:
         print(f"[WARN] {warning}")
     for error in errors:

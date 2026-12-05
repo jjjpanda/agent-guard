@@ -134,8 +134,26 @@ class GateTest(RepoCase):
         self.assertTrue((hooks / "pre-commit.local").is_file())
         self.assertIn("gate --staged", (hooks / "pre-commit").read_text())
         self.assertIn("gate --run-tests", (hooks / "pre-push").read_text())
+        self.assertIn('gate --commit-msg "$1"', (hooks / "commit-msg").read_text())
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertIn("exit 0", (hooks / "pre-commit.local").read_text())
+
+    def test_commit_msg_blocks_agent_attribution_and_public_email(self):
+        msg = self.write("MSG", "Fix it\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n# Co-Authored-By: Copilot\n")
+        code, out = self.gate("--commit-msg", str(msg))
+        self.assertEqual(code, 1)
+        self.assertIn("agent attribution: Co-Authored-By: Claude", out)
+        self.assertNotIn("Copilot", out)
+        self.assertIn("author uses a public email", out)
+        self.assertIn("commit message uses a public email: noreply@anthropic.com", out)
+
+    def test_commit_msg_passes_noreply(self):
+        self.git("config", "user.email", "1+tester@users.noreply.github.com")
+        msg = self.write("MSG", "Fix it\n\nCo-authored-by: Pat <2+pat@users.noreply.github.com>\n")
+        self.assertEqual(self.gate("--commit-msg", str(msg))[0], 0)
+        self.write(".agents/guard.toml", 'disable = ["commit"]\n')
+        self.git("config", "user.email", IDENTITY["email"])
+        self.assertEqual(self.gate("--commit-msg", str(msg))[0], 0)
 
     def test_plugins(self):
         self.write(".agents/guard.toml", 'plugins = ["stale_binary", "no_such_plugin"]\n[stale_binary]\n"bin/app" = ["src/*.c"]\n')
