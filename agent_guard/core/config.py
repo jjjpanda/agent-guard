@@ -9,6 +9,7 @@ STATE_DIR = Path(os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.enviro
 CONFIG = Path(".agents") / "guard.toml"
 STRATA = GUARD_ROOT / "strata" / ".venv" / ("Scripts/strata.exe" if os.name == "nt" else "bin/strata")
 PREFS = GUARD_ROOT / "prose.json"
+HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 DEFAULTS = {
     "disable": [],
@@ -26,7 +27,7 @@ MERGED = ("protected", "firewall")
 
 
 def resolve(path: str, cwd: str) -> str:
-    path = os.path.expanduser(path.strip().strip("\"'"))
+    path = os.path.expanduser(HOME_VAR.sub("~", path.strip().strip("\"'")))
     if os.name == "nt":
         path = DRIVE.sub(r"\1:", path)
     return os.path.realpath(os.path.join(cwd or os.getcwd(), path))
