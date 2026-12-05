@@ -12,6 +12,7 @@ TOOLS = {
     "write_file": "write", "write_to_file": "write",
     "run_command": "bash",
     "read_file": "read", "view_file": "read", "list_dir": "read", "grep_search": "read", "find_by_name": "read",
+    "read_url_content": "fetch",
 }
 PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath", "SearchDirectory")
 STOP_REASONS = ("NO_TOOL_CALL",)
@@ -63,6 +64,7 @@ def to_event(payload: dict) -> Event | None:
         parallel="TargetContent" not in data,
         content=content(data, path, cwd) if tool == "write" else None,
         command=data.get("CommandLine", ""),
+        url=data.get("Url") or "",
         patterns=[p for p in patterns if isinstance(p, str)],
         cwd=cwd,
         session_id=payload.get("conversationId", ""),

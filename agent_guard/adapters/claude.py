@@ -24,7 +24,7 @@ def to_event(payload: dict) -> Event | None:
         edits=[{"old": e.get("old_string", ""), "new": e.get("new_string", ""), "replace_all": bool(e.get("replace_all"))} for e in edits],
         content=data.get("content", "") if name == "Write" else None,
         command=data.get("command", ""),
-        url=data.get("url", ""),
+        url=data.get("url") or "",
         patterns=[pattern] if isinstance(pattern, str) else [],
         cwd=payload.get("cwd", ""),
         session_id=payload.get("session_id", ""),

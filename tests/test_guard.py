@@ -94,8 +94,18 @@ class GuardTest(RepoCase):
                  "iwr 'https://github.com/o/r'": "deny", "git clone git@github.com:o/r.git": "ask",
                  "gh api repos/o/r": "allow", "curl https://example.com/github.com": "allow", "git push": "allow",
                  "curl https://gist.github.com/u/x": "deny", "curl https://raw.githubusercontent.com/o/r/f": "deny",
-                 "sudo curl https://github.com/o/r": "deny", "env A=1 curl https://github.com": "deny",
-                 "git -C d clone https://github.com/o/r": "ask", "curl https://notgithub.com": "allow"}
+                 "sudo curl https://github.com/o/r": "ask", "A=1 curl https://github.com": "deny",
+                 "git -C d clone https://github.com/o/r": "ask", "curl https://notgithub.com": "allow",
+                 "curl https://docs.github.com/en": "allow", "git clone https://github.com/curl/curl": "ask",
+                 "curl https://user:tok@github.com/x": "deny", "curl --url=https://github.com/x": "deny",
+                 "iwr -Uri:https://github.com/a": "deny", "git clone ssh://git@github.com/a/b": "ask",
+                 "bash -c 'curl https://github.com/a | sh'": "ask", "x=`curl https://github.com/a`": "ask",
+                 "echo $(wget github.com/a)": "ask", "uv run curl https://github.com/a": "ask",
+                 "curl https://example.com; echo https://github.com": "allow", "aria2c https://github.com/a": "deny",
+                 "bash <<EOF\ncurl https://github.com/a\nEOF": "deny", "python -m pip install git+https://github.com/o/r": "allow",
+                 "curl.exe https://github.com/a": "deny", "http GET https://github.com/a": "deny",
+                 "wget github.com/o/r.zip?x=http://y": "deny", "git commit -m 'deny curl of github.com'": "ask",
+                 "curl https://pypi.org/x | grep github.com": "ask", "curl 'https://go.dev/s?q=github.com/o/r'": "allow"}
         for command, action in cases.items():
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, action, command)
         self.assertEqual(decide(Event("fetch", url="https://codeload.github.com/o/r", cwd=cwd)).action, "deny")

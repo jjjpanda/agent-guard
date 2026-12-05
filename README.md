@@ -89,7 +89,9 @@ cd strata && uv sync
 
 ## GitHub
 
-- WebFetch and shell fetchers (`curl`, `wget`, `iwr`) to GitHub hosts are denied; use `gh`.
+- WebFetch and shell fetchers (`curl`, `wget`, `iwr`) that reach GitHub are denied; use `gh`.
+- A fetcher behind a wrapper (`sudo`, `bash -c`, `$()`) or near a GitHub word asks first.
+- `docs.github.com` stays open.
 - `git clone` of a GitHub URL asks first.
 - The sample hooks match `WebFetch` for this.
 - Opt out with `disable = ["gh"]`.

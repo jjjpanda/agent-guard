@@ -109,6 +109,12 @@ class AdapterTest(RepoCase):
                            ("find_by_name", {"SearchDirectory": ".", "Pattern": "secret/*"})):
             self.assertEqual(antigravity.handle(self.pre(name, args))["decision"], "deny", name)
 
+    def test_github_fetch_denied(self):
+        out = antigravity.handle(self.pre("read_url_content", {"Url": "https://github.com/a/b"}))
+        self.assertEqual(out["decision"], "deny")
+        out = antigravity.handle(self.pre("read_url_content", {"Url": "https://docs.github.com/en"}))
+        self.assertEqual(out, antigravity.NEUTRAL)
+
     def test_unknown_tool_ignored(self):
         self.assertEqual(antigravity.handle(self.pre("update_steps", {"steps": []})), antigravity.NEUTRAL)
 
@@ -170,7 +176,7 @@ class WiringTest(unittest.TestCase):
         def matcher(*kinds: str) -> str:
             return "^(" + "|".join(name for name, kind in antigravity.TOOLS.items() if kind in kinds) + ")$"
 
-        self.assertEqual(spec["PreToolUse"][0]["matcher"], matcher("edit", "write", "bash", "read"))
+        self.assertEqual(spec["PreToolUse"][0]["matcher"], matcher("edit", "write", "bash", "read", "fetch"))
         self.assertEqual(spec["PostToolUse"][0]["matcher"], matcher("edit", "write"))
         self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "Stop", "PreInvocation"})
 
