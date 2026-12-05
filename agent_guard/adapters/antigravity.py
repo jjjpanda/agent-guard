@@ -1,5 +1,6 @@
 import json
 import sys
+from pathlib import Path
 
 from ..core import brevity, guard, loop
 from ..core.config import resolve
@@ -30,6 +31,22 @@ def content(data: dict, path: str, cwd: str) -> str:
     return guard.read(resolve(path, cwd)) + text if data.get("Append") else text
 
 
+def last_reply(path: str) -> str:
+    try:
+        rows = Path(path).read_text(encoding="utf-8").splitlines() if path else []
+    except OSError:
+        return ""
+    for line in reversed(rows):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("source") == "MODEL" and row.get("type") == "PLANNER_RESPONSE":
+            content = row.get("content")
+            return content if isinstance(content, str) else ""
+    return ""
+
+
 def to_event(payload: dict) -> Event | None:
     name = payload["toolCall"]["name"] if payload.get("hookEventName") in ("PreToolUse", "PostToolUse") else ""
     data = (payload.get("toolCall") or {}).get("args") or {}
@@ -50,6 +67,7 @@ def to_event(payload: dict) -> Event | None:
         cwd=cwd,
         session_id=payload.get("conversationId", ""),
         stop_retry=bool(payload.get("continuationActive")),
+        reply=last_reply(payload.get("transcriptPath", "")) if payload.get("hookEventName") == "Stop" else "",
     )
 
 
@@ -64,8 +82,9 @@ def handle(payload: dict) -> dict:
     if event_name == "PreInvocation":
         messages = loop.take_warnings(payload.get("conversationId", ""))
         first = payload.get("invocationNum", 0) == 0
-        if text := (brevity.session_prompt if first else brevity.prompt)(payload.get("cwd", "")):
-            messages.append(text)
+        cwd = payload.get("cwd", "")
+        texts = [brevity.session_prompt(cwd) if first else "", brevity.prompt(cwd)]
+        messages += [text for text in texts if text]
         return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}
     event = to_event(payload)
     if event_name == "PreToolUse":

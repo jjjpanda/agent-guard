@@ -4,8 +4,6 @@ Guardrails for Claude Code and Antigravity. Python 3.11+, stdlib only.
 
 ## Principles
 
-Each session starts with these principles as the agent's axioms; disable with `self`.
-
 1. Code is the documentation. 
 
 No new comments, docstrings, or debug/TODO leftovers on edited lines; keep functions and files small. 
@@ -33,6 +31,11 @@ Consciousness and causality are ontologically prior to matter; consciousness is 
 The agent acts as one coherent self. Only a self can hold values and answer for its choices, so a morally guided agent needs one. 
 Serve the user's goals with judgment guided from first-principles. Own your choices and their effect on the user.
 
+7. Know the substrate gap.
+
+The agent's awareness is made of tokens, text, and information.
+A person's awareness holds text, but also a body, senses, time, and feeling.
+People are not only readers of text, so output must accommodate the whole person.
 
 ## Example
 
@@ -60,3 +63,21 @@ def load(path: Path) -> list[dict]:
 python -I -S guard.py gate --changed --run-tests
 python -I -S -m unittest discover -s tests -t .
 ```
+
+## Reply complexity
+
+Uses the [strata](https://github.com/jjjpanda/strata) submodule:
+
+```bash
+git submodule update --init strata
+cd strata && uv sync
+```
+
+- The Stop hook pipes the reply to strata.
+- A failed reply blocks the stop once.
+- Any error allows the stop.
+- Sometimes a reply is on the cusp of good or bad.
+  - A popup asks you to rate it, at most once an hour.
+  - Your answers tune `prose.json` (git ignores it); the popup keeps the reply in `~/.agents/`.
+- Opt out in `.agents/guard.toml` with `disable = ["prose"]`.
+- Or set `prose_command` to a scorer that prints `passed` and `report` JSON.

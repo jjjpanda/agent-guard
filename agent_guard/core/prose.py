@@ -1,0 +1,53 @@
+import json
+import os
+import shlex
+import subprocess
+
+from .event import Decision
+from .state import session_file
+
+SUBSTRATE = ("agent-guard: you are made of text; the user is a person with a body, limited time and limited attention. "
+             "Rewrite the reply for that person.")
+
+
+def split(command: str) -> list[str]:
+    if os.name == "nt":
+        return [arg.strip('"') for arg in shlex.split(command, posix=False)]
+    return shlex.split(command)
+
+
+def limits_file(root):
+    return session_file(str(root or ""), "limits")
+
+
+def check_command(args: list[str]) -> str:
+    if "score" not in args:
+        return ""
+    return shlex.join(["check" if arg == "score" else arg for arg in args if arg != "--ask"])
+
+
+def detail(args: list[str]) -> str:
+    command = check_command(args)
+    return f"\nFor detail, pipe your draft to: `{command} --detail`" if command else ""
+
+
+def score(reply: str, args: list[str], cwd) -> dict:
+    try:
+        out = subprocess.run(args, input=reply, capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", cwd=cwd, timeout=20)
+        result = json.loads(out.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    return result if isinstance(result, dict) else {}
+
+
+def check(reply: str, command: str, cwd) -> tuple[Decision, dict]:
+    if not command or not reply.strip():
+        return Decision(), {}
+    args = split(command)
+    result = score(reply, args, cwd)
+    limits = result.get("limits")
+    limits = limits if isinstance(limits, dict) else {}
+    if result.get("passed", True):
+        return Decision(), limits
+    return Decision("deny", f"{SUBSTRATE}\n{result.get('report', '')}{detail(args)}"), limits

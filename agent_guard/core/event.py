@@ -15,6 +15,7 @@ class Event:
     cwd: str = ""
     session_id: str = ""
     stop_retry: bool = False
+    reply: str = ""
 
 
 @dataclass

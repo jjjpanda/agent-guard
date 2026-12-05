@@ -81,6 +81,24 @@ class AdapterTest(RepoCase):
             self.assertEqual(claude.handle(payload), {}, event)
             (self.repo / ".agents" / "guard.toml").unlink()
 
+    def test_limits_from_stop_reach_prompt(self):
+        self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
+        self.write(".agents/guard.toml", 'prose_command = "python check.py"\n')
+        claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"})
+        out = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
+        self.assertIn("at most 4 clauses on one line", out["hookSpecificOutput"]["additionalContext"])
+        other = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s2", "cwd": str(self.repo)})
+        self.assertEqual(other, out)
+        claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": ""})
+        self.write(".agents/guard.toml", 'prose_command = "missing-strata score"\n')
+        claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"})
+        kept = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
+        self.assertIn("at most 4 clauses on one line", kept["hookSpecificOutput"]["additionalContext"])
+        self.write(".agents/guard.toml", 'disable = ["prose"]\n')
+        claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"})
+        out = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], brevity.PROMPT)
+
     def test_self_on_session_start(self):
         payload = {"hook_event_name": "SessionStart", "session_id": "s1", "cwd": str(self.repo)}
         self.assertIn("Act as a self", brevity.SELF)

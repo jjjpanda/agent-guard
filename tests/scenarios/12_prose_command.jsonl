@@ -1,0 +1,24 @@
+{"layout":"single","description":"Stop pipes the reply to prose_command; passed false blocks once with the report, also after a gate block; any error allows"}
+{"step":"fs","write":"check.py","content":"import json, sys\ntext = sys.stdin.read()\nprint('[1]' if 'list' in text else json.dumps({'passed': 'bad' not in text, 'report': 'sentence 1 (9/6)'}))\n"}
+{"step":"fs","write":".agents/guard.toml","content":"disable = [\"prose\"]\nprose_command = \"python check.py\"\n"}
+{"step":"stop","retry":false,"reply":"bad reply","expect":"allow"}
+{"step":"fs","write":".agents/guard.toml","content":"prose_command = \"python check.py score - --ask\"\n"}
+{"step":"stop","retry":false,"reply":"good reply","expect":"allow"}
+{"step":"stop","retry":false,"reply":"bad reply","expect":"block","mentions":"sentence 1 (9/6)"}
+{"step":"stop","retry":false,"reply":"bad reply","expect":"block","mentions":"python check.py check - --detail"}
+{"step":"stop","retry":true,"reply":"bad reply","expect":"allow"}
+{"step":"fs","write":".agents/guard.toml","content":"prose_command = \"\\\"python\\\" check.py score -\"\n"}
+{"step":"stop","retry":false,"reply":"bad reply","expect":"block","mentions":"sentence 1 (9/6)"}
+{"step":"fs","write":".agents/guard.toml","content":"prose_command = \"python check.py\"\n"}
+{"step":"stop","retry":false,"reply":"bad reply","expect":"block","absent":"--detail"}
+{"step":"fs","write":".agents/guard.toml","content":"prose_command = \"missing-strata check\"\n"}
+{"step":"stop","retry":false,"reply":"bad reply","expect":"allow"}
+{"step":"fs","write":".agents/guard.toml","content":"prose_command = \"python check.py score - --ask\"\n"}
+{"step":"stop","retry":false,"reply":"list reply","expect":"allow"}
+{"step":"stop","retry":false,"reply":"bad reply","expect":"block","mentions":"sentence 1 (9/6)"}
+{"step":"pre","tool":"edit","path":"app.py","edits":[{"old":"x = 1","new":"x = 2"}],"expect":"allow"}
+{"step":"fs","write":"app.py","content":"x = 2\n"}
+{"step":"post","tool":"edit","path":"app.py"}
+{"step":"stop","retry":false,"reply":"bad reply","expect":"block","lists":["."]}
+{"step":"stop","retry":true,"reply":"bad reply","expect":"block","mentions":"sentence 1 (9/6)"}
+{"step":"stop","retry":true,"reply":"bad reply","expect":"allow"}

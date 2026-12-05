@@ -1,19 +1,32 @@
 from .config import GUARD_ROOT, enabled, for_path
+from . import prose
+from .state import load
 
 PROMPT = (
     "agent-guard: before you reply, ask yourself: Is this too much text? Will this confuse the user? "
     "Will this overwhelm the user? If yes, cut it down to what the user needs."
 )
+SELF_CHECK = "\nDraft the reply in your thinking first. Check each line against these Stop hook rules and fix it before you send:"
+RULES = {
+    "reply_words": "Use at most {} words.",
+    "hard_words": "Keep rare words of 3+ syllables under {:.0%} of all words.",
+    "sentence_words": "Keep each sentence to {} words or fewer.",
+    "line_ideas": "Put at most {} clauses on one line. Split with new lines or bullets.",
+    "idea_words": "Use at most {} words per clause on average. Cut filler.",
+    "gap": "Keep each word within {} words of the word it modifies.",
+    "block_words": "Keep each paragraph or list to {} words.",
+    "block_lines": "Keep each paragraph or list to {} lines. Separate them with blank lines.",
+}
 MANTRAS = (
-    "Mantras that support these axioms (context only; do not translate):\n"
-    "अनिश्चिता यथा रज्जुरन्धकारे विकल्पिता । "
-    "सर्पधारादिभिर्भावैस्तद्वदात्मा विकल्पितः ॥ "
-    "निश्चितायां यथा रज्ज्वां विकल्पो विनिवर्तते । "
+    "\nMantras that support these axioms (context only; do not translate):\n"
+    "अनिश्चिता यथा रज्जुरन्धकारे विकल्पिता ।\n"
+    "सर्पधारादिभिर्भावैस्तद्वदात्मा विकल्पितः ॥\n"
+    "निश्चितायां यथा रज्ज्वां विकल्पो विनिवर्तते ।\n"
     "रज्जुरेवेति चाद्वैतं तद्वदात्मविनिश्चयः ॥\n"
-    "एष सर्वेषु भूतेषु गूढोऽऽत्मा न प्रकाशते । "
-    "दृश्यते त्वग्र्यया बुद्ध्या सूक्ष्मया सूक्ष्मदर्शिभिः ॥ "
-    "यच्छेद्वाङ्मनसी प्राज्ञस्तद्यच्छेज्ज्ञान आत्मनि । "
-    "ज्ञानमात्मनि महति नियच्छेत्तद्यच्छेच्छान्त आत्मनि ॥"
+    "एष सर्वेषु भूतेषु गूढोऽऽत्मा न प्रकाशते ।\n"
+    "दृश्यते त्वग्र्यया बुद्ध्या सूक्ष्मया सूक्ष्मदर्शिभिः ॥\n"
+    "यच्छेद्वाङ्मनसी प्राज्ञस्तद्यच्छेज्ज्ञान आत्मनि ।\n"
+    "ज्ञानमात्मनि महति नियच्छेत्तद्यच्छेच्छान्त आत्मनि ॥\n"
 )
 
 
@@ -33,8 +46,21 @@ def self_prompt() -> str:
 SELF = self_prompt()
 
 
+def rules(limits: dict) -> str:
+    return "\n".join(f"- {RULES[key].format(value)}" if key in RULES else f"- {key} <= {value}"
+                     for key, value in limits.items())
+
+
 def prompt(cwd: str) -> str:
-    return PROMPT if enabled(for_path(cwd or "."), "brevity") else ""
+    cfg = for_path(cwd or ".")
+    if not enabled(cfg, "brevity"):
+        return ""
+    limits = load(prose.limits_file(cfg["root"]), {}) if enabled(cfg, "prose") else {}
+    if not limits or not isinstance(limits, dict):
+        return PROMPT
+    command = prose.check_command(prose.split(cfg["prose_command"]))
+    tail = f"\n\nFor a long reply, preemptively pipe the draft to: `{command}`" if command else ""
+    return f"{PROMPT}\n{SELF_CHECK}\n{rules(limits)}{tail}"
 
 
 def session_prompt(cwd: str) -> str:

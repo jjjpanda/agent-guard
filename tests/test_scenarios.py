@@ -77,6 +77,7 @@ def claude_payload(step: dict, cwd_dir: Path, session_id: str, mode: str) -> dic
             "cwd": str(cwd_dir),
             "session_id": session_id,
             "stop_hook_active": bool(step.get("retry", False)),
+            "last_assistant_message": step.get("reply", ""),
         }
     tool = step["tool"]
     path = format_path(step.get("path", ""), cwd_dir, step.get("path_style", "rel"))
@@ -124,10 +125,16 @@ def claude_payload(step: dict, cwd_dir: Path, session_id: str, mode: str) -> dic
 def antigravity_payload(step: dict, cwd_dir: Path, session_id: str) -> dict:
     kind = step["step"]
     if kind == "stop":
+        transcript = cwd_dir.parent / f"{session_id}-transcript.jsonl"
+        rows = [{"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "hi"},
+                {"source": "MODEL", "type": "PLANNER_RESPONSE", "content": step.get("reply", "")},
+                {"source": "SYSTEM", "type": "CHECKPOINT", "content": ""}]
+        transcript.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
         return {
             "hookEventName": "Stop",
             "conversationId": session_id,
             "cwd": str(cwd_dir),
+            "transcriptPath": str(transcript),
             "continuationActive": bool(step.get("retry", False)),
             "terminationReason": step.get("termination_reason", "NO_TOOL_CALL"),
         }
@@ -266,6 +273,10 @@ def check_stop(step: dict, target: Target, raw: str, workspace: Path, session_id
         assert actual == expected, f"step {index}: expected repos {expected}, got {actual}"
         expected_cmd = f'gate --dirty "{session_id}" --changed --run-tests'
         assert expected_cmd in reason, f"step {index}: missing {expected_cmd!r} in {reason!r}"
+    if "mentions" in step:
+        assert step["mentions"] in reason, f"step {index}: missing {step['mentions']!r} in {reason!r}"
+    if "absent" in step:
+        assert step["absent"] not in reason, f"step {index}: unexpected {step['absent']!r} in {reason!r}"
 
 
 def apply_fs(step: dict, workspace: Path) -> None:

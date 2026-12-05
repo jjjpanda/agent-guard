@@ -122,13 +122,22 @@ class AdapterTest(RepoCase):
     def test_self_first_then_brevity(self):
         invocation = {"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo)}
         out = antigravity.handle(invocation | {"invocationNum": 0})
-        self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], brevity.SELF)
+        self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], f"{brevity.SELF}\n{brevity.PROMPT}")
         loop.queue_warnings("c1", ["w1"])
         out = antigravity.handle(invocation | {"invocationNum": 2})
         self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], f"w1\n{brevity.PROMPT}")
         self.write(".agents/guard.toml", 'disable = ["brevity", "self"]\n')
         self.assertEqual(antigravity.handle(invocation | {"invocationNum": 3}), {})
         self.assertEqual(antigravity.handle(invocation | {"invocationNum": 0}), {})
+
+    def test_limits_from_stop_reach_prompt(self):
+        self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
+        self.write(".agents/guard.toml", 'prose_command = "python check.py"\n')
+        transcript = self.write("t.jsonl", json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "hi"}) + "\n")
+        antigravity.handle({"hookEventName": "Stop", "conversationId": "c1", "cwd": str(self.repo),
+                            "transcriptPath": str(transcript), "terminationReason": "NO_TOOL_CALL"})
+        invocation = {"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo), "invocationNum": 1}
+        self.assertIn("at most 4 clauses on one line", antigravity.handle(invocation)["injectSteps"][0]["systemMessage"]["systemMessage"])
 
     def test_edit_file_edits_apply_to_original(self):
         path = self.write("a.py", "x = 1\ny = 1\ny = 1\n")

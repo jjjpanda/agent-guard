@@ -5,7 +5,8 @@ from pathlib import Path
 from .config import GUARD_ROOT, enabled, for_path, resolve
 from .event import Decision, Event
 from .guard import ignored
-from .state import pass_file, session_file, update, write
+from .prose import check, limits_file
+from .state import load, pass_file, save, session_file, update, write
 
 ENTRY = (GUARD_ROOT / "guard.py").as_posix()
 
@@ -51,14 +52,28 @@ def verify_command(session_id: str) -> str:
 
 
 def stop(event: Event) -> Decision:
-    if event.stop_retry:
+    if not event.stop_retry:
+        save(session_file(event.session_id, "prose"), False)
+    roots = [] if event.stop_retry else dirty(event.session_id)
+    if roots:
+        listed = ", ".join(Path(root).as_posix() for root in roots)
+        return Decision("deny", f"agent-guard: edited repo(s) are not verified since the last edit: {listed}. "
+                        f"Run `{verify_command(event.session_id)}` and fix every failure before you stop.")
+    return prose(event)
+
+
+def prose(event: Event) -> Decision:
+    blocked = session_file(event.session_id, "prose")
+    if event.stop_retry and load(blocked, False):
+        save(blocked, False)
         return Decision()
-    roots = dirty(event.session_id)
-    if not roots:
-        return Decision()
-    listed = ", ".join(Path(root).as_posix() for root in roots)
-    return Decision("deny", f"agent-guard: edited repo(s) are not verified since the last edit: {listed}. "
-                    f"Run `{verify_command(event.session_id)}` and fix every failure before you stop.")
+    cfg = for_path(event.cwd or ".")
+    command = cfg["prose_command"] if enabled(cfg, "prose") else ""
+    decision, limits = check(event.reply, command, cfg["root"])
+    save(blocked, decision.action == "deny")
+    if limits or not command:
+        save(limits_file(cfg["root"]), limits)
+    return decision
 
 
 def queue_warnings(session_id: str, warnings: list[str]) -> None:

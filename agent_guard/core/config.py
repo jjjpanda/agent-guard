@@ -7,6 +7,8 @@ from pathlib import Path
 GUARD_ROOT = Path(__file__).resolve().parents[2]
 STATE_DIR = Path(os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp") / "agent-guard"
 CONFIG = Path(".agents") / "guard.toml"
+STRATA = GUARD_ROOT / "strata" / ".venv" / ("Scripts/strata.exe" if os.name == "nt" else "bin/strata")
+PREFS = GUARD_ROOT / "prose.json"
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 DEFAULTS = {
     "disable": [],
@@ -18,6 +20,7 @@ DEFAULTS = {
     "plugins": [],
     "max_file_lines": 800,
     "max_block_lines": 150,
+    "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
 }
 MERGED = ("protected", "firewall")
 

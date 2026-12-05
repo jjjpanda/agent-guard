@@ -27,6 +27,7 @@ def to_event(payload: dict) -> Event | None:
         cwd=payload.get("cwd", ""),
         session_id=payload.get("session_id", ""),
         stop_retry=bool(payload.get("stop_hook_active")),
+        reply=payload.get("last_assistant_message") or "",
     )
 
 
