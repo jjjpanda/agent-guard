@@ -5,7 +5,8 @@ from ..core import brevity, guard, loop
 from ..core.event import Decision, Event
 from ..core.rules import MANUAL_ONLY
 
-TOOLS = {"Write": "write", "Edit": "edit", "MultiEdit": "edit", "Bash": "bash", "Read": "read", "Glob": "read", "Grep": "read"}
+TOOLS = {"Write": "write", "Edit": "edit", "MultiEdit": "edit", "Bash": "bash", "Read": "read", "Glob": "read", "Grep": "read",
+         "WebFetch": "fetch"}
 PATTERN_KEY = {"Glob": "pattern", "Grep": "glob"}
 
 
@@ -23,6 +24,7 @@ def to_event(payload: dict) -> Event | None:
         edits=[{"old": e.get("old_string", ""), "new": e.get("new_string", ""), "replace_all": bool(e.get("replace_all"))} for e in edits],
         content=data.get("content", "") if name == "Write" else None,
         command=data.get("command", ""),
+        url=data.get("url", ""),
         patterns=[pattern] if isinstance(pattern, str) else [],
         cwd=payload.get("cwd", ""),
         session_id=payload.get("session_id", ""),

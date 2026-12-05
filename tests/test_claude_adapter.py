@@ -69,7 +69,12 @@ class AdapterTest(RepoCase):
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny", name)
 
     def test_unknown_tool_ignored(self):
-        self.assertEqual(claude.handle(pre({"tool_name": "WebFetch", "tool_input": {}})), {})
+        self.assertEqual(claude.handle(pre({"tool_name": "WebSearch", "tool_input": {}})), {})
+
+    def test_webfetch_github_denied(self):
+        for url, expected in (("https://github.com/o/r/pull/1", "deny"), ("https://example.com", None)):
+            out = claude.handle(pre({"tool_name": "WebFetch", "cwd": str(self.repo), "tool_input": {"url": url}}))
+            self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, url)
 
     def test_brevity_context(self):
         for event in ("UserPromptSubmit", "PostToolUse"):

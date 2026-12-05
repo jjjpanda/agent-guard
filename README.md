@@ -37,6 +37,11 @@ The agent's awareness is made of tokens, text, and information.
 A person's awareness holds text, but also a body, senses, time, and feeling.
 People are not only readers of text, so output must accommodate the whole person.
 
+8. Build on what exists.
+
+Reinventing the wheel is strictly prohibited; reach for the standard library, existing dependencies, and tools like `gh` first.
+Backwards compatibility is not a priority unless explicitly required.
+
 ## Example
 
 ```python
@@ -81,3 +86,10 @@ cd strata && uv sync
   - Your answers tune `prose.json` (git ignores it); the popup keeps the reply in `~/.agents/`.
 - Opt out in `.agents/guard.toml` with `disable = ["prose"]`.
 - Or set `prose_command` to a scorer that prints `passed` and `report` JSON.
+
+## GitHub
+
+- WebFetch and shell fetchers (`curl`, `wget`, `iwr`) to GitHub hosts are denied; use `gh`.
+- `git clone` of a GitHub URL asks first.
+- The sample hooks match `WebFetch` for this.
+- Opt out with `disable = ["gh"]`.

@@ -11,6 +11,7 @@ class Event:
     parallel: bool = False
     content: str | None = None
     command: str = ""
+    url: str = ""
     patterns: list[str] = field(default_factory=list)
     cwd: str = ""
     session_id: str = ""

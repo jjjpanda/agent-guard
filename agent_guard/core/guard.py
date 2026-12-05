@@ -4,7 +4,7 @@ import re
 import subprocess
 
 from .. import scanners
-from . import leak, shell
+from . import github, leak, shell
 from .config import enabled, for_path, matches, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
@@ -110,8 +110,11 @@ def check_read(event: Event) -> Decision:
 
 
 def decide(event: Event) -> Decision:
+    gh = enabled(for_path(resolve(".", event.cwd)), "gh")
     if event.tool == "bash":
-        return strongest(shell.check(event.command, event.cwd))
+        return strongest(shell.check(event.command, event.cwd) + (list(github.check(event.command)) if gh else []))
+    if event.tool == "fetch":
+        return github.check_url(event.url) if gh else Decision()
     if event.tool in ("edit", "write"):
         return check_file(event)
     if event.tool == "read":

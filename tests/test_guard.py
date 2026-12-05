@@ -88,6 +88,21 @@ class GuardTest(RepoCase):
         for command in ("cat a.py > out.txt", "python a.py 2>&1", "ls -la", "git diff > d.patch"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
 
+    def test_github_needs_gh(self):
+        cwd = str(self.repo)
+        cases = {"curl -s https://api.github.com/repos/o/r": "deny", "wget github.com/o/r/archive.zip": "deny",
+                 "iwr 'https://github.com/o/r'": "deny", "git clone git@github.com:o/r.git": "ask",
+                 "gh api repos/o/r": "allow", "curl https://example.com/github.com": "allow", "git push": "allow",
+                 "curl https://gist.github.com/u/x": "deny", "curl https://raw.githubusercontent.com/o/r/f": "deny",
+                 "sudo curl https://github.com/o/r": "deny", "env A=1 curl https://github.com": "deny",
+                 "git -C d clone https://github.com/o/r": "ask", "curl https://notgithub.com": "allow"}
+        for command, action in cases.items():
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, action, command)
+        self.assertEqual(decide(Event("fetch", url="https://codeload.github.com/o/r", cwd=cwd)).action, "deny")
+        self.write(".agents/guard.toml", 'disable = ["gh"]\n')
+        self.assertEqual(decide(Event("bash", command="curl https://github.com", cwd=cwd)).action, "allow")
+        self.assertEqual(decide(Event("fetch", url="https://github.com", cwd=cwd)).action, "allow")
+
     def test_shell_write_to_protected(self):
         cwd = str(self.repo)
         for command in ("echo x >> CLAUDE.md", "echo x > CLAUDE.md", "rm CLAUDE.md"):
