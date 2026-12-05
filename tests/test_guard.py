@@ -171,6 +171,22 @@ class GuardTest(RepoCase):
         for rel in ("leaks.txt", "plugins/x/hooks/hooks.json"):
             self.assertEqual(self.write_event(rel, "x\n").action, "force_ask", rel)
 
+    def test_agent_config_files_protected(self):
+        for rel in ("agy/plugin.json", "agy/hooks.json", "mp/.claude-plugin/plugin.json", "web/src/plugin.json"):
+            self.write(rel, "{}\n")
+        for rel in ("agy/hooks.json", "agy/mcp_config.json", "agy/beep_hook.py", "agy/plugin.json",
+                    ".gemini/antigravity-cli/settings.json", ".claude/statusline.ps1",
+                    "mp/.claude-plugin/plugin.json", "mp/.mcp.json", "mp/hooks/run.py"):
+            self.assertEqual(self.write_event(rel, "x\n").action, "force_ask", rel)
+        for rel in ("agy/skills/a/SKILL.md", "mp/skills/a/SKILL.md", "web/src/module.ts"):
+            self.assertEqual(self.write_event(rel, "x\n").action, "allow", rel)
+
+    def test_home_claude_files_protected(self):
+        home = os.path.expanduser("~")
+        for path in (".claude.json", ".claude/scripts/conso-beep/beep.py"):
+            event = Event("write", path=os.path.join(home, path), content="x\n", cwd=str(self.repo))
+            self.assertEqual(decide(event).action, "force_ask", path)
+
     def test_parallel_edits_apply_to_original(self):
         path = self.write("a.py", "a = 1\nb = 2\nb = 2\n")
         edits = [{"old": "a = 1", "new": "b = 2", "replace_all": True}, {"old": "b = 2", "new": "b = 3", "replace_all": True}]
