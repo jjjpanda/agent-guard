@@ -65,7 +65,7 @@ def handle(payload: dict) -> dict:
     if event_name == "PostToolUse":
         if event:
             loop.record_edit(event)
-        return context(event_name, payload.get("cwd", ""))
+        return {}
     if event_name in ("UserPromptSubmit", "SessionStart"):
         return context(event_name, payload.get("cwd", ""))
     if event_name == "Stop":
