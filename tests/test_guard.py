@@ -148,6 +148,8 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("bash", command="echo x > src/b.md", cwd=cwd)).action, "deny")
         self.assertEqual(decide(Event("bash", command="echo x > notes/b.md", cwd=cwd)).action, "allow")
         self.write("src/old.md", "x\n")
+        self.assertEqual(self.edit("src/old.md", "x", "y").action, "allow")
+        self.assertEqual(decide(Event("bash", command="echo x >> src/old.md", cwd=cwd)).action, "allow")
         for command in ("rm src/old.md", "git rm src/old.md", "mv src/old.md notes/old.md"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
         self.write("notes/sub/d.md", "x\n")

@@ -39,6 +39,16 @@ class StopLoopTest(RepoCase):
         self.assertEqual(gate(["--dirty", "s1", "--changed", "--run-tests"]), 0)
         self.assertEqual(self.stop(), {})
 
+    def test_edit_span_sets_test_budget(self):
+        self.write(".agents/guard.toml", 'test_command = "python -c \\"import time; time.sleep(2)\\""\ntest_timeout = 1\n')
+        self.post("a.py")
+        state.update(state.session_file("s1", "edits"), {}, lambda edits: {k: [v[0] - 100, v[1]] for k, v in edits.items()})
+        self.post("a.py")
+        self.assertGreater(loop.edit_seconds("s1", self.repo), 100)
+        self.assertEqual(gate(["--dirty", "s1", "--changed", "--run-tests"]), 0)
+        self.post("a.py")
+        self.assertLess(loop.edit_seconds("s1", self.repo), 100)
+
     def test_edit_after_pass_blocks_again(self):
         loop.record_pass(self.repo, time.time() - 5)
         self.post("a.py")

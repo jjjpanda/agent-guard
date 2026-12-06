@@ -83,7 +83,7 @@ def for_path(path: str) -> dict:
 
 def misplaced(path: str, cfg: dict) -> bool:
     allowed = cfg["placement"].get(os.path.splitext(path)[1].lower())
-    return bool(allowed) and enabled(cfg, "placement") and not matches(path, allowed)
+    return bool(allowed) and enabled(cfg, "placement") and not os.path.exists(path) and not matches(path, allowed)
 
 
 def enabled(cfg: dict, check: str) -> bool:
