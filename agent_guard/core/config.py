@@ -27,6 +27,7 @@ DEFAULTS = {
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
 }
 MERGED = ("protected", "firewall")
+OUTSIDE = "outside:"
 PLACEMENT = "agent-guard: {path} is outside the folders .agents/guard.toml allows for this file type (placement)."
 
 
@@ -51,6 +52,11 @@ def repo_root(path: str) -> Path | None:
     return next((d for d in (start, *start.parents) if (d / ".git").exists()), None)
 
 
+def local_plugin(base: Path, name: str) -> str:
+    path = os.path.normpath(base / name)
+    return path if under(path, base) else OUTSIDE + name
+
+
 def load(root: Path | None) -> dict:
     cfg = dict(DEFAULTS, root=root)
     for base in reversed((root, *root.parents) if root else ()):
@@ -61,7 +67,7 @@ def load(root: Path | None) -> dict:
             data[key] = cfg[key] + [(base, pattern) for pattern in data.get(key, [])]
         if data.get("placement"):
             data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
-        data["plugins"] = [str(base / p) if p.endswith(".py") else p for p in data.get("plugins", cfg["plugins"])]
+        data["plugins"] = [local_plugin(base, p) if p.endswith(".py") else p for p in data.get("plugins", cfg["plugins"])]
         if data.get("leak_patterns_file"):
             data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
         cfg.update(data)

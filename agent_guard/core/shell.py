@@ -14,6 +14,8 @@ NULL_TARGETS = {"/dev/null", "nul", "$null"}
 MUTATORS = {"new-item", "copy-item", "move-item", "rename-item", "remove-item", "cp", "mv", "rm", "rmdir", "del", "erase",
             "copy", "move", "ren", "touch", "ni", "cpi", "mi", "rni", "ri"}
 COPIERS = {"cp", "copy", "copy-item", "cpi"}
+MOVERS = {"mv", "move", "move-item", "mi", "ren", "rename-item", "rni"}
+CREATORS = {"new-item", "ni", "touch"}
 GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
 CHDIR = {"cd", "chdir", "set-location", "sl", "pushd", "push-location"}
 TOKEN = re.compile(r'"([^"]+)"|\'([^\']+)\'|([^\s"\'<>|;&(),]+)')
@@ -52,6 +54,23 @@ def write_targets(stage: str) -> list[str]:
     return []
 
 
+def destination(sources: list[str], target: str, cwd: str) -> list[str]:
+    path = resolve(target, cwd)
+    return [os.path.join(path, os.path.basename(s)) for s in sources] if os.path.isdir(path) else [path]
+
+
+def created(stage: str, cwd: str) -> list[str]:
+    name, args = command(stage)
+    files = operands(args)
+    if name == "git" and args[:1] and args[0].lower() == "mv":
+        name, files = "mv", operands(args[1:])
+    if name in COPIERS or name in MOVERS:
+        return destination(files[:-1], files[-1], cwd) if len(files) > 1 else []
+    if name in WRITERS or name in CREATORS or DOTNET_WRITER.search(stage) or (name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args)):
+        return [resolve(a, cwd) for a in files]
+    return []
+
+
 def listing_only(segment: str) -> bool:
     return all(command(stage)[0] in LISTING for stage in segment.split("|"))
 
@@ -62,8 +81,10 @@ def is_code(path: str) -> bool:
 
 def check_segment(segment: str, cwd: str):
     targets = {resolve(t, cwd) for t in REDIRECT.findall(segment) if t and t.strip("\"'").lower() not in NULL_TARGETS}
+    creates = set(targets)
     for stage in segment.split("|"):
         targets |= {resolve(t, cwd) for t in write_targets(stage)}
+        creates |= set(created(stage, cwd))
     configs = {}
     for token in tokens(segment):
         path = resolve(token, cwd)
@@ -82,10 +103,13 @@ def check_segment(segment: str, cwd: str):
             yield Decision("deny", f"agent-guard: {path} contains firewalled path(s); mutation blocked.")
         elif path in targets and enabled(cfg, "protected") and protected(path, cfg):
             yield Decision("force_ask", f"agent-guard: shell write to protected file {path}; manual review required.")
-        elif path in targets and misplaced(path, cfg):
-            yield Decision("deny", PLACEMENT.format(path=path))
         elif path in targets and is_code(path) and enabled(cfg, "shell_write"):
             yield Decision("ask", f"agent-guard: shell write to {path} skips the comment and leak checks; use the edit tool.")
+
+
+    for path in creates:
+        if misplaced(path, for_path(path)):
+            yield Decision("deny", PLACEMENT.format(path=path))
 
 
 def check(command_line: str, cwd: str):

@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from ..core import leak, loop
-from ..core.config import enabled, load
+from ..core.config import OUTSIDE, enabled, load
 from . import checks, commit, files, tools
 from .install import install
 
@@ -25,6 +25,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 
 def plugin(name: str):
+    if name.startswith(OUTSIDE):
+        raise ValueError("a plugin file must sit inside the folder of the guard.toml that lists it")
     if not name.endswith(".py"):
         try:
             return importlib.import_module(f"agent_guard.plugins.{name}")

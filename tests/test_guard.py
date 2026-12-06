@@ -94,6 +94,11 @@ class GuardTest(RepoCase):
         self.assertEqual(self.write_event("src/a.txt", "x\n").action, "allow")
         self.assertEqual(decide(Event("bash", command="echo x > src/b.md", cwd=cwd)).action, "deny")
         self.assertEqual(decide(Event("bash", command="echo x > notes/b.md", cwd=cwd)).action, "allow")
+        self.write("src/old.md", "x\n")
+        for command in ("rm src/old.md", "git rm src/old.md", "mv src/old.md notes/old.md"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+        for command in ("mv notes/a.md src/a.md", "cp README.md src/", "touch src/c.md"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
 
     def test_local_plugin_is_protected(self):
         self.write(".agents/guard.toml", 'plugins = ["tools/check.py"]\n')

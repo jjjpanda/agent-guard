@@ -210,3 +210,9 @@ class GateTest(RepoCase):
         code, out = self.gate("--changed")
         self.assertEqual(code, 1)
         self.assertIn("crashed: ImportError: bad import", out)
+
+    def test_plugin_outside_config_folder_fails(self):
+        self.write(".agents/guard.toml", 'plugins = ["../shared/check.py"]\n')
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("must sit inside the folder", out)
