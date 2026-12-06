@@ -25,6 +25,12 @@ def pre(payload: dict) -> dict:
 
 
 class AdapterTest(RepoCase):
+    def test_allow_listed_command_approved(self):
+        self.write(".agents/guard.toml", 'allow = ["git status"]\n')
+        for command, expected in (("git status", "allow"), ("git log", None)):
+            out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command}}))
+            self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, command)
+
     def test_edit_payload_denied(self):
         self.write("a.py", "x = 1\n")
         payload = pre({"tool_name": "Edit", "cwd": str(self.repo),

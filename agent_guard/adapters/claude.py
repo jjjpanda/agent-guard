@@ -7,8 +7,10 @@ from ..core.rules import MANUAL_ONLY
 from ..gate.install import ensure_global
 
 TOOLS = {"Write": "write", "Edit": "edit", "MultiEdit": "edit", "Bash": "bash", "Read": "read", "Glob": "read", "Grep": "read",
-         "WebFetch": "fetch"}
+         "WebFetch": "fetch", "NotebookEdit": "edit"}
+VERDICT = {"deny": "deny", "approve": "allow"}
 PATTERN_KEY = {"Glob": "pattern", "Grep": "glob"}
+PATH_KEYS = ("file_path", "notebook_path", "path")
 
 
 def to_event(payload: dict) -> Event | None:
@@ -21,7 +23,7 @@ def to_event(payload: dict) -> Event | None:
     edits = data.get("edits") or ([data] if name == "Edit" else [])
     return Event(
         tool=tool or "",
-        path=data.get("file_path") or data.get("path") or "",
+        path=next((data[k] for k in PATH_KEYS if data.get(k)), ""),
         edits=[{"old": e.get("old_string", ""), "new": e.get("new_string", ""), "replace_all": bool(e.get("replace_all"))} for e in edits],
         content=data.get("content", "") if name == "Write" else None,
         command=data.get("command", ""),
@@ -37,7 +39,7 @@ def to_event(payload: dict) -> Event | None:
 def pre_output(decision: Decision) -> dict:
     specific = {"hookEventName": "PreToolUse"}
     if decision.action != "allow":
-        specific["permissionDecision"] = "deny" if decision.action == "deny" else "ask"
+        specific["permissionDecision"] = VERDICT.get(decision.action, "ask")
         specific["permissionDecisionReason"] = decision.reason
     out = {}
     if decision.warnings:

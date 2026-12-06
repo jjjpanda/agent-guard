@@ -322,3 +322,22 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("bash", command="rm -rf .agents", cwd=cwd)).action, "force_ask")
         self.assertEqual(decide(Event("bash", command="mv .claude .claude.bak", cwd=cwd)).action, "force_ask")
         self.assertEqual(decide(Event("bash", command="rm -rf data", cwd=cwd)).action, "deny")
+
+    def test_allow_list_approves_only_listed_commands(self):
+        self.write("tools/check.py", "x = 1\n")
+        self.write(".agents/guard.toml", 'allow = ["python tools/check.py *"]\n')
+        cwd = str(self.repo)
+        bash = lambda command: decide(Event("bash", command=command, cwd=cwd)).action
+        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --changed'
+        self.assertEqual(bash("python tools/check.py --fast"), "approve")
+        self.assertEqual(bash(f'echo "a; b | c" | python {self.repo.as_posix()}/tools/check.py -'), "approve")
+        self.assertEqual(bash(gate), "approve")
+        for command in ("python other.py", "echo hi", "python tools/check.py > out.txt", "python tools/check.py && rm x",
+                        'echo "$(rm x)" | python tools/check.py', "python tools/check.py & rm x", "cd .. && python tools/check.py"):
+            self.assertEqual(bash(command), "allow", command)
+        self.write(".agents/guard.toml", 'allow = ["python tools/check.py *"]\ndisable = ["allow"]\n')
+        self.assertEqual(bash("python tools/check.py"), "allow")
+
+    def test_allow_list_never_overrides_a_block(self):
+        self.write(".agents/guard.toml", 'firewall = ["sealed"]\nallow = ["cat *"]\n')
+        self.assertEqual(decide(Event("bash", command="cat sealed/a.txt", cwd=str(self.repo))).action, "deny")

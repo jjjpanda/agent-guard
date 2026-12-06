@@ -1,6 +1,7 @@
 disable = ["self"]
 protected = ["docs/spec.md"]
 firewall = ["data/sealed"]
+allow = ["python scripts/project_check.py *", "cmake --build build"]
 leak_patterns = ["\\bACME\\b"]
 leak_patterns_file = ".agents/leaks.local"
 test_command = "python -m pytest -q"

@@ -68,6 +68,17 @@ def run_guard(args: list[str], stdin: bytes, env: dict[str, str], cwd: Path) -> 
     )
 
 
+CLAUDE_TOOLS = {
+    "bash": lambda step, path: ("Bash", {"command": step["command"]}),
+    "fetch": lambda step, path: ("WebFetch", {"url": step["url"], "prompt": "summarize"}),
+    "notebook": lambda step, path: ("NotebookEdit", {"notebook_path": path, "new_source": step.get("content", "")}),
+}
+ANTIGRAVITY_TOOLS = {
+    "bash": lambda step, path, cwd_dir: ("run_command", {"CommandLine": step["command"], "Cwd": str(cwd_dir)}),
+    "fetch": lambda step, path, cwd_dir: ("read_url_content", {"Url": step["url"]}),
+}
+
+
 def claude_payload(step: dict, cwd_dir: Path, session_id: str, mode: str) -> dict:
     kind = step["step"]
     if kind == "stop":
@@ -102,8 +113,8 @@ def claude_payload(step: dict, cwd_dir: Path, session_id: str, mode: str) -> dic
                     for e in edits
                 ],
             }
-    elif tool == "bash":
-        name, data = "Bash", {"command": step["command"]}
+    elif tool in CLAUDE_TOOLS:
+        name, data = CLAUDE_TOOLS[tool](step, path)
     elif "patterns" in step:
         name, data = "Glob", {"path": path, "pattern": step["patterns"][0]}
     else:
@@ -149,8 +160,8 @@ def antigravity_payload(step: dict, cwd_dir: Path, session_id: str) -> dict:
         else:
             name = "edit_file"
             args = {"Path": path, "Edits": [{"Target": e["old"], "Replacement": e["new"]} for e in edits]}
-    elif tool == "bash":
-        name, args = "run_command", {"CommandLine": step["command"], "Cwd": str(cwd_dir)}
+    elif tool in ANTIGRAVITY_TOOLS:
+        name, args = ANTIGRAVITY_TOOLS[tool](step, path, cwd_dir)
     elif "patterns" in step:
         name, args = "find_by_name", {"SearchDirectory": path, "Includes": step["patterns"]}
     else:

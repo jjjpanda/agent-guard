@@ -15,6 +15,7 @@ DEFAULTS = {
     "disable": [],
     "protected": [],
     "firewall": [],
+    "allow": [],
     "leak_patterns": [],
     "leak_patterns_file": "",
     "test_command": "",
@@ -28,7 +29,7 @@ DEFAULTS = {
     "max_nesting": 4,
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
 }
-MERGED = ("protected", "firewall")
+MERGED = ("protected", "firewall", "allow")
 OUTSIDE = "outside:"
 PLACEMENT = "agent-guard: {path} is outside the folders .agents/guard.toml allows for this file type (placement)."
 

@@ -84,6 +84,19 @@ python -I -S guard.py gate --changed --run-tests
 python -I -S -m unittest discover -s tests -t .
 ```
 
+## Allowed commands
+
+- Commands agent-guard asks agents to run skip the permission prompt in both harnesses:
+  - `python [-I -S] <agent-guard>/guard.py gate ...`
+  - `<agent-guard>/strata/.venv/.../strata check|score ...`
+- Add your own in `.agents/guard.toml`, such as `allow = ["python scripts/check.py *", "cmake --build build"]`.
+  - Script paths resolve from the folder that holds `.agents/`.
+  - A trailing `*` allows any extra arguments; without it, the command must match exactly.
+- Every part of the command must match; `echo` and `printf` may feed a pipe.
+- Redirects, `$()`, backticks, background `&` and `cd` are never approved.
+- A command that another check asks about or denies is never approved.
+- Opt out with `disable = ["allow"]`.
+
 ## Reply complexity
 
 Uses the [strata](https://github.com/jjjpanda/strata) submodule:

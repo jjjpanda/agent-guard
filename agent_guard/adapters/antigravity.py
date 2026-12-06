@@ -87,7 +87,7 @@ def to_event(payload: dict) -> Event | None:
 
 
 def pre_output(decision: Decision) -> dict:
-    if decision.action == "allow":
+    if decision.action in ("allow", "approve"):
         return NEUTRAL
     return {"decision": DECISIONS[decision.action], "reason": decision.reason}
 

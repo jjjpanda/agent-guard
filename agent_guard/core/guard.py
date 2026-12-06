@@ -4,7 +4,7 @@ import re
 import subprocess
 
 from .. import scanners
-from . import complexity, github, leak, seed, shell
+from . import allow, complexity, github, leak, seed, shell
 from .config import PLACEMENT, enabled, for_path, matches, misplaced, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
@@ -121,10 +121,16 @@ def check_read(event: Event) -> Decision:
     return strongest(decisions)
 
 
+def approve(decision: Decision, event: Event) -> Decision:
+    if decision.action == "allow" and allow.approved(event.command, event.cwd):
+        return Decision("approve", decision.reason, decision.warnings)
+    return decision
+
+
 def decide(event: Event) -> Decision:
     gh = event.tool in ("bash", "fetch") and enabled(for_path(resolve(".", event.cwd)), "gh")
     if event.tool == "bash":
-        return strongest(shell.check(event.command, event.cwd) + (github.check(event.command) if gh else []))
+        return approve(strongest(shell.check(event.command, event.cwd) + (github.check(event.command) if gh else [])), event)
     if event.tool == "fetch":
         return github.check_url(event.url) if gh else Decision()
     if event.tool in ("edit", "write"):
