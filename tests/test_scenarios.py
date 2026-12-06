@@ -241,9 +241,17 @@ def check_claude_pre(expect: str, target: Target, raw: str, out: dict, index: in
         raise ValueError(f"unknown expect: {expect}")
 
 
+def check_approve(target: Target, out: dict, index: int) -> None:
+    verdict = out.get("hookSpecificOutput", {}).get("permissionDecision") if target.harness == "claude" else out.get("decision")
+    assert verdict == "allow", f"step {index}: expected allow, got {out!r}"
+
+
 def check_pre(step: dict, target: Target, raw: str, index: int) -> None:
     expect = step["expect"]
     out = json.loads(raw) if raw.strip() else {}
+    if expect == "approve":
+        check_approve(target, out, index)
+        return
     if target.harness == "claude":
         check_claude_pre(expect, target, raw, out, index)
         return

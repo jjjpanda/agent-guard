@@ -18,7 +18,8 @@ TOOLS = {
 PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath", "SearchDirectory")
 STOP_REASONS = ("NO_TOOL_CALL",)
 NEUTRAL = {"decision": "ask"}
-DECISIONS = {"deny": "deny", "ask": "force_ask", "force_ask": "force_ask"}
+DECISIONS = {"deny": "deny", "ask": "force_ask", "force_ask": "force_ask", "approve": "allow"}
+APPROVED = "agent-guard: allow-listed command."
 
 
 def edits(data: dict) -> list[dict]:
@@ -87,9 +88,9 @@ def to_event(payload: dict) -> Event | None:
 
 
 def pre_output(decision: Decision) -> dict:
-    if decision.action in ("allow", "approve"):
+    if decision.action == "allow":
         return NEUTRAL
-    return {"decision": DECISIONS[decision.action], "reason": decision.reason}
+    return {"decision": DECISIONS[decision.action], "reason": decision.reason or APPROVED}
 
 
 def pre_invocation(payload: dict) -> dict:
