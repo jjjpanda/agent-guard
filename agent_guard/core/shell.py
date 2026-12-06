@@ -47,10 +47,18 @@ def operands(args: list[str]) -> list[str]:
     return [a for a in args if not a.startswith("-")]
 
 
+def copy_paths(args: list[str]) -> tuple[list[str], str | None]:
+    skip = VALUE_FLAGS | {"-destination"}
+    files = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1].lower() not in skip)]
+    if (target := flag_value(args, {"-destination"})) is not None:
+        return files, target
+    return files[:-1], files[-1] if files else None
+
+
 def write_targets(stage: str) -> list[str]:
     name, args = command(stage)
     if name in COPIERS:
-        return operands(args)[-1:]
+        return [t for t in copy_paths(args)[1:] if t is not None]
     if name in WRITERS or name in MUTATORS or DOTNET_WRITER.search(stage):
         return args
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
@@ -76,7 +84,8 @@ def created(stage: str, cwd: str) -> list[str]:
     name, args = command(stage)
     files = operands(args)
     if name == "git" and args[:1] and args[0].lower() == "mv":
-        name, files = "mv", operands(args[1:])
+        name, args = "mv", args[1:]
+        files = operands(args)
     if name in RENAMERS:
         return [os.path.join(os.path.dirname(resolve(files[0], cwd)), files[-1])] if len(files) > 1 else []
     if name in {"new-item", "ni"} and (leaf := flag_value(args, {"-name"})) is not None:
@@ -84,7 +93,8 @@ def created(stage: str, cwd: str) -> list[str]:
             (a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1].lower() not in NEW_ITEM_FLAGS)), ".")
         return [resolve(os.path.join(folder, leaf), cwd)]
     if name in COPIERS or name in MOVERS:
-        return destination(files[:-1], files[-1], cwd) if len(files) > 1 else []
+        sources, target = copy_paths(args)
+        return destination(sources, target, cwd) if sources and target is not None else []
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
         return [resolve(a, cwd) for a in files[-1:]]
     if name in WRITERS and name not in TEE:
