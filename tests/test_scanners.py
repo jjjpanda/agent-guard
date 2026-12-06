@@ -106,6 +106,29 @@ class BlockLengthTest(unittest.TestCase):
         self.assertEqual(scanners.long_blocks("a.py", text, 3), [(1, 6)])
 
 
+class ComplexityTest(unittest.TestCase):
+    def test_python_branches_and_nesting(self):
+        text = (
+            "def f(a, b):\n"
+            "    if a and b:\n"
+            "        for x in a:\n"
+            "            while x:\n"
+            "                x -= 1\n"
+            "    elif b:\n"
+            "        pass\n"
+            "    elif a:\n"
+            "        pass\n"
+            "    def g():\n"
+            "        if a:\n"
+            "            pass\n"
+        )
+        self.assertEqual(scanners.complexity("a.py", text), [("f", 1, 12, 7, 3), ("g", 10, 12, 2, 1)])
+
+    def test_unparsed_or_unsupported(self):
+        self.assertEqual(scanners.complexity("a.py", "def f(:\n"), [])
+        self.assertEqual(scanners.complexity("a.js", "function f() { if (a) {} }"), [])
+
+
 class HandoffScannerTest(unittest.TestCase):
     def test_jsx_text_and_attributes(self):
         text = "const a = <p title=\"//x\">See https://x.y, don't {/* yes */}<b>{n / 2}</b></p>; // yes\n"

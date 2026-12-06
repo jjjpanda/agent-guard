@@ -13,6 +13,9 @@ FALLBACK_STRINGS = (
 )
 STATEMENT_START = {tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, None}
 STATEMENT_END = {tokenize.NEWLINE, tokenize.ENDMARKER}
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+BRANCHES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.IfExp, ast.comprehension, ast.match_case)
+NESTS = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.TryStar, ast.With, ast.AsyncWith, ast.Match)
 
 
 def push(code: list, token: tokenize.TokenInfo) -> None:
@@ -54,11 +57,39 @@ def spans(text: str, ext: str) -> list[Span]:
     return found
 
 
-def long_blocks(text: str, ext: str, limit: int) -> list[tuple[int, int]]:
+def functions(text: str) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return []
-    functions = (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))
-    sizes = ((n.lineno, (n.end_lineno or n.lineno) - n.lineno + 1) for n in functions)
+    return [n for n in ast.walk(tree) if isinstance(n, FUNCTIONS)]
+
+
+def long_blocks(text: str, ext: str, limit: int) -> list[tuple[int, int]]:
+    sizes = ((n.lineno, (n.end_lineno or n.lineno) - n.lineno + 1) for n in functions(text))
     return [(line, size) for line, size in sizes if size > limit]
+
+
+def own(node: ast.AST):
+    for child in ast.iter_child_nodes(node):
+        if not isinstance(child, FUNCTIONS):
+            yield child
+            yield from own(child)
+
+
+def cyclomatic(function: ast.AST) -> int:
+    return 1 + sum(len(n.values) - 1 if isinstance(n, ast.BoolOp) else isinstance(n, BRANCHES) for n in own(function))
+
+
+def deepens(parent: ast.AST, child: ast.AST) -> bool:
+    is_elif = isinstance(parent, ast.If) and isinstance(child, ast.If) and parent.orelse == [child]
+    return isinstance(child, NESTS) and not is_elif
+
+
+def nesting(node: ast.AST) -> int:
+    depths = (nesting(c) + deepens(node, c) for c in ast.iter_child_nodes(node) if not isinstance(c, FUNCTIONS))
+    return max(depths, default=0)
+
+
+def complexity(text: str, ext: str) -> list[tuple[str, int, int, int, int]]:
+    return [(n.name, n.lineno, n.end_lineno or n.lineno, cyclomatic(n), nesting(n)) for n in functions(text)]

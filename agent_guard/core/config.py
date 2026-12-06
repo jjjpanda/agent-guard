@@ -24,6 +24,8 @@ DEFAULTS = {
     "placement": {},
     "max_file_lines": 800,
     "max_block_lines": 150,
+    "max_complexity": 15,
+    "max_nesting": 4,
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
 }
 MERGED = ("protected", "firewall")

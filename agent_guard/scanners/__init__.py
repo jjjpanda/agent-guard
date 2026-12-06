@@ -82,3 +82,8 @@ def long_blocks(path: str, text: str, limit: int) -> list[tuple[int, int]]:
     module = scanner(path)
     hook = getattr(module, "long_blocks", None)
     return hook(text, kind(path), limit) if hook else []
+
+
+def complexity(path: str, text: str) -> list[tuple[str, int, int, int, int]]:
+    hook = getattr(scanner(path), "complexity", None)
+    return hook(text, kind(path)) if hook else []
