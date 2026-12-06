@@ -4,6 +4,7 @@ import sys
 from ..core import brevity, guard, loop
 from ..core.event import Decision, Event
 from ..core.rules import MANUAL_ONLY
+from ..gate.install import ensure_global
 
 TOOLS = {"Write": "write", "Edit": "edit", "MultiEdit": "edit", "Bash": "bash", "Read": "read", "Glob": "read", "Grep": "read",
          "WebFetch": "fetch"}
@@ -24,7 +25,7 @@ def to_event(payload: dict) -> Event | None:
         edits=[{"old": e.get("old_string", ""), "new": e.get("new_string", ""), "replace_all": bool(e.get("replace_all"))} for e in edits],
         content=data.get("content", "") if name == "Write" else None,
         command=data.get("command", ""),
-        url=data.get("url", ""),
+        url=data.get("url") or "",
         patterns=[pattern] if isinstance(pattern, str) else [],
         cwd=payload.get("cwd", ""),
         session_id=payload.get("session_id", ""),
@@ -48,7 +49,8 @@ def pre_output(decision: Decision) -> dict:
 
 
 def context(event_name: str, cwd: str) -> dict:
-    text = brevity.session_prompt(cwd) if event_name == "SessionStart" else brevity.prompt(cwd)
+    texts = [brevity.session_prompt(cwd), ensure_global()] if event_name == "SessionStart" else [brevity.prompt(cwd)]
+    text = "\n".join(t for t in texts if t)
     return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}} if text else {}
 
 
@@ -65,7 +67,7 @@ def handle(payload: dict) -> dict:
     if event_name == "PostToolUse":
         if event:
             loop.record_edit(event)
-        return context(event_name, payload.get("cwd", ""))
+        return {}
     if event_name in ("UserPromptSubmit", "SessionStart"):
         return context(event_name, payload.get("cwd", ""))
     if event_name == "Stop":

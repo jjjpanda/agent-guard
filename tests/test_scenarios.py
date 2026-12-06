@@ -8,7 +8,6 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_guard.core import brevity
 
 from . import workspace as ws
 
@@ -370,9 +369,7 @@ def execute_scenario(cache: ws.TemplateCache, name: str, header: dict, steps: li
             if kind == "pre":
                 check_pre(step, target, raw, index)
             elif kind == "post":
-                expected = {} if target.harness == "antigravity" else {"hookSpecificOutput": {
-                    "hookEventName": "PostToolUse", "additionalContext": brevity.PROMPT}}
-                assert json.loads(raw) == expected, f"step {index}: unexpected post {raw!r}"
+                assert json.loads(raw or "{}") == {}, f"step {index}: unexpected post {raw!r}"
             elif kind == "stop":
                 check_stop(step, target, raw, workspace, session_id, index)
             else:

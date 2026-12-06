@@ -72,19 +72,25 @@ class AdapterTest(RepoCase):
         self.assertEqual(claude.handle(pre({"tool_name": "WebSearch", "tool_input": {}})), {})
 
     def test_webfetch_github_denied(self):
-        for url, expected in (("https://github.com/o/r/pull/1", "deny"), ("https://example.com", None)):
+        cases = (("https://github.com/o/r/pull/1", "deny"), ("https://user@github.com/a", "deny"),
+                 ("https://docs.github.com/en", None), ("https://example.com", None), (None, None))
+        for url, expected in cases:
             out = claude.handle(pre({"tool_name": "WebFetch", "cwd": str(self.repo), "tool_input": {"url": url}}))
             self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, url)
+        post = {"hook_event_name": "PostToolUse", "tool_name": "WebFetch", "cwd": str(self.repo), "tool_input": {"url": "x"}}
+        self.assertNotIn("permissionDecision", claude.handle(post).get("hookSpecificOutput", {}))
 
     def test_brevity_context(self):
-        for event in ("UserPromptSubmit", "PostToolUse"):
-            payload = {"hook_event_name": event, "session_id": "s1", "cwd": str(self.repo), "tool_name": "Write",
-                       "tool_input": {"file_path": "a.py", "content": "x = 1\n"}}
-            expected = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": brevity.PROMPT}}
-            self.assertEqual(claude.handle(payload), expected, event)
-            self.write(".agents/guard.toml", 'disable = ["brevity"]\n')
-            self.assertEqual(claude.handle(payload), {}, event)
-            (self.repo / ".agents" / "guard.toml").unlink()
+        payload = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)}
+        expected = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": brevity.PROMPT}}
+        self.assertEqual(claude.handle(payload), expected)
+        self.write(".agents/guard.toml", 'disable = ["brevity"]\n')
+        self.assertEqual(claude.handle(payload), {})
+
+    def test_post_tool_adds_no_context(self):
+        payload = {"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": str(self.repo), "tool_name": "Write",
+                   "tool_input": {"file_path": "a.py", "content": "x = 1\n"}}
+        self.assertEqual(claude.handle(payload), {})
 
     def test_limits_from_stop_reach_prompt(self):
         self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
@@ -121,8 +127,9 @@ class WiringTest(unittest.TestCase):
     def test_sample_hooks(self):
         spec = json.loads(SAMPLE.read_text(encoding="utf-8"))["hooks"]
         self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
-        for event in ("PreToolUse", "PostToolUse"):
-            self.assertEqual(set(spec[event][0]["matcher"].split("|")), set(claude.TOOLS), event)
+        self.assertEqual(set(spec["PreToolUse"][0]["matcher"].split("|")), set(claude.TOOLS))
+        edits = {name for name, kind in claude.TOOLS.items() if kind in ("edit", "write")}
+        self.assertEqual(set(spec["PostToolUse"][0]["matcher"].split("|")), edits)
 
 
 class FailSafeTest(RepoCase):

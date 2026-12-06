@@ -6,12 +6,14 @@ from ..core import brevity, guard, loop
 from ..core.config import resolve
 from ..core.event import Decision, Event
 from ..core.rules import MANUAL_ONLY
+from ..gate.install import ensure_global
 
 TOOLS = {
     "edit_file": "edit", "replace_file_content": "edit",
     "write_file": "write", "write_to_file": "write",
     "run_command": "bash",
     "read_file": "read", "view_file": "read", "list_dir": "read", "grep_search": "read", "find_by_name": "read",
+    "read_url_content": "fetch",
 }
 PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath", "SearchDirectory")
 STOP_REASONS = ("NO_TOOL_CALL",)
@@ -63,6 +65,7 @@ def to_event(payload: dict) -> Event | None:
         parallel="TargetContent" not in data,
         content=content(data, path, cwd) if tool == "write" else None,
         command=data.get("CommandLine", ""),
+        url=data.get("Url") or "",
         patterns=[p for p in patterns if isinstance(p, str)],
         cwd=cwd,
         session_id=payload.get("conversationId", ""),
@@ -83,7 +86,7 @@ def handle(payload: dict) -> dict:
         messages = loop.take_warnings(payload.get("conversationId", ""))
         first = payload.get("invocationNum", 0) == 0
         cwd = payload.get("cwd", "")
-        texts = [brevity.session_prompt(cwd) if first else "", brevity.prompt(cwd)]
+        texts = [brevity.session_prompt(cwd) if first else "", ensure_global() if first else "", brevity.prompt(cwd)]
         messages += [text for text in texts if text]
         return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}
     event = to_event(payload)

@@ -4,8 +4,8 @@ import re
 import subprocess
 
 from .. import scanners
-from . import github, leak, shell
-from .config import enabled, for_path, matches, resolve, sealed_below
+from . import github, leak, seed, shell
+from .config import PLACEMENT, enabled, for_path, matches, misplaced, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
 
@@ -86,6 +86,10 @@ def check_file(event: Event) -> Decision:
         return Decision()
     if enabled(cfg, "protected") and protected(path, cfg):
         return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
+    if misplaced(path, cfg):
+        return Decision("deny", PLACEMENT.format(path=path))
+    if enabled(cfg, "seed_tests") and (costly := seed.check(path, cfg)).action != "allow":
+        return costly
     before, after = simulate(event, path)
     lines = changed_lines(before, after)
     checks = []
@@ -110,9 +114,9 @@ def check_read(event: Event) -> Decision:
 
 
 def decide(event: Event) -> Decision:
-    gh = enabled(for_path(resolve(".", event.cwd)), "gh")
+    gh = event.tool in ("bash", "fetch") and enabled(for_path(resolve(".", event.cwd)), "gh")
     if event.tool == "bash":
-        return strongest(shell.check(event.command, event.cwd) + (list(github.check(event.command)) if gh else []))
+        return strongest(shell.check(event.command, event.cwd) + (github.check(event.command) if gh else []))
     if event.tool == "fetch":
         return github.check_url(event.url) if gh else Decision()
     if event.tool in ("edit", "write"):

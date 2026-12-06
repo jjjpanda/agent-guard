@@ -1,10 +1,36 @@
 import fnmatch
 import os
+from pathlib import Path
 
 from .config import GUARD_ROOT, STATE_DIR, matches, same, under
 
 RULE_FILES = {"agents.md", "claude.md", "gemini.md"}
+CONFIG = {
+    (".claude", "*"),
+    (".claude-plugin", "*"),
+    (".agents", "hooks.json"),
+    (".agents", "guard.toml"),
+    ("hooks", "hooks.json"),
+    ("antigravity-cli", "settings*.json"),
+}
+HOME_FILES = (Path.home() / ".claude.json", Path.home() / ".gitconfig")
+HOME_DIRS = (Path.home() / ".claude" / "scripts",)
 MANUAL_ONLY = "agent-guard: protected file. Halt and ask the user to make this edit by hand, or to approve it in manual mode."
+
+
+def config_file(name: str, parent: str) -> bool:
+    return any(parent == folder and fnmatch.fnmatch(name, glob) for folder, glob in CONFIG)
+
+
+def claude_plugin(folder: Path) -> bool:
+    return (folder / ".claude-plugin" / "plugin.json").is_file()
+
+
+def plugin_root(path: str) -> bool:
+    folder = Path(path).parent
+    if claude_plugin(folder) or (folder.name == "hooks" and claude_plugin(folder.parent)):
+        return True
+    return (folder / "plugin.json").is_file() and (folder / "hooks.json").is_file()
 
 
 def protected(path: str, cfg: dict) -> bool:
@@ -13,10 +39,12 @@ def protected(path: str, cfg: dict) -> bool:
     return (
         name in RULE_FILES
         or name in {".agents", ".claude"}
-        or (parent == ".claude" and fnmatch.fnmatch(name, "settings*.json"))
-        or (parent == ".agents" and name in {"hooks.json", "guard.toml"})
-        or (parent == "hooks" and name == "hooks.json")
+        or config_file(name, parent)
+        or plugin_root(path)
+        or any(same(path, f) for f in HOME_FILES)
+        or any(under(path, d) for d in HOME_DIRS)
         or bool(cfg["leak_patterns_file"] and same(path, cfg["leak_patterns_file"]))
+        or any(same(path, p) for p in cfg["plugins"] if p.endswith(".py"))
         or under(path, GUARD_ROOT)
         or under(path, STATE_DIR)
         or matches(path, cfg["protected"])

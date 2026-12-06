@@ -1,8 +1,11 @@
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from agent_guard.gate.install import ensure_global
 
 IDENTITY = {"home": "/home/zed-tester", "user": "zed-tester", "email": "zed@example.invalid"}
 
@@ -14,8 +17,13 @@ class RepoCase(unittest.TestCase):
         self.repo = Path(temp.name) / "repo"
         self.repo.mkdir()
         self.state = Path(temp.name) / "state"
+        self.gitconfig = Path(temp.name) / "gitconfig"
+        patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.gitconfig)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        ensure_global()
         self.git("init", "-q")
-        self.git("config", "user.email", IDENTITY["email"])
+        self.git("config", "user.email", "1+tester@users.noreply.github.com")
         self.git("config", "user.name", "tester")
         for target in ("agent_guard.core.state.STATE_DIR", "agent_guard.core.rules.STATE_DIR"):
             patcher = mock.patch(target, self.state)

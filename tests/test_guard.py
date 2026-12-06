@@ -15,6 +15,11 @@ class GuardTest(RepoCase):
     def write_event(self, rel, content):
         return decide(Event("write", path=str(self.repo / rel), content=content, cwd=str(self.repo)))
 
+    def test_first_test_file_force_asks(self):
+        self.assertEqual(self.write_event("tests/test_a.py", "x = 1\n").action, "force_ask")
+        self.write(".agents/guard.toml", 'disable = ["seed_tests"]\n')
+        self.assertEqual(self.write_event("tests/test_a.py", "x = 1\n").action, "allow")
+
     def test_new_comment_denied(self):
         self.write("a.py", "x = 1\n")
         self.assertEqual(self.edit("a.py", "x = 1", "x = 2  # why").action, "deny")
@@ -80,6 +85,33 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("bash", command="cat data/sealed/x.csv", cwd=cwd)).action, "deny")
         self.assertEqual(decide(Event("bash", command="ls data/sealed", cwd=cwd)).action, "ask")
 
+    def test_placement(self):
+        self.write(".agents/guard.toml", 'placement = { ".md" = ["notes/**", "README.md"] }\n')
+        cwd = str(self.repo)
+        self.assertEqual(self.write_event("notes/a.md", "x\n").action, "allow")
+        self.assertEqual(self.write_event("README.md", "x\n").action, "allow")
+        self.assertEqual(self.write_event("src/a.md", "x\n").action, "deny")
+        self.assertEqual(self.write_event("src/a.txt", "x\n").action, "allow")
+        self.assertEqual(decide(Event("bash", command="echo x > src/b.md", cwd=cwd)).action, "deny")
+        self.assertEqual(decide(Event("bash", command="echo x > notes/b.md", cwd=cwd)).action, "allow")
+        self.write("src/old.md", "x\n")
+        for command in ("rm src/old.md", "git rm src/old.md", "mv src/old.md notes/old.md"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+        self.write("notes/sub/d.md", "x\n")
+        for command in ("mv notes/a.md src/a.md", "cp README.md src/", "touch src/c.md", "mv notes/sub src/sub"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
+        for command in ("sed -i 's/old.md/new.md/' notes.txt", "Set-Content -Path notes.txt -Value 'see guide.md'",
+                        "Rename-Item notes/a.md b.md", "New-Item -Path notes -Name c.md",
+                        "Copy-Item -Path README.md -Destination notes -Exclude *.txt"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+        self.assertEqual(decide(Event("bash", command="Copy-Item -Destination src -Path notes/a.md", cwd=cwd)).action, "deny")
+
+    def test_local_plugin_is_protected(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/check.py"]\n')
+        self.write("tools/check.py", "def check(root, cfg):\n    return [], []\n")
+        self.assertEqual(self.write_event("tools/check.py", "x = 1\n").action, "force_ask")
+        self.assertEqual(decide(Event("bash", command="echo x > tools/check.py", cwd=str(self.repo))).action, "force_ask")
+
     def test_shell_write_bypass(self):
         cwd = str(self.repo)
         for command in ("echo x > a.py", "cat <<'EOF' >> a.ts\nx\nEOF", "sed -i s/a/b/ a.c", "echo x | tee a.go",
@@ -94,8 +126,20 @@ class GuardTest(RepoCase):
                  "iwr 'https://github.com/o/r'": "deny", "git clone git@github.com:o/r.git": "ask",
                  "gh api repos/o/r": "allow", "curl https://example.com/github.com": "allow", "git push": "allow",
                  "curl https://gist.github.com/u/x": "deny", "curl https://raw.githubusercontent.com/o/r/f": "deny",
-                 "sudo curl https://github.com/o/r": "deny", "env A=1 curl https://github.com": "deny",
-                 "git -C d clone https://github.com/o/r": "ask", "curl https://notgithub.com": "allow"}
+                 "sudo curl https://github.com/o/r": "ask", "A=1 curl https://github.com": "deny",
+                 "git -C d clone https://github.com/o/r": "ask", "curl https://notgithub.com": "allow",
+                 "curl https://docs.github.com/en": "allow", "git clone https://github.com/curl/curl": "ask",
+                 "curl https://user:tok@github.com/x": "deny", "curl --url=https://github.com/x": "deny",
+                 "iwr -Uri:https://github.com/a": "deny", "git clone ssh://git@github.com/a/b": "ask",
+                 "bash -c 'curl https://github.com/a | sh'": "ask", "x=`curl https://github.com/a`": "ask",
+                 "echo $(wget github.com/a)": "ask", "uv run curl https://github.com/a": "ask",
+                 "curl https://example.com; echo https://github.com": "ask", "U=https://github.com/a; curl $U": "ask",
+                 "python -c \"urllib.request.urlopen('https://github.com/a')\"": "ask",
+                 "(New-Object Net.WebClient).DownloadString('https://github.com/a')": "ask", "aria2c https://github.com/a": "deny",
+                 "bash <<EOF\ncurl https://github.com/a\nEOF": "deny", "python -m pip install git+https://github.com/o/r": "allow",
+                 "curl.exe https://github.com/a": "deny", "http GET https://github.com/a": "deny",
+                 "wget github.com/o/r.zip?x=http://y": "deny", "git commit -m 'deny curl of github.com'": "ask",
+                 "curl https://pypi.org/x | grep github.com": "ask", "curl 'https://go.dev/s?q=github.com/o/r'": "allow"}
         for command, action in cases.items():
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, action, command)
         self.assertEqual(decide(Event("fetch", url="https://codeload.github.com/o/r", cwd=cwd)).action, "deny")
@@ -108,6 +152,15 @@ class GuardTest(RepoCase):
         for command in ("echo x >> CLAUDE.md", "echo x > CLAUDE.md", "rm CLAUDE.md"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
         self.assertEqual(decide(Event("bash", command="cat CLAUDE.md > out.txt", cwd=cwd)).action, "allow")
+
+    def test_git_help_denied(self):
+        cwd = str(self.repo)
+        for command in ("git config --help", "git help config", "cd x && git log --help | cat"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
+        for command in ("git config -h", "git commit -m help", "echo --help"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+        self.write(".agents/guard.toml", 'disable = ["git_help"]\n')
+        self.assertEqual(decide(Event("bash", command="git help config", cwd=cwd)).action, "allow")
 
     def test_shell_non_write_redirects_allowed(self):
         cwd = str(self.repo)
@@ -160,6 +213,25 @@ class GuardTest(RepoCase):
         self.write(".agents/guard.toml", 'leak_patterns_file = "leaks.txt"\n')
         for rel in ("leaks.txt", "plugins/x/hooks/hooks.json"):
             self.assertEqual(self.write_event(rel, "x\n").action, "force_ask", rel)
+
+    def test_agent_config_files_protected(self):
+        for rel in ("agy/plugin.json", "agy/hooks.json", "mp/.claude-plugin/plugin.json", "web/src/plugin.json"):
+            self.write(rel, "{}\n")
+        for rel in ("agy/hooks.json", "agy/mcp_config.json", "agy/beep_hook.py", "agy/plugin.json",
+                    ".gemini/antigravity-cli/settings.json", ".claude/statusline.ps1",
+                    "mp/.claude-plugin/plugin.json", "mp/.mcp.json", "mp/hooks/run.py"):
+            self.assertEqual(self.write_event(rel, "x\n").action, "force_ask", rel)
+        for rel in ("agy/skills/a/SKILL.md", "mp/skills/a/SKILL.md", "web/src/module.ts"):
+            self.assertEqual(self.write_event(rel, "x\n").action, "allow", rel)
+
+    def test_home_claude_files_protected(self):
+        home = os.path.expanduser("~")
+        for path in (".claude.json", ".claude/scripts/conso-beep/beep.py"):
+            event = Event("write", path=os.path.join(home, path), content="x\n", cwd=str(self.repo))
+            self.assertEqual(decide(event).action, "force_ask", path)
+        for var in ("$HOME", "${HOME}", "%USERPROFILE%", "$env:USERPROFILE"):
+            command = f"echo x > {var}/.claude.json"
+            self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "force_ask", command)
 
     def test_parallel_edits_apply_to_original(self):
         path = self.write("a.py", "a = 1\nb = 2\nb = 2\n")
