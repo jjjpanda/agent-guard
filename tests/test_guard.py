@@ -28,6 +28,43 @@ class GuardTest(RepoCase):
         self.write("a.py", "# legacy\nx = 1\ny = 2\n")
         self.assertEqual(self.edit("a.py", "y = 2", "y = 3").action, "allow")
 
+    def test_complexity_denied_only_when_worse(self):
+        self.write(".agents/guard.toml", "max_complexity = 2\nmax_nesting = 1\n")
+        self.write("a.py", "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n")
+        self.assertEqual(self.edit("a.py", "return 2", "return 3").action, "allow")
+        decision = self.edit("a.py", "return 2", "return 3 if a else 4")
+        self.assertEqual(decision.action, "deny")
+        self.assertIn("f has complexity 4 (max 2)", decision.reason)
+        self.write(".agents/guard.toml", 'max_complexity = 2\ndisable = ["complexity"]\n')
+        self.assertEqual(self.edit("a.py", "return 2", "return 3 if a else 4").action, "allow")
+
+    def test_complexity_same_method_name_in_two_classes(self):
+        self.write(".agents/guard.toml", "max_complexity = 2\n")
+        body = "    def run(self, a):\n        if a:\n            if a:\n                return 1\n        return {}\n"
+        self.write("a.py", "x = 1\n\n\nclass A:\n" + body.format(2) + "\n\nclass B:\n" + body.format(5))
+        self.assertEqual(self.edit("a.py", "x = 1", "x = 2").action, "allow")
+        decision = self.edit("a.py", "return 5", "return 6 if a else 7")
+        self.assertEqual(decision.action, "deny")
+        self.assertIn("B.run has complexity 4 (max 2)", decision.reason)
+
+    def test_complexity_new_simple_function_with_same_name_allowed(self):
+        self.write(".agents/guard.toml", "max_complexity = 2\n")
+        self.write("a.py", "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n")
+        stub = "@overload\ndef f(a: int) -> int: ...\n\n\ndef f(a):"
+        self.assertEqual(self.edit("a.py", "def f(a):", stub).action, "allow")
+
+    def test_complexity_skipped_when_old_file_does_not_parse(self):
+        self.write(".agents/guard.toml", "max_complexity = 2\n")
+        self.write("a.py", "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2 +\n")
+        self.assertEqual(self.edit("a.py", "return 2 +", "return 2").action, "allow")
+
+    def test_complexity_class_rename_denied(self):
+        self.write(".agents/guard.toml", "max_complexity = 2\n")
+        self.write("a.py", "class B:\n    def run(self, a):\n        if a:\n            if a:\n                return 1\n        return 2\n")
+        decision = self.edit("a.py", "class B:", "class C:")
+        self.assertEqual(decision.action, "deny")
+        self.assertIn("C.run has complexity 3 (max 2)", decision.reason)
+
     def test_multi_edit_simulated_in_order(self):
         self.write("a.py", "a = 1\nb = 2\n")
         event = Event("edit", path=str(self.repo / "a.py"), cwd=str(self.repo),

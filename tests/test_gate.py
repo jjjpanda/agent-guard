@@ -67,6 +67,28 @@ class GateTest(RepoCase):
             self.assertIn("a.py:1: block is 4 lines", out)
             self.assertNotIn("a.py: 7 lines", out)
 
+    def test_complexity_ratchet_forces_split_on_touch(self):
+        self.write(".agents/guard.toml", "max_complexity = 2\nmax_nesting = 1\n")
+        legacy = "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n\n\nx = 1\n"
+        self.write("a.py", legacy)
+        self.commit()
+        self.write("a.py", legacy.replace("x = 1", "x = 2"))
+        self.assertEqual(self.gate("--changed")[0], 0)
+        self.write("a.py", legacy.replace("return 2", "return 3"))
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("a.py:1: f has complexity 3 (max 2)", out)
+        self.assertIn("a.py:1: f has nesting 2 (max 1)", out)
+
+    def test_complexity_limits_and_opt_out(self):
+        self.write("a.py", "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n")
+        self.write(".agents/guard.toml", "max_complexity = 0\nmax_nesting = 1\n")
+        out = self.gate("--changed")[1]
+        self.assertNotIn("complexity", out)
+        self.assertIn("nesting 2", out)
+        self.write(".agents/guard.toml", 'max_nesting = 1\ndisable = ["complexity"]\n')
+        self.assertNotIn("nesting", self.gate("--changed")[1])
+
     def test_length_ratchet_new_staged_file(self):
         self.write(".agents/guard.toml", "max_file_lines = 3\n")
         self.commit()
