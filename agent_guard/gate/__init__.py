@@ -5,8 +5,8 @@ import time
 from pathlib import Path
 
 from ..core import leak, loop
-from ..core.config import enabled, load
-from . import checks, commit, files, tools
+from ..core.config import OUTSIDE, enabled, load
+from . import checks, commit, files, local, tools
 from .install import install
 
 
@@ -23,6 +23,17 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def plugin(name: str, root: Path, cfg: dict) -> tuple[list[str], list[str]]:
+    if name.startswith(OUTSIDE):
+        raise ValueError("a plugin file must sit inside the folder of the guard.toml that lists it")
+    if name.endswith(".py"):
+        return local.run(name, root, cfg)
+    try:
+        return importlib.import_module(f"agent_guard.plugins.{name}").check(root, cfg)
+    except ModuleNotFoundError:
+        return [f"unknown plugin: {name}"], []
+
+
 def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
     errors, warnings = [], []
     changed = files.collect(root, mode)
@@ -36,10 +47,10 @@ def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: floa
         errors, warnings = errors + found, warnings + warned
     for name in cfg["plugins"]:
         try:
-            found, warned = importlib.import_module(f"agent_guard.plugins.{name}").check(root, cfg)
-            errors, warnings = errors + found, warnings + warned
-        except ModuleNotFoundError:
-            errors.append(f"unknown plugin: {name}")
+            found, warned = plugin(name, root, cfg)
+        except Exception as error:
+            found, warned = [f"plugin {name} crashed: {type(error).__name__}: {error}"], []
+        errors, warnings = errors + found, warnings + warned
     if with_tests and enabled(cfg, "tests") and not errors:
         found, warned = tools.run_tests(root, cfg, edit_seconds)
         errors, warnings = errors + found, warnings + warned

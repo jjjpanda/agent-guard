@@ -85,6 +85,28 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("bash", command="cat data/sealed/x.csv", cwd=cwd)).action, "deny")
         self.assertEqual(decide(Event("bash", command="ls data/sealed", cwd=cwd)).action, "ask")
 
+    def test_placement(self):
+        self.write(".agents/guard.toml", 'placement = { ".md" = ["notes/**", "README.md"] }\n')
+        cwd = str(self.repo)
+        self.assertEqual(self.write_event("notes/a.md", "x\n").action, "allow")
+        self.assertEqual(self.write_event("README.md", "x\n").action, "allow")
+        self.assertEqual(self.write_event("src/a.md", "x\n").action, "deny")
+        self.assertEqual(self.write_event("src/a.txt", "x\n").action, "allow")
+        self.assertEqual(decide(Event("bash", command="echo x > src/b.md", cwd=cwd)).action, "deny")
+        self.assertEqual(decide(Event("bash", command="echo x > notes/b.md", cwd=cwd)).action, "allow")
+        self.write("src/old.md", "x\n")
+        for command in ("rm src/old.md", "git rm src/old.md", "mv src/old.md notes/old.md"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+        self.write("notes/sub/d.md", "x\n")
+        for command in ("mv notes/a.md src/a.md", "cp README.md src/", "touch src/c.md", "mv notes/sub src/sub"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
+
+    def test_local_plugin_is_protected(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/check.py"]\n')
+        self.write("tools/check.py", "def check(root, cfg):\n    return [], []\n")
+        self.assertEqual(self.write_event("tools/check.py", "x = 1\n").action, "force_ask")
+        self.assertEqual(decide(Event("bash", command="echo x > tools/check.py", cwd=str(self.repo))).action, "force_ask")
+
     def test_shell_write_bypass(self):
         cwd = str(self.repo)
         for command in ("echo x > a.py", "cat <<'EOF' >> a.ts\nx\nEOF", "sed -i s/a/b/ a.c", "echo x | tee a.go",

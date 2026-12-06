@@ -37,7 +37,17 @@ def body(name: str, flag: str) -> str:
     )
 
 
+def nested(root: Path) -> list[Path]:
+    return [d for d in sorted(root.iterdir()) if d.is_dir() and (d / ".git").exists()]
+
+
 def install(root: Path) -> int:
+    failed = max([install_repo(repo) for repo in [root, *nested(root)]])
+    print(ensure_global() or "agent-guard: global commit-msg hook already set")
+    return failed
+
+
+def install_repo(root: Path) -> int:
     out = git(root, "rev-parse", "--git-path", "hooks")
     if out is None:
         print("agent-guard: not a git repo", file=sys.stderr)
@@ -53,5 +63,4 @@ def install(root: Path) -> int:
         hook.write_text(body(name, flag), encoding="utf-8", newline="\n")
         hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         print(f"agent-guard: installed {hook}")
-    print(ensure_global() or "agent-guard: global commit-msg hook already set")
     return 0

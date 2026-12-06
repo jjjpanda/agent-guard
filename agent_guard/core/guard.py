@@ -5,7 +5,7 @@ import subprocess
 
 from .. import scanners
 from . import github, leak, seed, shell
-from .config import enabled, for_path, matches, resolve, sealed_below
+from .config import PLACEMENT, enabled, for_path, matches, misplaced, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
 
@@ -86,6 +86,8 @@ def check_file(event: Event) -> Decision:
         return Decision()
     if enabled(cfg, "protected") and protected(path, cfg):
         return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
+    if misplaced(path, cfg):
+        return Decision("deny", PLACEMENT.format(path=path))
     if enabled(cfg, "seed_tests") and (costly := seed.check(path, cfg)).action != "allow":
         return costly
     before, after = simulate(event, path)

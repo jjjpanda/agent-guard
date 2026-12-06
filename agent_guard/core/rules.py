@@ -44,6 +44,7 @@ def protected(path: str, cfg: dict) -> bool:
         or any(same(path, f) for f in HOME_FILES)
         or any(under(path, d) for d in HOME_DIRS)
         or bool(cfg["leak_patterns_file"] and same(path, cfg["leak_patterns_file"]))
+        or any(same(path, p) for p in cfg["plugins"] if p.endswith(".py"))
         or under(path, GUARD_ROOT)
         or under(path, STATE_DIR)
         or matches(path, cfg["protected"])

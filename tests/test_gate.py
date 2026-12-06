@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import subprocess
 from unittest import mock
 
@@ -140,6 +141,13 @@ class GateTest(RepoCase):
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertIn("exit 0", (hooks / "pre-commit.local").read_text())
 
+    def test_install_hooks_reaches_nested_repos(self):
+        nested = self.repo / "sub"
+        nested.mkdir()
+        subprocess.run(["git", "-C", str(nested), "init", "-q"], check=True)
+        self.assertEqual(self.gate("--install-hooks")[0], 0)
+        self.assertIn("gate --staged", (nested / ".git" / "hooks" / "pre-commit").read_text())
+
     def test_commit_msg_blocks_agent_attribution_and_public_email(self):
         self.git("config", "user.email", IDENTITY["email"])
         msg = self.write("MSG", "Fix it\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n# Co-Authored-By: Copilot\n")
@@ -184,3 +192,42 @@ class GateTest(RepoCase):
         self.assertEqual(code, 1)
         self.assertIn("binary missing", out)
         self.assertIn("unknown plugin: no_such_plugin", out)
+
+    def test_local_plugin_path(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/local.py", "tools/missing.py"]\n')
+        self.write("tools/local.py", "def check(root, cfg):\n    return [f'local saw {root.name}'], []\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("local saw repo", out)
+        self.assertIn("unknown plugin:", out)
+
+    def test_local_plugin_runs_in_own_process_with_site_packages(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/pid.py"]\n')
+        self.write("tools/pid.py", "import os, sys\nprint('noise')\ndef check(root, cfg):\n    return [f'pid {os.getpid()} site {sys.flags.no_site}'], []\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("site 0", out)
+        self.assertNotIn(f"pid {os.getpid()} ", out)
+
+    def test_crashing_plugin_fails_gate(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/boom.py"]\n')
+        self.write("tools/boom.py", "def check(root, cfg):\n    raise RuntimeError('boom')\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("crashed: RuntimeError: boom", out)
+        self.write("tools/boom.py", "raise ImportError('bad import')\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("crashed: ImportError: bad import", out)
+
+    def test_nested_config_inherits_local_plugin(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/local.py"]\n')
+        self.write("tools/local.py", "def check(root, cfg):\n    return [f'local saw {root.name}'], []\n")
+        self.write("proj/.agents/guard.toml", 'max_file_lines = 900\n')
+        self.assertEqual(load(self.repo / "proj")["plugins"], [str(self.repo / "tools" / "local.py")])
+
+    def test_plugin_outside_config_folder_fails(self):
+        self.write(".agents/guard.toml", 'plugins = ["../shared/check.py"]\n')
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("must sit inside the folder", out)

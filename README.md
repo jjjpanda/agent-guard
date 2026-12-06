@@ -65,6 +65,8 @@ def load(path: Path) -> list[dict]:
 - **Claude Code:** merge [hooks.sample.json](hooks.sample.json) into `~/.claude/settings.json`.
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
 - **Per-repo config (optional):** copy [guard.sample.toml](guard.sample.toml) to `.agents/guard.toml`.
+- **Git hooks:** run `guard.py gate --install-hooks`.
+- **Plugins:** a `.py` file with `check(root, cfg)` that returns `(errors, warnings)`.
 
 ```bash
 python -I -S guard.py gate --changed --run-tests
