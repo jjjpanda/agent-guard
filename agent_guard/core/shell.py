@@ -56,7 +56,14 @@ def write_targets(stage: str) -> list[str]:
 
 def destination(sources: list[str], target: str, cwd: str) -> list[str]:
     path = resolve(target, cwd)
-    return [os.path.join(path, os.path.basename(s)) for s in sources] if os.path.isdir(path) else [path]
+    found = []
+    for source in sources:
+        top = os.path.join(path, os.path.basename(source)) if os.path.isdir(path) else path
+        found.append(top)
+        source = resolve(source, cwd)
+        for folder, _, names in os.walk(source) if os.path.isdir(source) else ():
+            found += [os.path.join(top, os.path.relpath(os.path.join(folder, n), source)) for n in names]
+    return found or [path]
 
 
 def created(stage: str, cwd: str) -> list[str]:

@@ -97,7 +97,8 @@ class GuardTest(RepoCase):
         self.write("src/old.md", "x\n")
         for command in ("rm src/old.md", "git rm src/old.md", "mv src/old.md notes/old.md"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
-        for command in ("mv notes/a.md src/a.md", "cp README.md src/", "touch src/c.md"):
+        self.write("notes/sub/d.md", "x\n")
+        for command in ("mv notes/a.md src/a.md", "cp README.md src/", "touch src/c.md", "mv notes/sub src/sub"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
 
     def test_local_plugin_is_protected(self):

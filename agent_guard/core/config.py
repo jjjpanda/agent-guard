@@ -67,7 +67,8 @@ def load(root: Path | None) -> dict:
             data[key] = cfg[key] + [(base, pattern) for pattern in data.get(key, [])]
         if data.get("placement"):
             data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
-        data["plugins"] = [local_plugin(base, p) if p.endswith(".py") else p for p in data.get("plugins", cfg["plugins"])]
+        if "plugins" in data:
+            data["plugins"] = [local_plugin(base, p) if p.endswith(".py") else p for p in data["plugins"]]
         if data.get("leak_patterns_file"):
             data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
         cfg.update(data)

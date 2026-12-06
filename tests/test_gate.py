@@ -211,6 +211,12 @@ class GateTest(RepoCase):
         self.assertEqual(code, 1)
         self.assertIn("crashed: ImportError: bad import", out)
 
+    def test_nested_config_inherits_local_plugin(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/local.py"]\n')
+        self.write("tools/local.py", "def check(root, cfg):\n    return [f'local saw {root.name}'], []\n")
+        self.write("proj/.agents/guard.toml", 'max_file_lines = 900\n')
+        self.assertEqual(load(self.repo / "proj")["plugins"], [str(self.repo / "tools" / "local.py")])
+
     def test_plugin_outside_config_folder_fails(self):
         self.write(".agents/guard.toml", 'plugins = ["../shared/check.py"]\n')
         code, out = self.gate("--changed")
