@@ -19,8 +19,22 @@ def record_edit(event: Event) -> None:
     root = cfg["root"]
     if root is None or not enabled(cfg, "stop") or ignored(path, root):
         return
-    at = time.time()
-    update(session_file(event.session_id, "edits"), {}, lambda edits: {**edits, str(root): at})
+    at, key = time.time(), str(root)
+
+    def mark(edits: dict) -> dict:
+        first = span(edits.get(key, 0))[0]
+        return {**edits, key: [first if first > last_pass(key) else at, at]}
+
+    update(session_file(event.session_id, "edits"), {}, mark)
+
+
+def span(value) -> list[float]:
+    return list(value) if isinstance(value, list) else [value, value]
+
+
+def edit_seconds(session_id: str, root) -> float:
+    first = span(load(session_file(session_id, "edits"), {}).get(str(root), 0))[0]
+    return time.time() - first if first else 0.0
 
 
 def record_pass(root, started: float) -> None:
@@ -38,7 +52,7 @@ def dirty(session_id: str) -> list[str]:
     kept = []
 
     def fresh(edits: dict) -> dict:
-        kept[:] = sorted(root for root, at in edits.items() if at > last_pass(root))
+        kept[:] = sorted(root for root, at in edits.items() if span(at)[1] > last_pass(root))
         return {root: edits[root] for root in kept}
 
     update(session_file(session_id, "edits"), {}, fresh)

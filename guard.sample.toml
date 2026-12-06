@@ -4,6 +4,14 @@ firewall = ["data/sealed"]
 leak_patterns = ["\\bACME\\b"]
 leak_patterns_file = ".agents/leaks.local"
 test_command = "python -m pytest -q"
+test_timeout = 150
+seed_tests = 3
 max_file_lines = 800
 max_block_lines = 150
-plugins = []
+max_complexity = 15
+max_nesting = 4
+plugins = ["stale_binary", "scripts/project_check.py"]
+placement = { ".md" = ["docs/**", "README.md"] }
+
+[stale_binary]
+"bin/app" = ["src/*.c"]

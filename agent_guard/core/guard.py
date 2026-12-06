@@ -4,8 +4,8 @@ import re
 import subprocess
 
 from .. import scanners
-from . import github, leak, shell
-from .config import enabled, for_path, matches, resolve, sealed_below
+from . import complexity, github, leak, seed, shell
+from .config import PLACEMENT, enabled, for_path, matches, misplaced, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
 
@@ -67,6 +67,14 @@ def check_comments(path: str, after: str, lines: set[int]) -> Decision:
     return Decision("deny", f"agent-guard: comments are banned in {path} ({shown}). Remove them; code must be self-explanatory.")
 
 
+def check_complexity(path: str, before: str, after: str, cfg: dict) -> Decision:
+    hits = complexity.worse(path, before, after, cfg)
+    if not hits:
+        return Decision()
+    shown = "; ".join(complexity.describe(s) for s in hits[:5])
+    return Decision("deny", f"agent-guard: this edit makes {path} too complex ({shown}). Split the function.")
+
+
 def check_leaks(path: str, after: str, lines: set[int], cfg: dict, event: Event) -> Decision:
     if cfg["root"] is None:
         return Decision()
@@ -86,11 +94,15 @@ def check_file(event: Event) -> Decision:
         return Decision()
     if enabled(cfg, "protected") and protected(path, cfg):
         return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
+    if misplaced(path, cfg):
+        return Decision("deny", PLACEMENT.format(path=path))
     before, after = simulate(event, path)
     lines = changed_lines(before, after)
-    checks = []
+    checks = [seed.check(path, cfg)] if enabled(cfg, "seed_tests") else []
     if enabled(cfg, "comments"):
         checks.append(check_comments(path, after, lines))
+    if enabled(cfg, "complexity"):
+        checks.append(check_complexity(path, before, after, cfg))
     if enabled(cfg, "leak"):
         checks.append(check_leaks(path, after, lines, cfg, event))
     return strongest(checks)
@@ -110,9 +122,9 @@ def check_read(event: Event) -> Decision:
 
 
 def decide(event: Event) -> Decision:
-    gh = enabled(for_path(resolve(".", event.cwd)), "gh")
+    gh = event.tool in ("bash", "fetch") and enabled(for_path(resolve(".", event.cwd)), "gh")
     if event.tool == "bash":
-        return strongest(shell.check(event.command, event.cwd) + (list(github.check(event.command)) if gh else []))
+        return strongest(shell.check(event.command, event.cwd) + (github.check(event.command) if gh else []))
     if event.tool == "fetch":
         return github.check_url(event.url) if gh else Decision()
     if event.tool in ("edit", "write"):

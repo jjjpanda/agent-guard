@@ -6,12 +6,14 @@ from ..core import brevity, guard, loop
 from ..core.config import resolve
 from ..core.event import Decision, Event
 from ..core.rules import MANUAL_ONLY
+from ..gate.install import ensure_global
 
 TOOLS = {
     "edit_file": "edit", "replace_file_content": "edit",
     "write_file": "write", "write_to_file": "write",
     "run_command": "bash",
     "read_file": "read", "view_file": "read", "list_dir": "read", "grep_search": "read", "find_by_name": "read",
+    "read_url_content": "fetch",
 }
 PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath", "SearchDirectory")
 STOP_REASONS = ("NO_TOOL_CALL",)
@@ -47,15 +49,27 @@ def last_reply(path: str) -> str:
     return ""
 
 
+def tool_name(payload: dict) -> str:
+    return payload["toolCall"]["name"] if payload.get("hookEventName") in ("PreToolUse", "PostToolUse") else ""
+
+
+def search_patterns(data: dict) -> list[str]:
+    patterns = data.get("Includes") or ([data["Pattern"]] if data.get("Pattern") else [])
+    return [p for p in patterns if isinstance(p, str)]
+
+
+def stop_reply(payload: dict) -> str:
+    return last_reply(payload.get("transcriptPath", "")) if payload.get("hookEventName") == "Stop" else ""
+
+
 def to_event(payload: dict) -> Event | None:
-    name = payload["toolCall"]["name"] if payload.get("hookEventName") in ("PreToolUse", "PostToolUse") else ""
+    name = tool_name(payload)
     data = (payload.get("toolCall") or {}).get("args") or {}
     tool = TOOLS.get(name)
     if tool is None and name:
         return None
     cwd = data.get("Cwd") or payload.get("cwd", "")
     path = next((data[k] for k in PATH_KEYS if data.get(k)), "")
-    patterns = data.get("Includes") or ([data["Pattern"]] if data.get("Pattern") else [])
     return Event(
         tool=tool or "",
         path=path,
@@ -63,11 +77,12 @@ def to_event(payload: dict) -> Event | None:
         parallel="TargetContent" not in data,
         content=content(data, path, cwd) if tool == "write" else None,
         command=data.get("CommandLine", ""),
-        patterns=[p for p in patterns if isinstance(p, str)],
+        url=data.get("Url") or "",
+        patterns=search_patterns(data),
         cwd=cwd,
         session_id=payload.get("conversationId", ""),
         stop_retry=bool(payload.get("continuationActive")),
-        reply=last_reply(payload.get("transcriptPath", "")) if payload.get("hookEventName") == "Stop" else "",
+        reply=stop_reply(payload),
     )
 
 
@@ -77,24 +92,32 @@ def pre_output(decision: Decision) -> dict:
     return {"decision": DECISIONS[decision.action], "reason": decision.reason}
 
 
+def pre_invocation(payload: dict) -> dict:
+    messages = loop.take_warnings(payload.get("conversationId", ""))
+    first = payload.get("invocationNum", 0) == 0
+    cwd = payload.get("cwd", "")
+    texts = [brevity.session_prompt(cwd) if first else "", ensure_global() if first else "", brevity.prompt(cwd)]
+    messages += [text for text in texts if text]
+    return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}
+
+
+def pre_tool(event: Event | None) -> dict:
+    if event is None:
+        return NEUTRAL
+    decision = guard.decide(event)
+    if decision.action == "force_ask" and event.tool in ("edit", "write"):
+        decision = Decision("deny", f"{MANUAL_ONLY} {decision.reason}", decision.warnings)
+    loop.queue_warnings(event.session_id, decision.warnings)
+    return pre_output(decision)
+
+
 def handle(payload: dict) -> dict:
     event_name = payload["hookEventName"]
     if event_name == "PreInvocation":
-        messages = loop.take_warnings(payload.get("conversationId", ""))
-        first = payload.get("invocationNum", 0) == 0
-        cwd = payload.get("cwd", "")
-        texts = [brevity.session_prompt(cwd) if first else "", brevity.prompt(cwd)]
-        messages += [text for text in texts if text]
-        return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}
+        return pre_invocation(payload)
     event = to_event(payload)
     if event_name == "PreToolUse":
-        if event is None:
-            return NEUTRAL
-        decision = guard.decide(event)
-        if decision.action == "force_ask" and event.tool in ("edit", "write"):
-            decision = Decision("deny", f"{MANUAL_ONLY} {decision.reason}", decision.warnings)
-        loop.queue_warnings(event.session_id, decision.warnings)
-        return pre_output(decision)
+        return pre_tool(event)
     if event_name == "PostToolUse":
         if event and not payload.get("error"):
             loop.record_edit(event)

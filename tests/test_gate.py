@@ -1,9 +1,15 @@
 import contextlib
 import io
+import os
+import subprocess
+import sys
+from pathlib import Path
 from unittest import mock
 
 from agent_guard.core import loop
+from agent_guard.core.config import load
 from agent_guard.gate import files, main, tools
+from agent_guard.gate.install import ensure_global, global_command
 
 from .helpers import IDENTITY, RepoCase
 
@@ -60,6 +66,28 @@ class GateTest(RepoCase):
             self.assertEqual(code, 1, args)
             self.assertIn("a.py:1: block is 4 lines", out)
             self.assertNotIn("a.py: 7 lines", out)
+
+    def test_complexity_ratchet_forces_split_on_touch(self):
+        self.write(".agents/guard.toml", "max_complexity = 2\nmax_nesting = 1\n")
+        legacy = "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n\n\nx = 1\n"
+        self.write("a.py", legacy)
+        self.commit()
+        self.write("a.py", legacy.replace("x = 1", "x = 2"))
+        self.assertEqual(self.gate("--changed")[0], 0)
+        self.write("a.py", legacy.replace("return 2", "return 3"))
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("a.py:1: f has complexity 3 (max 2)", out)
+        self.assertIn("a.py:1: f has nesting 2 (max 1)", out)
+
+    def test_complexity_limits_and_opt_out(self):
+        self.write("a.py", "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n")
+        self.write(".agents/guard.toml", "max_complexity = 0\nmax_nesting = 1\n")
+        out = self.gate("--changed")[1]
+        self.assertNotIn("complexity", out)
+        self.assertIn("nesting 2", out)
+        self.write(".agents/guard.toml", 'max_nesting = 1\ndisable = ["complexity"]\n')
+        self.assertNotIn("nesting", self.gate("--changed")[1])
 
     def test_length_ratchet_new_staged_file(self):
         self.write(".agents/guard.toml", "max_file_lines = 3\n")
@@ -132,10 +160,57 @@ class GateTest(RepoCase):
         (hooks / "pre-commit").write_text("#!/bin/sh\nexit 0\n")
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertTrue((hooks / "pre-commit.local").is_file())
-        self.assertIn("gate --staged", (hooks / "pre-commit").read_text())
+        self.assertIn("gate --staged --run-tests", (hooks / "pre-commit").read_text())
         self.assertIn("gate --run-tests", (hooks / "pre-push").read_text())
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertIn("exit 0", (hooks / "pre-commit.local").read_text())
+
+    def test_install_hooks_reaches_nested_repos(self):
+        nested = self.repo / "sub"
+        nested.mkdir()
+        subprocess.run(["git", "-C", str(nested), "init", "-q"], check=True)
+        self.assertEqual(self.gate("--install-hooks")[0], 0)
+        self.assertIn("gate --staged", (nested / ".git" / "hooks" / "pre-commit").read_text())
+
+    def test_commit_msg_blocks_agent_attribution_and_public_email(self):
+        self.git("config", "user.email", IDENTITY["email"])
+        msg = self.write("MSG", "Fix it\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n# Co-Authored-By: Copilot\n")
+        code, out = self.gate("--commit-msg", str(msg))
+        self.assertEqual(code, 1)
+        self.assertIn("agent attribution: Co-Authored-By: Claude", out)
+        self.assertNotIn("Copilot", out)
+        self.assertIn("author uses a public email", out)
+        self.assertIn("commit message uses a public email: noreply@anthropic.com", out)
+
+    def test_commit_msg_passes_noreply(self):
+        msg = self.write("MSG", "Bump lodash@4.17.21 and @types/node@20.1.0\n\nCo-authored-by: Pat <2+pat@users.noreply.github.com>\n")
+        self.assertEqual(self.gate("--commit-msg", str(msg))[0], 0)
+        self.write(".agents/guard.toml", 'disable = ["commit"]\n')
+        self.git("config", "user.email", IDENTITY["email"])
+        self.assertEqual(self.gate("--commit-msg", str(msg))[0], 0)
+
+    def test_global_commit_hook_written_once(self):
+        self.gitconfig.unlink()
+        self.assertIn("wrote the global commit-msg hook", ensure_global())
+        self.assertEqual(ensure_global(), "")
+        self.assertEqual(self.git("config", "--global", "--get-all", "hook.agent-guard-msg.event").split(), ["commit-msg"])
+        self.assertIn("gate --commit-msg", self.git("config", "--global", "hook.agent-guard-msg.command"))
+        other = global_command().replace(Path(sys.executable).as_posix(), "C:/other/python.exe")
+        self.git("config", "--global", "hook.agent-guard-msg.command", other)
+        self.assertEqual(ensure_global(), "")
+
+    def test_global_commit_hook_blocks_real_commit(self):
+        self.write("a.py", "x = 1" + "\n")
+        self.git("add", "a.py")
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            self.git("commit", "-q", "-m", "Fix" + "\n\n" + "Co-Authored-By: Claude <noreply@anthropic.com>")
+        self.assertIn("agent attribution", caught.exception.stdout + caught.exception.stderr)
+
+    def test_tests_past_edit_budget_fail(self):
+        self.write(".agents/guard.toml", 'test_command = "python -c \\"import time; time.sleep(5)\\""\ntest_timeout = 1\n')
+        errors, _ = tools.run_tests(self.repo, load(self.repo), 0.5)
+        self.assertIn("ran past the test budget", errors[0])
+        self.assertIn("ran past the test budget", tools.run_tests(self.repo, load(self.repo))[0][0])
 
     def test_plugins(self):
         self.write(".agents/guard.toml", 'plugins = ["stale_binary", "no_such_plugin"]\n[stale_binary]\n"bin/app" = ["src/*.c"]\n')
@@ -144,3 +219,42 @@ class GateTest(RepoCase):
         self.assertEqual(code, 1)
         self.assertIn("binary missing", out)
         self.assertIn("unknown plugin: no_such_plugin", out)
+
+    def test_local_plugin_path(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/local.py", "tools/missing.py"]\n')
+        self.write("tools/local.py", "def check(root, cfg):\n    return [f'local saw {root.name}'], []\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("local saw repo", out)
+        self.assertIn("unknown plugin:", out)
+
+    def test_local_plugin_runs_in_own_process_with_site_packages(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/pid.py"]\n')
+        self.write("tools/pid.py", "import os, sys\nprint('noise')\ndef check(root, cfg):\n    return [f'pid {os.getpid()} site {sys.flags.no_site}'], []\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("site 0", out)
+        self.assertNotIn(f"pid {os.getpid()} ", out)
+
+    def test_crashing_plugin_fails_gate(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/boom.py"]\n')
+        self.write("tools/boom.py", "def check(root, cfg):\n    raise RuntimeError('boom')\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("crashed: RuntimeError: boom", out)
+        self.write("tools/boom.py", "raise ImportError('bad import')\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("crashed: ImportError: bad import", out)
+
+    def test_nested_config_inherits_local_plugin(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/local.py"]\n')
+        self.write("tools/local.py", "def check(root, cfg):\n    return [f'local saw {root.name}'], []\n")
+        self.write("proj/.agents/guard.toml", 'max_file_lines = 900\n')
+        self.assertEqual(load(self.repo / "proj")["plugins"], [str(self.repo / "tools" / "local.py")])
+
+    def test_plugin_outside_config_folder_fails(self):
+        self.write(".agents/guard.toml", 'plugins = ["../shared/check.py"]\n')
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("must sit inside the folder", out)

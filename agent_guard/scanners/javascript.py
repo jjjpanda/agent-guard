@@ -105,59 +105,69 @@ def tag(text: str, i: int, stack: list, found: list) -> tuple[int, str | None]:
     return i + 1, None
 
 
+def comment(text: str, i: int, found: list) -> int | None:
+    if text.startswith("//", i):
+        end = text.find("\n", i)
+        end = len(text) if end < 0 else end
+    elif text.startswith("/*", i):
+        end = find_end(text, "*/", i + 2)
+    else:
+        return None
+    found.append(Span("comment", i, end))
+    return end
+
+
+def literal(text: str, i: int, depth: list, prev: str) -> tuple[int, bool] | None:
+    c = text[i]
+    if c in "'\"":
+        return quoted(text, i), False
+    if c == "`" or (c == "}" and depth and depth[-1] == ["tpl", 0]):
+        if c == "}":
+            depth.pop()
+        end, opened = template(text, i + 1)
+        if opened:
+            depth.append(["tpl", 0])
+        return end, opened
+    if c == "/" and prev in REGEX_AFTER and (end := regex(text, i)):
+        return end, False
+    return None
+
+
+def code(text: str, i: int, depth: list, prev: str, jsx: bool) -> tuple[int, str]:
+    c = text[i]
+    if c == "}" and depth and depth[-1] == ["expr", 0]:
+        depth.pop()
+        return i + 1, "}"
+    if jsx and c == "<" and prev in REGEX_AFTER and JSX_START.match(text, i):
+        depth.append(["tag", 0])
+        return i + 1, prev
+    if m := WORD.match(text, i):
+        return m.end(), m.group()
+    if depth and c in "{}":
+        depth[-1][1] += 1 if c == "{" else -1
+    return i + 1, c
+
+
+def step(text: str, i: int, depth: list, prev: str, found: list, jsx: bool) -> tuple[int, str]:
+    mode = depth[-1][0] if depth else ""
+    if mode in ("children", "tag"):
+        i, after = (children if mode == "children" else tag)(text, i, depth, found)
+        return i, after or prev
+    if text[i].isspace():
+        return i + 1, prev
+    if (end := comment(text, i, found)) is not None:
+        return end, prev
+    if (hit := literal(text, i, depth, prev)) is not None:
+        found.append(Span("string", i, hit[0]))
+        return hit[0], "{" if hit[1] else '"'
+    return code(text, i, depth, prev, jsx)
+
+
 def spans(text: str, ext: str) -> list[Span]:
     jsx = ext in (".jsx", ".tsx")
-    found, depth, prev, i, n = [], [], "", 0, len(text)
-    while i < n:
-        mode = depth[-1][0] if depth else ""
-        if mode in ("children", "tag"):
-            i, after = (children if mode == "children" else tag)(text, i, depth, found)
-            prev = after or prev
-            continue
-        c, opened = text[i], False
-        if c.isspace():
-            i += 1
-            continue
-        if text.startswith("//", i):
-            end = text.find("\n", i)
-            end = n if end < 0 else end
-            found.append(Span("comment", i, end))
-            i = end
-            continue
-        if text.startswith("/*", i):
-            end = find_end(text, "*/", i + 2)
-            found.append(Span("comment", i, end))
-            i = end
-            continue
-        if c in "'\"":
-            end = quoted(text, i)
-        elif c == "`" or (c == "}" and depth and depth[-1] == ["tpl", 0]):
-            if c == "}":
-                depth.pop()
-            end, opened = template(text, i + 1)
-            if opened:
-                depth.append(["tpl", 0])
-        elif c == "}" and depth and depth[-1] == ["expr", 0]:
-            depth.pop()
-            prev, i = "}", i + 1
-            continue
-        elif c == "/" and prev in REGEX_AFTER and (end := regex(text, i)):
-            pass
-        elif jsx and c == "<" and prev in REGEX_AFTER and JSX_START.match(text, i):
-            depth.append(["tag", 0])
-            i += 1
-            continue
-        else:
-            m = WORD.match(text, i)
-            if m:
-                prev, i = m.group(), m.end()
-                continue
-            if depth and c in "{}":
-                depth[-1][1] += 1 if c == "{" else -1
-            prev, i = c, i + 1
-            continue
-        found.append(Span("string", i, end))
-        prev, i = "{" if opened else '"', end
+    found, depth, prev, i = [], [], "", 0
+    while i < len(text):
+        i, prev = step(text, i, depth, prev, found, jsx)
     return found
 
 

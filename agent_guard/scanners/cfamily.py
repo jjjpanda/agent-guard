@@ -56,8 +56,10 @@ def special_for(ext: str):
             return Span("string", i, find_end(text, "`", i + 1))
         if ext == ".rs" and text.startswith("/*", i):
             return nested_comment(text, i)
-        if identifier_before(text, i):
-            return None
+        return None if identifier_before(text, i) else prefixed(text, i)
+
+    def prefixed(text: str, i: int) -> Span | None:
+        c = text[i]
         if c in "uULR" and (m := CPP_RAW.match(text, i)):
             return Span("string", i, find_end(text, ")" + m.group(1) + '"', m.end()))
         if c in "br" and ext == ".rs" and (m := RUST_RAW.match(text, i)):

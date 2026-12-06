@@ -1,8 +1,11 @@
 import json
+import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
+import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +31,11 @@ TOOLS = (
          (("clang-format", "--dry-run", "--Werror"),), (".clang-format", "_clang-format")),
     Tool("gofmt", frozenset({".go"}), (("gofmt", "-l"),), ("go.mod",), output_fails=True),
     Tool("rustfmt", frozenset({".rs"}), (("rustfmt", "--check"),), ("Cargo.toml",)),
+)
+PACING = (
+    "Tests should not take longer than the edit. For heavy work (backtests, big data), own the feature: "
+    "run a fast subset here, run the slow suite in the background, and pace the edit, test, edit loop; "
+    "or raise test_timeout in .agents/guard.toml."
 )
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -124,11 +132,27 @@ def runnable(root: Path, command: str) -> str | None:
     return None
 
 
-def run_tests(root: Path, cfg: dict) -> tuple[list[str], list[str]]:
+def bounded(command: str, root: Path, budget: float) -> int | None:
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    proc = subprocess.Popen(command, cwd=root, shell=True, env=env, start_new_session=os.name != "nt")
+    try:
+        return proc.wait(timeout=budget)
+    except BaseException as exc:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return None
+        raise
+
+
+def run_tests(root: Path, cfg: dict, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
     commands, warnings = test_commands(root, cfg)
     if not commands:
         return [], warnings + ["no test command found; tests skipped"]
-    errors = []
+    errors, budget = [], max(edit_seconds or 0, cfg["test_timeout"])
     for command in commands:
         resolved = runnable(root, command)
         if resolved is None and cfg["test_command"]:
@@ -138,7 +162,12 @@ def run_tests(root: Path, cfg: dict) -> tuple[list[str], list[str]]:
             warnings.append(f"{command}: runner not installed; skipped")
             continue
         print(f"agent-guard: running {resolved}", flush=True)
-        code = subprocess.run(resolved, cwd=root, shell=True).returncode
+        started = time.time()
+        code = bounded(resolved, root, budget)
+        if code is None:
+            errors.append(f"{command} ran past the test budget ({budget:.0f}s: edit time or test_timeout). " + PACING)
+            continue
+        print(f"agent-guard: {command} took {time.time() - started:.1f}s of a {budget:.0f}s budget", flush=True)
         if code != 0:
             errors.append(f"{command} failed with exit code {code}")
     return errors, warnings
