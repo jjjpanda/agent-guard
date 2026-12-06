@@ -5,7 +5,7 @@ from pathlib import Path
 from ..core.config import GUARD_ROOT
 from .files import git
 
-HOOKS = {"pre-commit": "--staged", "pre-push": "--run-tests"}
+HOOKS = {"pre-commit": "--staged --run-tests", "pre-push": "--run-tests"}
 MARK = "agent-guard"
 GLOBAL = "hook.agent-guard-msg"
 

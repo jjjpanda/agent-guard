@@ -135,7 +135,7 @@ class GateTest(RepoCase):
         (hooks / "pre-commit").write_text("#!/bin/sh\nexit 0\n")
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertTrue((hooks / "pre-commit.local").is_file())
-        self.assertIn("gate --staged", (hooks / "pre-commit").read_text())
+        self.assertIn("gate --staged --run-tests", (hooks / "pre-commit").read_text())
         self.assertIn("gate --run-tests", (hooks / "pre-push").read_text())
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertIn("exit 0", (hooks / "pre-commit.local").read_text())
@@ -175,7 +175,7 @@ class GateTest(RepoCase):
         self.write(".agents/guard.toml", 'test_command = "python -c \\"import time; time.sleep(5)\\""\ntest_timeout = 1\n')
         errors, _ = tools.run_tests(self.repo, load(self.repo), 0.5)
         self.assertIn("ran past the test budget", errors[0])
-        self.assertEqual(tools.run_tests(self.repo, load(self.repo))[0], [])
+        self.assertIn("ran past the test budget", tools.run_tests(self.repo, load(self.repo))[0][0])
 
     def test_plugins(self):
         self.write(".agents/guard.toml", 'plugins = ["stale_binary", "no_such_plugin"]\n[stale_binary]\n"bin/app" = ["src/*.c"]\n')

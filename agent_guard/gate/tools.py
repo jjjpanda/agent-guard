@@ -1,8 +1,11 @@
 import json
+import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
+import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -129,11 +132,24 @@ def runnable(root: Path, command: str) -> str | None:
     return None
 
 
+def bounded(command: str, root: Path, budget: float) -> int | None:
+    proc = subprocess.Popen(command, cwd=root, shell=True, start_new_session=os.name != "nt")
+    try:
+        return proc.wait(timeout=budget)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        return None
+
+
 def run_tests(root: Path, cfg: dict, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
     commands, warnings = test_commands(root, cfg)
     if not commands:
         return [], warnings + ["no test command found; tests skipped"]
-    errors, budget = [], max(edit_seconds, cfg["test_timeout"]) if edit_seconds is not None else None
+    errors, budget = [], max(edit_seconds or 0, cfg["test_timeout"])
     for command in commands:
         resolved = runnable(root, command)
         if resolved is None and cfg["test_command"]:
@@ -143,11 +159,12 @@ def run_tests(root: Path, cfg: dict, edit_seconds: float | None = None) -> tuple
             warnings.append(f"{command}: runner not installed; skipped")
             continue
         print(f"agent-guard: running {resolved}", flush=True)
-        try:
-            code = subprocess.run(resolved, cwd=root, shell=True, timeout=budget).returncode
-        except subprocess.TimeoutExpired:
-            errors.append(f"{command} ran past the test budget ({budget:.0f}s, the time spent editing). " + PACING)
+        started = time.time()
+        code = bounded(resolved, root, budget)
+        if code is None:
+            errors.append(f"{command} ran past the test budget ({budget:.0f}s: edit time or test_timeout). " + PACING)
             continue
+        print(f"agent-guard: {command} took {time.time() - started:.1f}s of a {budget:.0f}s budget", flush=True)
         if code != 0:
             errors.append(f"{command} failed with exit code {code}")
     return errors, warnings
