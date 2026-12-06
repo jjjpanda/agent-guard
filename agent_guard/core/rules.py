@@ -13,7 +13,7 @@ CONFIG = {
     ("hooks", "hooks.json"),
     ("antigravity-cli", "settings*.json"),
 }
-HOME_FILES = (Path.home() / ".claude.json",)
+HOME_FILES = (Path.home() / ".claude.json", Path.home() / ".gitconfig")
 HOME_DIRS = (Path.home() / ".claude" / "scripts",)
 MANUAL_ONLY = "agent-guard: protected file. Halt and ask the user to make this edit by hand, or to approve it in manual mode."
 

@@ -1,9 +1,12 @@
 import contextlib
 import io
+import subprocess
 from unittest import mock
 
 from agent_guard.core import loop
+from agent_guard.core.config import load
 from agent_guard.gate import files, main, tools
+from agent_guard.gate.install import ensure_global
 
 from .helpers import IDENTITY, RepoCase
 
@@ -92,7 +95,7 @@ class GateTest(RepoCase):
     def test_no_tests_passes_with_warning(self):
         code, out = self.gate("--changed", "--run-tests")
         self.assertEqual(code, 0)
-        self.assertIn("no test command found", out)
+        self.assertIn("prove the change", out)
 
     def test_explicit_test_command_must_run(self):
         self.write(".agents/guard.toml", 'test_command = "no-such-runner-xyz --all"\n')
@@ -134,11 +137,11 @@ class GateTest(RepoCase):
         self.assertTrue((hooks / "pre-commit.local").is_file())
         self.assertIn("gate --staged", (hooks / "pre-commit").read_text())
         self.assertIn("gate --run-tests", (hooks / "pre-push").read_text())
-        self.assertIn('gate --commit-msg "$1"', (hooks / "commit-msg").read_text())
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertIn("exit 0", (hooks / "pre-commit.local").read_text())
 
     def test_commit_msg_blocks_agent_attribution_and_public_email(self):
+        self.git("config", "user.email", IDENTITY["email"])
         msg = self.write("MSG", "Fix it\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n# Co-Authored-By: Copilot\n")
         code, out = self.gate("--commit-msg", str(msg))
         self.assertEqual(code, 1)
@@ -148,12 +151,31 @@ class GateTest(RepoCase):
         self.assertIn("commit message uses a public email: noreply@anthropic.com", out)
 
     def test_commit_msg_passes_noreply(self):
-        self.git("config", "user.email", "1+tester@users.noreply.github.com")
         msg = self.write("MSG", "Fix it\n\nCo-authored-by: Pat <2+pat@users.noreply.github.com>\n")
         self.assertEqual(self.gate("--commit-msg", str(msg))[0], 0)
         self.write(".agents/guard.toml", 'disable = ["commit"]\n')
         self.git("config", "user.email", IDENTITY["email"])
         self.assertEqual(self.gate("--commit-msg", str(msg))[0], 0)
+
+    def test_global_commit_hook_written_once(self):
+        self.gitconfig.unlink()
+        self.assertIn("wrote the global commit-msg hook", ensure_global())
+        self.assertEqual(ensure_global(), "")
+        self.assertEqual(self.git("config", "--global", "--get-all", "hook.agent-guard-msg.event").split(), ["commit-msg"])
+        self.assertIn("gate --commit-msg", self.git("config", "--global", "hook.agent-guard-msg.command"))
+
+    def test_global_commit_hook_blocks_real_commit(self):
+        self.write("a.py", "x = 1" + "\n")
+        self.git("add", "a.py")
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            self.git("commit", "-q", "-m", "Fix" + "\n\n" + "Co-Authored-By: Claude <noreply@anthropic.com>")
+        self.assertIn("agent attribution", caught.exception.stdout + caught.exception.stderr)
+
+    def test_tests_past_edit_budget_fail(self):
+        self.write(".agents/guard.toml", 'test_command = "python -c \\"import time; time.sleep(5)\\""\ntest_timeout = 1\n')
+        errors, _ = tools.run_tests(self.repo, load(self.repo), 0.5)
+        self.assertIn("ran past the test budget", errors[0])
+        self.assertEqual(tools.run_tests(self.repo, load(self.repo))[0], [])
 
     def test_plugins(self):
         self.write(".agents/guard.toml", 'plugins = ["stale_binary", "no_such_plugin"]\n[stale_binary]\n"bin/app" = ["src/*.c"]\n')

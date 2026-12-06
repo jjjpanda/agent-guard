@@ -4,6 +4,7 @@ import sys
 from ..core import brevity, guard, loop
 from ..core.event import Decision, Event
 from ..core.rules import MANUAL_ONLY
+from ..gate.install import ensure_global
 
 TOOLS = {"Write": "write", "Edit": "edit", "MultiEdit": "edit", "Bash": "bash", "Read": "read", "Glob": "read", "Grep": "read",
          "WebFetch": "fetch"}
@@ -48,7 +49,8 @@ def pre_output(decision: Decision) -> dict:
 
 
 def context(event_name: str, cwd: str) -> dict:
-    text = brevity.session_prompt(cwd) if event_name == "SessionStart" else brevity.prompt(cwd)
+    texts = [brevity.session_prompt(cwd), ensure_global()] if event_name == "SessionStart" else [brevity.prompt(cwd)]
+    text = "\n".join(t for t in texts if t)
     return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}} if text else {}
 
 

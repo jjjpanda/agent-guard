@@ -29,6 +29,11 @@ TOOLS = (
     Tool("gofmt", frozenset({".go"}), (("gofmt", "-l"),), ("go.mod",), output_fails=True),
     Tool("rustfmt", frozenset({".rs"}), (("rustfmt", "--check"),), ("Cargo.toml",)),
 )
+PACING = (
+    "Tests should not take longer than the edit. For heavy work (backtests, big data), own the feature: "
+    "run a fast subset here, run the slow suite in the background, and pace the edit, test, edit loop; "
+    "or raise test_timeout in .agents/guard.toml."
+)
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
@@ -124,11 +129,11 @@ def runnable(root: Path, command: str) -> str | None:
     return None
 
 
-def run_tests(root: Path, cfg: dict) -> tuple[list[str], list[str]]:
+def run_tests(root: Path, cfg: dict, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
     commands, warnings = test_commands(root, cfg)
     if not commands:
-        return [], warnings + ["no test command found; tests skipped"]
-    errors = []
+        return [], warnings + ["no tests found: prove the change by running what changed; if it cannot run, ask the user"]
+    errors, budget = [], max(edit_seconds, cfg["test_timeout"]) if edit_seconds is not None else None
     for command in commands:
         resolved = runnable(root, command)
         if resolved is None and cfg["test_command"]:
@@ -138,7 +143,11 @@ def run_tests(root: Path, cfg: dict) -> tuple[list[str], list[str]]:
             warnings.append(f"{command}: runner not installed; skipped")
             continue
         print(f"agent-guard: running {resolved}", flush=True)
-        code = subprocess.run(resolved, cwd=root, shell=True).returncode
+        try:
+            code = subprocess.run(resolved, cwd=root, shell=True, timeout=budget).returncode
+        except subprocess.TimeoutExpired:
+            errors.append(f"{command} ran past the test budget ({budget:.0f}s, the time spent editing). " + PACING)
+            continue
         if code != 0:
             errors.append(f"{command} failed with exit code {code}")
     return errors, warnings

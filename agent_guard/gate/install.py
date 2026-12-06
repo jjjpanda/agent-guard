@@ -5,8 +5,26 @@ from pathlib import Path
 from ..core.config import GUARD_ROOT
 from .files import git
 
-HOOKS = {"pre-commit": "--staged", "commit-msg": '--commit-msg "$1"', "pre-push": "--run-tests"}
+HOOKS = {"pre-commit": "--staged", "pre-push": "--run-tests"}
 MARK = "agent-guard"
+GLOBAL = "hook.agent-guard-msg"
+
+
+def global_command() -> str:
+    return f'"{Path(sys.executable).as_posix()}" -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --commit-msg'
+
+
+def ensure_global() -> str:
+    events = (git(".", "config", "--global", "--get-all", f"{GLOBAL}.event") or "").split()
+    command = (git(".", "config", "--global", "--get", f"{GLOBAL}.command") or "").strip()
+    if "commit-msg" in events and command == global_command():
+        return ""
+    wrote = git(".", "config", "--global", f"{GLOBAL}.command", global_command()) is not None
+    if wrote and "commit-msg" not in events:
+        wrote = git(".", "config", "--global", "--add", f"{GLOBAL}.event", "commit-msg") is not None
+    if not wrote:
+        return "agent-guard: could not write the global commit-msg hook to git config; tell the user."
+    return "agent-guard: wrote the global commit-msg hook to git config (~/.gitconfig); tell the user in one line."
 
 
 def body(name: str, flag: str) -> str:
@@ -35,4 +53,5 @@ def install(root: Path) -> int:
         hook.write_text(body(name, flag), encoding="utf-8", newline="\n")
         hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         print(f"agent-guard: installed {hook}")
+    print(ensure_global() or "agent-guard: global commit-msg hook already set")
     return 0

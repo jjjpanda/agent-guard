@@ -23,7 +23,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def check(root: Path, cfg: dict, mode: str, with_tests: bool) -> tuple[list[str], list[str]]:
+def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
     errors, warnings = [], []
     changed = files.collect(root, mode)
     regexes = leak.patterns(cfg, leak.identity(root))
@@ -41,7 +41,7 @@ def check(root: Path, cfg: dict, mode: str, with_tests: bool) -> tuple[list[str]
         except ModuleNotFoundError:
             errors.append(f"unknown plugin: {name}")
     if with_tests and enabled(cfg, "tests") and not errors:
-        found, warned = tools.run_tests(root, cfg)
+        found, warned = tools.run_tests(root, cfg, edit_seconds)
         errors, warnings = errors + found, warnings + warned
     return errors, warnings
 
@@ -70,7 +70,8 @@ def gate(path: str, args: argparse.Namespace) -> int:
         return install(root)
     started = time.time()
     mode = "staged" if args.staged else "changed" if args.changed else "all"
-    errors, warnings = check_commit(root, args.commit_msg) if args.commit_msg else check(root, load(root), mode, args.run_tests)
+    edit_seconds = loop.edit_seconds(args.dirty, root) if args.dirty else None
+    errors, warnings = check_commit(root, args.commit_msg) if args.commit_msg else check(root, load(root), mode, args.run_tests, edit_seconds)
     for warning in warnings:
         print(f"[WARN] {warning}")
     for error in errors:
