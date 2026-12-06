@@ -1,5 +1,6 @@
 import ast
 import io
+import sys
 import tokenize
 
 from .lexer import Lines, Span, scan
@@ -118,5 +119,8 @@ def complexity(text: str, ext: str) -> list[tuple[str, int, int, int, int]] | No
     try:
         tree = ast.parse(text.removeprefix("\ufeff"))
         return [(name, n.lineno, n.end_lineno or n.lineno, cyclomatic(n), nesting(n)) for name, n in qualified(tree)]
-    except (SyntaxError, RecursionError):
+    except SyntaxError:
         return None
+    except RecursionError:
+        depth = sys.getrecursionlimit()
+        return [("<module>", 1, len(text.splitlines()), depth, depth)]

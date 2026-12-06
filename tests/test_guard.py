@@ -68,6 +68,12 @@ class GuardTest(RepoCase):
         self.write("a.py", "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2 +\n")
         self.assertEqual(self.edit("a.py", "return 2 +", "return 2").action, "allow")
 
+    def test_complexity_denied_when_new_code_is_too_deep_to_walk(self):
+        self.write(".agents/guard.toml", "max_complexity = 2\n")
+        self.write("a.py", "def f(a):\n    return a\n")
+        deep = "if a == 0:\n        pass\n" + "    elif a == 1:\n        pass\n" * 1000 + "    return a"
+        self.assertEqual(self.edit("a.py", "return a", deep).action, "deny")
+
     def test_complexity_class_rename_denied(self):
         self.write(".agents/guard.toml", "max_complexity = 2\n")
         self.write("a.py", "class B:\n    def run(self, a):\n        if a:\n            if a:\n                return 1\n        return 2\n")

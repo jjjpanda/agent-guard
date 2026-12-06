@@ -139,7 +139,7 @@ class ComplexityTest(unittest.TestCase):
 
     def test_too_deep_to_walk(self):
         text = "def f(a):\n    if a == 0:\n        pass\n" + "    elif a == 1:\n        pass\n" * 1000
-        self.assertIsNone(scanners.complexity("a.py", text))
+        self.assertEqual(scanners.complexity("a.py", text)[0][:3], ("<module>", 1, 2003))
 
 
 class HandoffScannerTest(unittest.TestCase):
