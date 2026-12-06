@@ -124,6 +124,12 @@ class ComplexityTest(unittest.TestCase):
         )
         self.assertEqual(scanners.complexity("a.py", text), [("f", 1, 12, 7, 3), ("f.g", 10, 12, 2, 1)])
 
+    def test_else_if_nests_and_filters_branch(self):
+        text = "def f(a, b, xs):\n    if a:\n        pass\n    else:\n        if b:\n            pass\n"
+        self.assertEqual(scanners.complexity("a.py", text), [("f", 1, 6, 3, 2)])
+        text = "def f(xs):\n    return [x for x in xs if x if x > 1]\n"
+        self.assertEqual(scanners.complexity("a.py", text), [("f", 1, 2, 4, 0)])
+
     def test_unparsed_or_unsupported(self):
         self.assertIsNone(scanners.complexity("a.py", "def f(:\n"))
         self.assertEqual(scanners.complexity("a.js", "function f() { if (a) {} }"), [])

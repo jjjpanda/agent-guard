@@ -77,12 +77,25 @@ def own(node: ast.AST):
             yield from own(child)
 
 
+def branches(node: ast.AST) -> int:
+    if isinstance(node, ast.BoolOp):
+        return len(node.values) - 1
+    if isinstance(node, ast.comprehension):
+        return 1 + len(node.ifs)
+    return isinstance(node, BRANCHES)
+
+
 def cyclomatic(function: ast.AST) -> int:
-    return 1 + sum(len(n.values) - 1 if isinstance(n, ast.BoolOp) else isinstance(n, BRANCHES) for n in own(function))
+    return 1 + sum(branches(n) for n in own(function))
 
 
 def deepens(parent: ast.AST, child: ast.AST) -> bool:
-    is_elif = isinstance(parent, ast.If) and isinstance(child, ast.If) and parent.orelse == [child]
+    is_elif = (
+        isinstance(parent, ast.If)
+        and isinstance(child, ast.If)
+        and parent.orelse == [child]
+        and child.col_offset == parent.col_offset
+    )
     return isinstance(child, NESTS) and not is_elif
 
 
