@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import subprocess
 from unittest import mock
 
@@ -199,6 +200,14 @@ class GateTest(RepoCase):
         self.assertEqual(code, 1)
         self.assertIn("local saw repo", out)
         self.assertIn("unknown plugin:", out)
+
+    def test_local_plugin_runs_in_own_process_with_site_packages(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/pid.py"]\n')
+        self.write("tools/pid.py", "import os, sys\nprint('noise')\ndef check(root, cfg):\n    return [f'pid {os.getpid()} site {sys.flags.no_site}'], []\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("site 0", out)
+        self.assertNotIn(f"pid {os.getpid()} ", out)
 
     def test_crashing_plugin_fails_gate(self):
         self.write(".agents/guard.toml", 'plugins = ["tools/boom.py"]\n')

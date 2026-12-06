@@ -1,13 +1,12 @@
 import argparse
 import importlib
-import importlib.util
 import sys
 import time
 from pathlib import Path
 
 from ..core import leak, loop
 from ..core.config import OUTSIDE, enabled, load
-from . import checks, commit, files, tools
+from . import checks, commit, files, local, tools
 from .install import install
 
 
@@ -24,20 +23,15 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def plugin(name: str):
+def plugin(name: str, root: Path, cfg: dict) -> tuple[list[str], list[str]]:
     if name.startswith(OUTSIDE):
         raise ValueError("a plugin file must sit inside the folder of the guard.toml that lists it")
-    if not name.endswith(".py"):
-        try:
-            return importlib.import_module(f"agent_guard.plugins.{name}")
-        except ModuleNotFoundError:
-            return None
-    spec = importlib.util.spec_from_file_location(Path(name).stem, name) if Path(name).is_file() else None
-    if spec is None or spec.loader is None:
-        return None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    if name.endswith(".py"):
+        return local.run(name, root, cfg)
+    try:
+        return importlib.import_module(f"agent_guard.plugins.{name}").check(root, cfg)
+    except ModuleNotFoundError:
+        return [f"unknown plugin: {name}"], []
 
 
 def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
@@ -53,8 +47,7 @@ def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: floa
         errors, warnings = errors + found, warnings + warned
     for name in cfg["plugins"]:
         try:
-            module = plugin(name)
-            found, warned = module.check(root, cfg) if module else ([f"unknown plugin: {name}"], [])
+            found, warned = plugin(name, root, cfg)
         except Exception as error:
             found, warned = [f"plugin {name} crashed: {type(error).__name__}: {error}"], []
         errors, warnings = errors + found, warnings + warned

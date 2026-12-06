@@ -66,7 +66,7 @@ def load(path: Path) -> list[dict]:
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
 - **Per-repo config (optional):** copy [guard.sample.toml](guard.sample.toml) to `.agents/guard.toml`.
 - **Git hooks:** `guard.py gate --install-hooks` installs in the repo and in each direct child folder that is a git repo; existing hooks run first as `<name>.local`. It also sets the global commit-msg hook in `~/.gitconfig`.
-- **Project checks:** list a `.py` file in `plugins`; it defines `check(root, cfg)` and returns `(errors, warnings)`. Plugin files must sit inside the folder of the `guard.toml` that lists them, and are protected.
+- **Project checks:** list a `.py` file in `plugins`; it defines `check(root, cfg)` and returns `(errors, warnings)`. It runs in its own Python process, so installed packages import. Plugin files must sit inside the folder of the `guard.toml` that lists them, and are protected.
 - **Placement:** `placement` limits where a file type may be created. Its patterns, like `protected` and `firewall`, are relative to the `guard.toml` that defines them, and nested repos inherit them.
 
 ```bash
