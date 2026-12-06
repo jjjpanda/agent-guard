@@ -91,5 +91,19 @@ def nesting(node: ast.AST) -> int:
     return max(depths, default=0)
 
 
-def complexity(text: str, ext: str) -> list[tuple[str, int, int, int, int]]:
-    return [(n.name, n.lineno, n.end_lineno or n.lineno, cyclomatic(n), nesting(n)) for n in functions(text)]
+def qualified(node: ast.AST, prefix: str = ""):
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (*FUNCTIONS, ast.ClassDef)):
+            if isinstance(child, FUNCTIONS):
+                yield prefix + child.name, child
+            yield from qualified(child, f"{prefix}{child.name}.")
+        else:
+            yield from qualified(child, prefix)
+
+
+def complexity(text: str, ext: str) -> list[tuple[str, int, int, int, int]] | None:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return None
+    return [(name, n.lineno, n.end_lineno or n.lineno, cyclomatic(n), nesting(n)) for name, n in qualified(tree)]

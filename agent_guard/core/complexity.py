@@ -17,7 +17,7 @@ class Score(NamedTuple):
 
 def scores(path: str, text: str, cfg: dict):
     seen = Counter()
-    for name, start, end, *values in scanners.complexity(path, text):
+    for name, start, end, *values in scanners.complexity(path, text) or ():
         seen[name] += 1
         for (key, metric), value in zip(LIMITS, values):
             if cfg[key] and value > cfg[key]:
@@ -33,5 +33,7 @@ def describe(score: Score) -> str:
 
 
 def worse(path: str, before: str, after: str, cfg: dict) -> list[Score]:
+    if scanners.complexity(path, before) is None:
+        return []
     old = {(n, s.name, s.metric): s.value for n, s in scores(path, before, cfg)}
     return [s for n, s in scores(path, after, cfg) if s.value > old.get((n, s.name, s.metric), 0)]

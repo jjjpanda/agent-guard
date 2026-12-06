@@ -122,10 +122,10 @@ class ComplexityTest(unittest.TestCase):
             "        if a:\n"
             "            pass\n"
         )
-        self.assertEqual(scanners.complexity("a.py", text), [("f", 1, 12, 7, 3), ("g", 10, 12, 2, 1)])
+        self.assertEqual(scanners.complexity("a.py", text), [("f", 1, 12, 7, 3), ("f.g", 10, 12, 2, 1)])
 
     def test_unparsed_or_unsupported(self):
-        self.assertEqual(scanners.complexity("a.py", "def f(:\n"), [])
+        self.assertIsNone(scanners.complexity("a.py", "def f(:\n"))
         self.assertEqual(scanners.complexity("a.js", "function f() { if (a) {} }"), [])
 
 
