@@ -65,31 +65,13 @@ def load(path: Path) -> list[dict]:
 - **Claude Code:** merge [hooks.sample.json](hooks.sample.json) into `~/.claude/settings.json`.
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
 - **Per-repo config (optional):** copy [guard.sample.toml](guard.sample.toml) to `.agents/guard.toml`.
+- **Git hooks:** run `guard.py gate --install-hooks`.
+- **Plugins:** a `.py` file with `check(root, cfg)` that returns `(errors, warnings)`.
 
 ```bash
 python -I -S guard.py gate --changed --run-tests
 python -I -S -m unittest discover -s tests -t .
 ```
-
-## Git hooks
-
-- `guard.py gate --install-hooks` installs them in the repo.
-- It also covers child folders that are git repos, one level down.
-- Existing hooks are kept as `<name>.local` and run first.
-- It sets the global commit-msg hook in `~/.gitconfig`.
-
-## Project checks
-
-- List a `.py` file in `plugins`.
-- It defines `check(root, cfg)` and returns `(errors, warnings)`.
-- It runs in its own Python process, so installed packages work.
-- The file must sit inside its `guard.toml` folder, and is protected.
-
-## Placement
-
-- `placement` limits where a file type may be created.
-- Its patterns are relative to their `guard.toml`, like `protected` and `firewall`.
-- Nested repos inherit them.
 
 ## Reply complexity
 
