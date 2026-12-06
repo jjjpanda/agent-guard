@@ -47,6 +47,16 @@ class GuardTest(RepoCase):
         self.assertEqual(decision.action, "deny")
         self.assertIn("B.run has complexity 4 (max 2)", decision.reason)
 
+    def test_complexity_same_name_over_limit_matched_by_score(self):
+        self.write(".agents/guard.toml", "max_complexity = 2\n")
+        low = "def f(a):\n    if a:\n        if a:\n            return 1\n    return 0\n\n\n"
+        high = "def f(a):\n    if a:\n        if a:\n            if a:\n                return 2\n    return 0\n\n\n"
+        self.write("a.py", low + high)
+        self.assertEqual(self.edit("a.py", low + high, high + low).action, "allow")
+        decision = self.edit("a.py", "return 1", "return 1 if a else 3")
+        self.assertEqual(decision.action, "deny")
+        self.assertIn("f has complexity 4 (max 2)", decision.reason)
+
     def test_complexity_new_simple_function_with_same_name_allowed(self):
         self.write(".agents/guard.toml", "max_complexity = 2\n")
         self.write("a.py", "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n")

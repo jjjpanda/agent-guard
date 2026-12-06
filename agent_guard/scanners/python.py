@@ -59,7 +59,7 @@ def spans(text: str, ext: str) -> list[Span]:
 
 def functions(text: str) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
     try:
-        tree = ast.parse(text)
+        tree = ast.parse(text.removeprefix("\ufeff"))
     except SyntaxError:
         return []
     return [n for n in ast.walk(tree) if isinstance(n, FUNCTIONS)]
@@ -116,7 +116,7 @@ def qualified(node: ast.AST, prefix: str = ""):
 
 def complexity(text: str, ext: str) -> list[tuple[str, int, int, int, int]] | None:
     try:
-        tree = ast.parse(text)
+        tree = ast.parse(text.removeprefix("\ufeff"))
         return [(name, n.lineno, n.end_lineno or n.lineno, cyclomatic(n), nesting(n)) for name, n in qualified(tree)]
     except (SyntaxError, RecursionError):
         return None

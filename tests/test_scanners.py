@@ -134,6 +134,9 @@ class ComplexityTest(unittest.TestCase):
         self.assertIsNone(scanners.complexity("a.py", "def f(:\n"))
         self.assertEqual(scanners.complexity("a.js", "function f() { if (a) {} }"), [])
 
+    def test_byte_order_mark(self):
+        self.assertEqual(scanners.complexity("a.py", "﻿def f():\n    pass\n"), [("f", 1, 2, 1, 0)])
+
     def test_too_deep_to_walk(self):
         text = "def f(a):\n    if a == 0:\n        pass\n" + "    elif a == 1:\n        pass\n" * 1000
         self.assertIsNone(scanners.complexity("a.py", text))
