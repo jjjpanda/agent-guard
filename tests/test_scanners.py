@@ -106,6 +106,42 @@ class BlockLengthTest(unittest.TestCase):
         self.assertEqual(scanners.long_blocks("a.py", text, 3), [(1, 6)])
 
 
+class ComplexityTest(unittest.TestCase):
+    def test_python_branches_and_nesting(self):
+        text = (
+            "def f(a, b):\n"
+            "    if a and b:\n"
+            "        for x in a:\n"
+            "            while x:\n"
+            "                x -= 1\n"
+            "    elif b:\n"
+            "        pass\n"
+            "    elif a:\n"
+            "        pass\n"
+            "    def g():\n"
+            "        if a:\n"
+            "            pass\n"
+        )
+        self.assertEqual(scanners.complexity("a.py", text), [("f", 1, 12, 7, 3), ("f.g", 10, 12, 2, 1)])
+
+    def test_else_if_nests_and_filters_branch(self):
+        text = "def f(a, b, xs):\n    if a:\n        pass\n    else:\n        if b:\n            pass\n"
+        self.assertEqual(scanners.complexity("a.py", text), [("f", 1, 6, 3, 2)])
+        text = "def f(xs):\n    return [x for x in xs if x if x > 1]\n"
+        self.assertEqual(scanners.complexity("a.py", text), [("f", 1, 2, 4, 0)])
+
+    def test_unparsed_or_unsupported(self):
+        self.assertIsNone(scanners.complexity("a.py", "def f(:\n"))
+        self.assertEqual(scanners.complexity("a.js", "function f() { if (a) {} }"), [])
+
+    def test_byte_order_mark(self):
+        self.assertEqual(scanners.complexity("a.py", "\ufeffdef f():\n    pass\n"), [("f", 1, 2, 1, 0)])
+
+    def test_too_deep_to_walk(self):
+        text = "def f(a):\n    if a == 0:\n        pass\n" + "    elif a == 1:\n        pass\n" * 1000
+        self.assertEqual(scanners.complexity("a.py", text)[0][:3], ("<module>", 1, 2003))
+
+
 class HandoffScannerTest(unittest.TestCase):
     def test_jsx_text_and_attributes(self):
         text = "const a = <p title=\"//x\">See https://x.y, don't {/* yes */}<b>{n / 2}</b></p>; // yes\n"

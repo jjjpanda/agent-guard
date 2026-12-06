@@ -2,7 +2,7 @@ import re
 from pathlib import PurePosixPath
 
 from .. import scanners
-from ..core import leak
+from ..core import complexity, leak
 from ..core.config import enabled
 
 DEBUG = re.compile(
@@ -55,6 +55,11 @@ def length(rel: str, text: str, lines, cfg: dict) -> list[str]:
     return errors
 
 
+def complex_blocks(rel: str, text: str, lines, cfg: dict) -> list[str]:
+    hits = (s for s in complexity.over(rel, text, cfg) if picked(lines, s.start, s.end))
+    return [f"{rel}:{s.start}: {complexity.describe(s)}" for s in hits]
+
+
 def leaks(rel: str, text: str, lines, regexes) -> list[str]:
     errors = []
     for k, line in enumerate(text.splitlines(), 1):
@@ -72,6 +77,8 @@ def run(rel: str, text: str, lines, cfg: dict, regexes) -> list[str]:
             errors += ratchet(rel, text, lines)
         if enabled(cfg, "length"):
             errors += length(rel, text, lines, cfg)
+        if enabled(cfg, "complexity"):
+            errors += complex_blocks(rel, text, lines, cfg)
     if enabled(cfg, "leak"):
         errors += leaks(rel, text, lines, regexes)
     return errors

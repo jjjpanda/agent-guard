@@ -4,7 +4,7 @@ import re
 import subprocess
 
 from .. import scanners
-from . import github, leak, seed, shell
+from . import complexity, github, leak, seed, shell
 from .config import PLACEMENT, enabled, for_path, matches, misplaced, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
@@ -67,6 +67,14 @@ def check_comments(path: str, after: str, lines: set[int]) -> Decision:
     return Decision("deny", f"agent-guard: comments are banned in {path} ({shown}). Remove them; code must be self-explanatory.")
 
 
+def check_complexity(path: str, before: str, after: str, cfg: dict) -> Decision:
+    hits = complexity.worse(path, before, after, cfg)
+    if not hits:
+        return Decision()
+    shown = "; ".join(complexity.describe(s) for s in hits[:5])
+    return Decision("deny", f"agent-guard: this edit makes {path} too complex ({shown}). Split the function.")
+
+
 def check_leaks(path: str, after: str, lines: set[int], cfg: dict, event: Event) -> Decision:
     if cfg["root"] is None:
         return Decision()
@@ -95,6 +103,8 @@ def check_file(event: Event) -> Decision:
     checks = []
     if enabled(cfg, "comments"):
         checks.append(check_comments(path, after, lines))
+    if enabled(cfg, "complexity"):
+        checks.append(check_complexity(path, before, after, cfg))
     if enabled(cfg, "leak"):
         checks.append(check_leaks(path, after, lines, cfg, event))
     return strongest(checks)
