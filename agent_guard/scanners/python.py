@@ -26,17 +26,7 @@ def push(code: list, token: tokenize.TokenInfo) -> None:
         code.append(token)
 
 
-def spans(text: str, ext: str) -> list[Span]:
-    try:
-        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
-    except (tokenize.TokenError, SyntaxError):
-        return scan(text, line=("#",), strings=FALLBACK_STRINGS)
-    lines = Lines(text)
-
-    def span(kind, token):
-        return Span(kind, lines.offset(*token.start), lines.offset(*token.end))
-
-    found = [span("comment", t) for t in tokens if t.type == tokenize.COMMENT]
+def significant(tokens: list[tokenize.TokenInfo]) -> list[tokenize.TokenInfo]:
     code, opened = [], []
     for token in tokens:
         name = tokenize.tok_name[token.type]
@@ -48,6 +38,21 @@ def spans(text: str, ext: str) -> list[Span]:
                 push(code, tokenize.TokenInfo(tokenize.STRING, "", start.start, token.end, ""))
         elif not opened and token.type not in (tokenize.NL, tokenize.COMMENT):
             push(code, token)
+    return code
+
+
+def spans(text: str, ext: str) -> list[Span]:
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return scan(text, line=("#",), strings=FALLBACK_STRINGS)
+    lines = Lines(text)
+
+    def span(kind, token):
+        return Span(kind, lines.offset(*token.start), lines.offset(*token.end))
+
+    found = [span("comment", t) for t in tokens if t.type == tokenize.COMMENT]
+    code = significant(tokens)
     for k, token in enumerate(code):
         if token.type != tokenize.STRING:
             continue

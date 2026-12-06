@@ -33,19 +33,24 @@ def plugin_root(path: str) -> bool:
     return (folder / "plugin.json").is_file() and (folder / "hooks.json").is_file()
 
 
-def protected(path: str, cfg: dict) -> bool:
+def agent_file(path: str) -> bool:
     name = os.path.basename(path).lower()
     parent = os.path.basename(os.path.dirname(path)).lower()
+    return name in RULE_FILES or name in {".agents", ".claude"} or config_file(name, parent) or plugin_root(path)
+
+
+def home_file(path: str) -> bool:
+    return any(same(path, f) for f in HOME_FILES) or any(under(path, d) for d in HOME_DIRS)
+
+
+def guard_file(path: str, cfg: dict) -> bool:
     return (
-        name in RULE_FILES
-        or name in {".agents", ".claude"}
-        or config_file(name, parent)
-        or plugin_root(path)
-        or any(same(path, f) for f in HOME_FILES)
-        or any(under(path, d) for d in HOME_DIRS)
-        or bool(cfg["leak_patterns_file"] and same(path, cfg["leak_patterns_file"]))
+        bool(cfg["leak_patterns_file"] and same(path, cfg["leak_patterns_file"]))
         or any(same(path, p) for p in cfg["plugins"] if p.endswith(".py"))
         or under(path, GUARD_ROOT)
         or under(path, STATE_DIR)
-        or matches(path, cfg["protected"])
     )
+
+
+def protected(path: str, cfg: dict) -> bool:
+    return agent_file(path) or home_file(path) or guard_file(path, cfg) or matches(path, cfg["protected"])

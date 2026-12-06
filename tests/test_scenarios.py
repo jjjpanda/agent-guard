@@ -209,28 +209,32 @@ def malformed_stdin(step: dict, target: Target, cwd_dir: Path, session_id: str) 
     return json.dumps(obj).encode("utf-8")
 
 
+def check_claude_pre(expect: str, target: Target, raw: str, out: dict, index: int) -> None:
+    if expect == "allow":
+        assert raw.strip() == "", f"step {index}: expected empty output, got {raw!r}"
+        return
+    specific = out.get("hookSpecificOutput", {})
+    decision = specific.get("permissionDecision")
+    reason = specific.get("permissionDecisionReason", "")
+    if expect == "deny":
+        assert decision == "deny", f"step {index}: expected deny, got {out!r}"
+    elif expect == "ask":
+        assert decision == "ask", f"step {index}: expected ask, got {out!r}"
+    elif expect == "force_ask":
+        if target.mode == "default":
+            assert decision == "ask", f"step {index}: expected ask in default mode, got {out!r}"
+        else:
+            assert decision == "deny", f"step {index}: expected deny in {target.mode} mode, got {out!r}"
+            assert reason.startswith(MANUAL_ONLY), f"step {index}: expected MANUAL_ONLY reason, got {reason!r}"
+    else:
+        raise ValueError(f"unknown expect: {expect}")
+
+
 def check_pre(step: dict, target: Target, raw: str, index: int) -> None:
     expect = step["expect"]
     out = json.loads(raw) if raw.strip() else {}
     if target.harness == "claude":
-        if expect == "allow":
-            assert raw.strip() == "", f"step {index}: expected empty output, got {raw!r}"
-            return
-        specific = out.get("hookSpecificOutput", {})
-        decision = specific.get("permissionDecision")
-        reason = specific.get("permissionDecisionReason", "")
-        if expect == "deny":
-            assert decision == "deny", f"step {index}: expected deny, got {out!r}"
-        elif expect == "ask":
-            assert decision == "ask", f"step {index}: expected ask, got {out!r}"
-        elif expect == "force_ask":
-            if target.mode == "default":
-                assert decision == "ask", f"step {index}: expected ask in default mode, got {out!r}"
-            else:
-                assert decision == "deny", f"step {index}: expected deny in {target.mode} mode, got {out!r}"
-                assert reason.startswith(MANUAL_ONLY), f"step {index}: expected MANUAL_ONLY reason, got {reason!r}"
-        else:
-            raise ValueError(f"unknown expect: {expect}")
+        check_claude_pre(expect, target, raw, out, index)
         return
     decision = out.get("decision")
     reason = out.get("reason", "")

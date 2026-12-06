@@ -83,27 +83,46 @@ def destination(sources: list[str], target: str, cwd: str) -> list[str]:
     return found or [path]
 
 
-def created(stage: str, cwd: str) -> list[str]:
-    name, args = command(stage)
-    files = operands(args)
+def moved(name: str, args: list[str]) -> tuple[str, list[str]]:
     if name == "git" and args[:1] and args[0].lower() == "mv":
-        name, args = "mv", args[1:]
-        files = operands(args)
-    if name in RENAMERS:
-        return [os.path.join(os.path.dirname(resolve(files[0], cwd)), files[-1])] if len(files) > 1 else []
-    if name in {"new-item", "ni"} and (leaf := flag_value(args, {"-name"})) is not None:
-        folder = flag_value(args, PATH_FLAGS) or next(iter(positional(args, NEW_ITEM_FLAGS)), ".")
-        return [resolve(os.path.join(folder, leaf), cwd)]
-    if name in COPIERS or name in MOVERS:
-        sources, target = copy_paths(args)
-        return destination(sources, target, cwd) if sources and target is not None else []
+        return "mv", args[1:]
+    return name, args
+
+
+def renamed(files: list[str], cwd: str) -> list[str]:
+    return [os.path.join(os.path.dirname(resolve(files[0], cwd)), files[-1])] if len(files) > 1 else []
+
+
+def new_item(args: list[str], leaf: str, cwd: str) -> list[str]:
+    folder = flag_value(args, PATH_FLAGS) or next(iter(positional(args, NEW_ITEM_FLAGS)), ".")
+    return [resolve(os.path.join(folder, leaf), cwd)]
+
+
+def copied(args: list[str], cwd: str) -> list[str]:
+    sources, target = copy_paths(args)
+    return destination(sources, target, cwd) if sources and target is not None else []
+
+
+def written(name: str, args: list[str], stage: str) -> list[str]:
+    files = operands(args)
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
-        return [resolve(a, cwd) for a in files[-1:]]
+        return files[-1:]
     if name in WRITERS and name not in TEE:
-        return [resolve(a, cwd) for a in path_argument(args)]
+        return path_argument(args)
     if name in WRITERS or name in CREATORS or DOTNET_WRITER.search(stage):
-        return [resolve(a, cwd) for a in files]
+        return files
     return []
+
+
+def created(stage: str, cwd: str) -> list[str]:
+    name, args = moved(*command(stage))
+    if name in RENAMERS:
+        return renamed(operands(args), cwd)
+    if name in {"new-item", "ni"} and (leaf := flag_value(args, {"-name"})) is not None:
+        return new_item(args, leaf, cwd)
+    if name in COPIERS or name in MOVERS:
+        return copied(args, cwd)
+    return [resolve(a, cwd) for a in written(name, args, stage)]
 
 
 def flag_value(args: list[str], flags: set[str]) -> str | None:
@@ -128,49 +147,75 @@ def git_help(stage: str) -> bool:
     return name == "git" and ("--help" in args or any(a == "help" for a in args[:1]))
 
 
-def check_segment(segment: str, cwd: str):
-    if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in segment.split("|")):
-        yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.")
+class Configs(dict):
+    def of(self, path: str) -> dict:
+        directory = path if os.path.isdir(path) else os.path.dirname(path)
+        if directory not in self:
+            self[directory] = for_path(path)
+        return self[directory]
+
+
+def write_sets(segment: str, cwd: str) -> tuple[set[str], set[str]]:
     targets = {resolve(t, cwd) for t in REDIRECT.findall(segment) if t and t.strip("\"'").lower() not in NULL_TARGETS}
     creates = set(targets)
     for stage in segment.split("|"):
         targets |= {resolve(t, cwd) for t in write_targets(stage)}
         creates |= set(created(stage, cwd))
-    configs = {}
+    return targets, creates
+
+
+def firewalled(path: str, segment: str, targets: set[str]) -> Decision:
+    if listing_only(segment) and not targets:
+        return Decision("ask", f"agent-guard: shell listing of firewalled path {path}; confirm it only lists.")
+    return Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
+
+
+def written_path(path: str, cfg: dict) -> Decision | None:
+    if enabled(cfg, "firewall") and sealed_below(path, cfg["firewall"]):
+        return Decision("deny", f"agent-guard: {path} contains firewalled path(s); mutation blocked.")
+    if enabled(cfg, "protected") and protected(path, cfg):
+        return Decision("force_ask", f"agent-guard: shell write to protected file {path}; manual review required.")
+    if is_code(path) and enabled(cfg, "shell_write"):
+        return Decision("ask", f"agent-guard: shell write to {path} skips the comment and leak checks; use the edit tool.")
+    return None
+
+
+def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
     for token in tokens(segment):
         path = resolve(token, cwd)
         if token.startswith("-") and path not in targets:
             continue
-        directory = path if os.path.isdir(path) else os.path.dirname(path)
-        if directory not in configs:
-            configs[directory] = for_path(path)
-        cfg = configs[directory]
+        cfg = configs.of(path)
         if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
-            if listing_only(segment) and not targets:
-                yield Decision("ask", f"agent-guard: shell listing of firewalled path {path}; confirm it only lists.")
-            else:
-                yield Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
-        elif path in targets and enabled(cfg, "firewall") and sealed_below(path, cfg["firewall"]):
-            yield Decision("deny", f"agent-guard: {path} contains firewalled path(s); mutation blocked.")
-        elif path in targets and enabled(cfg, "protected") and protected(path, cfg):
-            yield Decision("force_ask", f"agent-guard: shell write to protected file {path}; manual review required.")
-        elif path in targets and is_code(path) and enabled(cfg, "shell_write"):
-            yield Decision("ask", f"agent-guard: shell write to {path} skips the comment and leak checks; use the edit tool.")
+            yield firewalled(path, segment, targets)
+        elif path in targets and (decision := written_path(path, cfg)):
+            yield decision
 
 
+def new_test(path: str, cfg: dict, seeded: set) -> bool:
+    return (enabled(cfg, "seed_tests") and cfg["root"] not in seeded and not os.path.exists(path)
+            and bool(seed.TEST_FILE.search(path.replace("\\", "/"))))
+
+
+def placed(creates: set[str], configs: Configs):
     seeded = set()
     for path in creates:
-        directory = path if os.path.isdir(path) else os.path.dirname(path)
-        if directory not in configs:
-            configs[directory] = for_path(path)
-        cfg = configs[directory]
+        cfg = configs.of(path)
         if misplaced(path, cfg):
             yield Decision("deny", PLACEMENT.format(path=path))
-        elif (enabled(cfg, "seed_tests") and cfg["root"] not in seeded and not os.path.exists(path)
-              and seed.TEST_FILE.search(path.replace("\\", "/"))):
+        elif new_test(path, cfg, seeded):
             seeded.add(cfg["root"])
             if (costly := seed.check(path, cfg)).action != "allow":
                 yield costly
+
+
+def check_segment(segment: str, cwd: str):
+    if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in segment.split("|")):
+        yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.")
+    targets, creates = write_sets(segment, cwd)
+    configs = Configs()
+    yield from touched(segment, cwd, targets, configs)
+    yield from placed(creates, configs)
 
 
 def check(command_line: str, cwd: str):
