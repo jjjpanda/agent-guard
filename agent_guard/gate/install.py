@@ -24,6 +24,8 @@ def ensure_global() -> str:
         wrote = git(".", "config", "--global", "--add", f"{GLOBAL}.event", "commit-msg") is not None
     if not wrote:
         return "agent-guard: could not write the global commit-msg hook to git config; tell the user."
+    if GLOBAL.split(".", 1)[1] not in (git(".", "hook", "list", "commit-msg") or "").split():
+        return "agent-guard: wrote the global commit-msg hook to git config, but this git does not run config-based hooks; tell the user to upgrade git."
     return "agent-guard: wrote the global commit-msg hook to git config (~/.gitconfig); tell the user in one line."
 
 
