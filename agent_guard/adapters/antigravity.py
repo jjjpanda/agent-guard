@@ -14,8 +14,9 @@ TOOLS = {
     "run_command": "bash",
     "read_file": "read", "view_file": "read", "list_dir": "read", "grep_search": "read", "find_by_name": "read",
     "read_url_content": "fetch",
+    "notebook_edit": "edit", "edit_notebook": "edit", "read_notebook": "read", "execute_notebook": "read",
 }
-PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath", "SearchDirectory")
+PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath", "SearchDirectory", "NotebookPath")
 STOP_REASONS = ("NO_TOOL_CALL",)
 NEUTRAL = {"decision": "ask"}
 DECISIONS = {"deny": "deny", "ask": "force_ask", "force_ask": "force_ask", "approve": "allow"}

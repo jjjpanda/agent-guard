@@ -76,6 +76,7 @@ CLAUDE_TOOLS = {
 ANTIGRAVITY_TOOLS = {
     "bash": lambda step, path, cwd_dir: ("run_command", {"CommandLine": step["command"], "Cwd": str(cwd_dir)}),
     "fetch": lambda step, path, cwd_dir: ("read_url_content", {"Url": step["url"]}),
+    "notebook": lambda step, path, cwd_dir: ("notebook_edit", {"NotebookPath": path, "Action": "edit"}),
 }
 
 
@@ -264,7 +265,7 @@ def check_pre(step: dict, target: Target, raw: str, index: int) -> None:
     elif expect == "ask":
         assert decision == "force_ask" and reason, f"step {index}: expected force_ask with reason, got {out!r}"
     elif expect == "force_ask":
-        if step.get("tool") in ("edit", "write"):
+        if step.get("tool") in ("edit", "write", "notebook"):
             assert decision == "deny", f"step {index}: expected deny for protected edit/write, got {out!r}"
             assert reason.startswith(MANUAL_ONLY), f"step {index}: expected MANUAL_ONLY reason, got {reason!r}"
         else:
