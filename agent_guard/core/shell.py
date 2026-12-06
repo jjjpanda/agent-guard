@@ -2,6 +2,7 @@ import os
 import re
 
 from .. import scanners
+from . import seed
 from .config import PLACEMENT, enabled, for_path, matches, misplaced, resolve, sealed_below
 from .event import Decision
 from .rules import protected
@@ -132,9 +133,19 @@ def check_segment(segment: str, cwd: str):
             yield Decision("ask", f"agent-guard: shell write to {path} skips the comment and leak checks; use the edit tool.")
 
 
+    seeded = set()
     for path in creates:
-        if misplaced(path, for_path(path)):
+        directory = path if os.path.isdir(path) else os.path.dirname(path)
+        if directory not in configs:
+            configs[directory] = for_path(path)
+        cfg = configs[directory]
+        if misplaced(path, cfg):
             yield Decision("deny", PLACEMENT.format(path=path))
+        elif (enabled(cfg, "seed_tests") and cfg["root"] not in seeded and not os.path.exists(path)
+              and seed.TEST_FILE.search(path.replace("\\", "/"))):
+            seeded.add(cfg["root"])
+            if (costly := seed.check(path, cfg)).action != "allow":
+                yield costly
 
 
 def check(command_line: str, cwd: str):
