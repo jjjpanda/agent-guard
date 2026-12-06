@@ -66,6 +66,7 @@ def load(path: Path) -> list[dict]:
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
 - **Per-repo config (optional):** copy [guard.sample.toml](guard.sample.toml) to `.agents/guard.toml`.
 - **Git hooks:** run `guard.py gate --install-hooks`.
+- **Global commit-msg hook:** the agent hooks write `hook.agent-guard-msg` to `~/.gitconfig` at session start. In every repo it rejects commits whose author or committer email is not a GitHub noreply address, and messages with agent attribution or other emails. Opt out per repo with `disable = ["commit"]`.
 - **Plugins:** a `.py` file with `check(root, cfg)` that returns `(errors, warnings)`.
 
 ```bash

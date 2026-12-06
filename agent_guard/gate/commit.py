@@ -5,7 +5,7 @@ from .files import git
 
 AGENTS = r"claude|anthropic|copilot|openai|chatgpt|gpt-?\d|gemini|cursor|codex|devin|aider|windsurf|antigravity|\bai\b|\bllm\b|🤖"
 ATTRIBUTION = re.compile(rf"^\s*(co-authored-by:.*({AGENTS})|.*generated (with|by)\b.*({AGENTS})|.*🤖)", re.I)
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
+EMAIL = re.compile(r"[\w.+-]+@(?:[\w-]+\.)+[A-Za-z]{2,}\b")
 PRIVATE = re.compile(r"@users\.noreply\.github\.com$", re.I)
 
 

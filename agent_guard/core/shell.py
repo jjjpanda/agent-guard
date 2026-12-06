@@ -7,6 +7,9 @@ from .event import Decision
 from .rules import protected
 
 WRITERS = {"set-content", "add-content", "out-file", "tee-object", "tee", "sc", "ac"}
+TEE = {"tee", "tee-object"}
+PATH_FLAGS = {"-path", "-filepath", "-literalpath", "-lp", "-pspath"}
+VALUE_FLAGS = {"-value", "-inputobject", "-encoding", "-width", "-stream", "-filter", "-include", "-exclude"}
 DOTNET_WRITER = re.compile(r"\b(?:writealltext|appendalltext|writealllines|appendalllines|writeallbytes)\b", re.I)
 IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compile(r"^-[A-Za-z]*i")}
 REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?<![-=<])\d?>[>|]?(?!&)\s*(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)")
@@ -73,9 +76,24 @@ def created(stage: str, cwd: str) -> list[str]:
         name, files = "mv", operands(args[1:])
     if name in COPIERS or name in MOVERS:
         return destination(files[:-1], files[-1], cwd) if len(files) > 1 else []
-    if name in WRITERS or name in CREATORS or DOTNET_WRITER.search(stage) or (name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args)):
+    if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
+        return [resolve(a, cwd) for a in files[-1:]]
+    if name in WRITERS and name not in TEE:
+        return [resolve(a, cwd) for a in path_argument(args)]
+    if name in WRITERS or name in CREATORS or DOTNET_WRITER.search(stage):
         return [resolve(a, cwd) for a in files]
     return []
+
+
+def path_argument(args: list[str]) -> list[str]:
+    for flag, value in zip(args, args[1:]):
+        if flag.lower() in PATH_FLAGS:
+            return [value]
+    rest = []
+    for i, arg in enumerate(args):
+        if not arg.startswith("-") and (i == 0 or args[i - 1].lower() not in VALUE_FLAGS):
+            rest.append(arg)
+    return rest[:1]
 
 
 def listing_only(segment: str) -> bool:

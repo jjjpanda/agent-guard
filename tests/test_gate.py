@@ -161,7 +161,7 @@ class GateTest(RepoCase):
         self.assertIn("commit message uses a public email: noreply@anthropic.com", out)
 
     def test_commit_msg_passes_noreply(self):
-        msg = self.write("MSG", "Fix it\n\nCo-authored-by: Pat <2+pat@users.noreply.github.com>\n")
+        msg = self.write("MSG", "Bump lodash@4.17.21 and @types/node@20.1.0\n\nCo-authored-by: Pat <2+pat@users.noreply.github.com>\n")
         self.assertEqual(self.gate("--commit-msg", str(msg))[0], 0)
         self.write(".agents/guard.toml", 'disable = ["commit"]\n')
         self.git("config", "user.email", IDENTITY["email"])

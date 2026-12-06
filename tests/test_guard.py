@@ -100,6 +100,8 @@ class GuardTest(RepoCase):
         self.write("notes/sub/d.md", "x\n")
         for command in ("mv notes/a.md src/a.md", "cp README.md src/", "touch src/c.md", "mv notes/sub src/sub"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
+        for command in ("sed -i 's/old.md/new.md/' notes.txt", "Set-Content -Path notes.txt -Value 'see guide.md'"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
 
     def test_local_plugin_is_protected(self):
         self.write(".agents/guard.toml", 'plugins = ["tools/check.py"]\n')
