@@ -66,6 +66,9 @@ def load(path: Path) -> list[dict]:
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
 - **Per-repo config (optional):** copy [guard.sample.toml](guard.sample.toml) to `.agents/guard.toml`.
 - **Git hooks:** run `guard.py gate --install-hooks`.
+  - It adds pre-commit and pre-push hooks to the repo and its child repos; both run the tests.
+  - It, and each agent session start, writes a global commit-msg hook to `~/.gitconfig`.
+  - That hook blocks commits in every repo unless author and committer use a GitHub noreply email.
 - **Plugins:** a `.py` file with `check(root, cfg)` that returns `(errors, warnings)`.
 
 ```bash

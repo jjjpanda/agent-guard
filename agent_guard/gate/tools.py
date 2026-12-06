@@ -136,13 +136,15 @@ def bounded(command: str, root: Path, budget: float) -> int | None:
     proc = subprocess.Popen(command, cwd=root, shell=True, start_new_session=os.name != "nt")
     try:
         return proc.wait(timeout=budget)
-    except subprocess.TimeoutExpired:
+    except BaseException as exc:
         if os.name == "nt":
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
         else:
             os.killpg(proc.pid, signal.SIGKILL)
         proc.wait()
-        return None
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return None
+        raise
 
 
 def run_tests(root: Path, cfg: dict, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
