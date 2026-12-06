@@ -50,12 +50,9 @@ def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: floa
         found, warned = tools.run_tools(root, [r for r, lines in changed.items() if lines is None or lines])
         errors, warnings = errors + found, warnings + warned
     for name in cfg["plugins"]:
-        module = plugin(name)
-        if module is None:
-            errors.append(f"unknown plugin: {name}")
-            continue
         try:
-            found, warned = module.check(root, cfg)
+            module = plugin(name)
+            found, warned = module.check(root, cfg) if module else ([f"unknown plugin: {name}"], [])
         except Exception as error:
             found, warned = [f"plugin {name} crashed: {type(error).__name__}: {error}"], []
         errors, warnings = errors + found, warnings + warned

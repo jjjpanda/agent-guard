@@ -206,3 +206,7 @@ class GateTest(RepoCase):
         code, out = self.gate("--changed")
         self.assertEqual(code, 1)
         self.assertIn("crashed: RuntimeError: boom", out)
+        self.write("tools/boom.py", "raise ImportError('bad import')\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("crashed: ImportError: bad import", out)
