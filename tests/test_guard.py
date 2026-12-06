@@ -1,6 +1,8 @@
 import os
 
-from agent_guard.core import leak
+from unittest import mock
+
+from agent_guard.core import allow, leak, loop
 from agent_guard.core.config import GUARD_ROOT, load
 from agent_guard.core.event import Event
 from agent_guard.core.guard import decide, simulate
@@ -341,3 +343,45 @@ class GuardTest(RepoCase):
     def test_allow_list_never_overrides_a_block(self):
         self.write(".agents/guard.toml", 'firewall = ["sealed"]\nallow = ["cat *"]\n')
         self.assertEqual(decide(Event("bash", command="cat sealed/a.txt", cwd=str(self.repo))).action, "deny")
+
+    def test_allow_list_rejects_quote_desyncs(self):
+        cwd = str(self.repo)
+        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate'
+        for command in (
+            f'{gate} "a$b" && evil "c"',
+            f'{gate} "a$b" > pwn.txt "c"',
+            f"{gate} \\' ; evil #'",
+            f"{gate} \\' $(evil) #'",
+            f'{gate} "a\\" ; evil ; echo \\""',
+            f'{gate} "unclosed',
+            f"{gate} $'a\\'' ; evil #'",
+            f"{gate} $'hello'",
+        ):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+
+    def test_allow_list_rejects_local_prefix_spoofing(self):
+        self.write(".agents/guard.toml", 'allow = ["cmake --build build"]\n')
+        cwd = str(self.repo)
+        gate = f'"{(GUARD_ROOT / "guard.py").as_posix()}" gate --changed'
+        for command in (
+            f"./python -I -S {gate}",
+            f"./echo hi | python -I -S {gate}",
+            "./cmake --build build",
+        ):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+
+    def test_allow_list_approves_builtin_verify_and_strata(self):
+        cwd = str(self.repo)
+        strata = allow.STRATA.as_posix()
+        for command in (
+            loop.verify_command("s1"),
+            f'"{strata}" check -',
+            f'"{allow.strip_exe(strata)}" check -',
+            f'echo "draft" | "{strata}" score -',
+        ):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "approve", command)
+        spaced_root = self.repo / "with spaces"
+        spaced_strata = spaced_root / "strata" / ".venv" / "Scripts" / "strata.exe"
+        with mock.patch.object(allow, "GUARD_ROOT", spaced_root), mock.patch.object(allow, "STRATA", spaced_strata):
+            self.assertEqual(decide(Event("bash", command=f'"{spaced_strata.as_posix()}" check -', cwd=cwd)).action, "approve")
+            self.assertEqual(decide(Event("bash", command=f'"{spaced_strata.as_posix()[:-4]}" check -', cwd=cwd)).action, "approve")

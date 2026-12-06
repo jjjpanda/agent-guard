@@ -90,7 +90,8 @@ class AdapterTest(RepoCase):
         self.write("AGENTS.md", "rules\n")
         for name, args in (("write_file", {"Path": "AGENTS.md", "Content": "x"}),
                            ("edit_file", {"Path": "AGENTS.md", "Target": "rules", "Replacement": "x"}),
-                           ("replace_file_content", {"TargetFile": "AGENTS.md", "TargetContent": "rules", "ReplacementContent": "x"})):
+                           ("replace_file_content", {"TargetFile": "AGENTS.md", "TargetContent": "rules", "ReplacementContent": "x"}),
+                           ("edit_notebook", {"NotebookPath": "AGENTS.md"})):
             out = antigravity.handle(self.pre(name, args))
             self.assertEqual(out["decision"], "deny", name)
             self.assertTrue(out["reason"].startswith(MANUAL_ONLY), name)
@@ -106,7 +107,10 @@ class AdapterTest(RepoCase):
         self.write(".agents/guard.toml", 'firewall = ["secret"]\n')
         for name, args in (("read_file", {"Path": "secret/a"}), ("view_file", {"AbsolutePath": "secret/a"}),
                            ("list_dir", {"DirectoryPath": "secret"}), ("grep_search", {"Query": "x", "SearchPath": "secret"}),
-                           ("find_by_name", {"SearchDirectory": ".", "Pattern": "secret/*"})):
+                           ("find_by_name", {"SearchDirectory": ".", "Pattern": "secret/*"}),
+                           ("read_notebook", {"NotebookPath": "secret/a.ipynb"}),
+                           ("execute_notebook", {"NotebookPath": "secret/a.ipynb"}),
+                           ("edit_notebook", {"NotebookPath": "secret/a.ipynb"})):
             self.assertEqual(antigravity.handle(self.pre(name, args))["decision"], "deny", name)
 
     def test_github_fetch_denied(self):

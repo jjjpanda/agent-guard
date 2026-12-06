@@ -223,7 +223,10 @@ def malformed_stdin(step: dict, target: Target, cwd_dir: Path, session_id: str) 
 
 def check_claude_pre(expect: str, target: Target, raw: str, out: dict, index: int) -> None:
     if expect == "allow":
-        assert raw.strip() == "", f"step {index}: expected empty output, got {raw!r}"
+        specific = out.get("hookSpecificOutput", {})
+        assert not out or ("permissionDecision" not in specific and "additionalContext" in specific), (
+            f"step {index}: expected allow, got {raw!r}"
+        )
         return
     specific = out.get("hookSpecificOutput", {})
     decision = specific.get("permissionDecision")

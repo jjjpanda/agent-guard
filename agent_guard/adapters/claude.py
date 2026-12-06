@@ -13,6 +13,13 @@ PATTERN_KEY = {"Glob": "pattern", "Grep": "glob"}
 PATH_KEYS = ("file_path", "notebook_path", "path")
 
 
+def edits(name: str, data: dict) -> list[dict]:
+    if name == "NotebookEdit":
+        return [{"old": "", "new": data.get("new_source") or "", "replace_all": False}]
+    items = data.get("edits") or ([data] if name == "Edit" else [])
+    return [{"old": e.get("old_string", ""), "new": e.get("new_string", ""), "replace_all": bool(e.get("replace_all"))} for e in items]
+
+
 def to_event(payload: dict) -> Event | None:
     name = payload["tool_name"] if payload.get("hook_event_name") in ("PreToolUse", "PostToolUse") else ""
     data = payload.get("tool_input") or {}
@@ -20,11 +27,10 @@ def to_event(payload: dict) -> Event | None:
     if tool is None and name:
         return None
     pattern = data.get(PATTERN_KEY.get(name, ""))
-    edits = data.get("edits") or ([data] if name == "Edit" else [])
     return Event(
         tool=tool or "",
         path=next((data[k] for k in PATH_KEYS if data.get(k)), ""),
-        edits=[{"old": e.get("old_string", ""), "new": e.get("new_string", ""), "replace_all": bool(e.get("replace_all"))} for e in edits],
+        edits=edits(name, data),
         content=data.get("content", "") if name == "Write" else None,
         command=data.get("command", ""),
         url=data.get("url") or "",

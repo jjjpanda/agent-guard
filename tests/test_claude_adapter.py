@@ -9,7 +9,7 @@ from agent_guard.adapters import claude
 from agent_guard.core import brevity
 from agent_guard.core.rules import MANUAL_ONLY
 
-from .helpers import RepoCase
+from .helpers import IDENTITY, RepoCase
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
 SAMPLE = ENTRY.parent / "hooks.sample.json"
@@ -66,6 +66,19 @@ class AdapterTest(RepoCase):
         out = claude.handle(payload)
         self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
         self.assertIn(".rb", out["hookSpecificOutput"]["additionalContext"])
+
+    def test_notebook_edit_checks_new_source(self):
+        leak_payload = pre({"tool_name": "NotebookEdit", "cwd": str(self.repo),
+                            "tool_input": {"notebook_path": "lab/a.ipynb", "new_source": f"x = '{IDENTITY['email']}'\n"}})
+        self.assertEqual(claude.handle(leak_payload)["hookSpecificOutput"]["permissionDecision"], "deny")
+        warn_payload = pre({"tool_name": "NotebookEdit", "cwd": str(self.repo),
+                            "tool_input": {"notebook_path": "lab/a.ipynb", "new_source": "x = 1\n"}})
+        out = claude.handle(warn_payload)
+        self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
+        self.assertIn(".ipynb", out["hookSpecificOutput"]["additionalContext"])
+        empty_payload = pre({"tool_name": "NotebookEdit", "cwd": str(self.repo),
+                             "tool_input": {"notebook_path": "lab/a.ipynb", "new_source": ""}})
+        self.assertEqual(claude.handle(empty_payload), {})
 
     def test_read_tools(self):
         self.write(".agents/guard.toml", 'firewall = ["secret"]\n')

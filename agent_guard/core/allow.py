@@ -1,29 +1,48 @@
 import fnmatch
 import os
 import re
+import sys
+from pathlib import Path
 
 from .config import GUARD_ROOT, STRATA, enabled, for_path, resolve
 from .shell import tokens
 
-QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\`$]|\\.)*\"")
+DQUOTE_BAD = set("$`\r\n")
 UNSAFE = re.compile(r"[`<>()\r]|\$\(|(?<!&)&(?!&)")
 SPLIT = re.compile(r"&&|\|\||;|\||\n")
 HELPERS = ("echo *", "printf *")
-BUILTIN = (
-    "python* -I -S guard.py gate *",
-    "python* guard.py gate *",
-    f"{STRATA.as_posix()} check *",
-    f"{STRATA.as_posix()} score *",
-)
 
 
-def masked(command: str) -> str:
-    return QUOTED.sub(lambda m: m.group(0)[0] + "x" * (len(m.group(0)) - 2) + m.group(0)[-1], command)
+def quote_end(command: str, start: int) -> int | None:
+    if start > 0 and (command[start - 1] == "\\" or command[start - 1 : start + 1] == "$'"):
+        return None
+    end = command.find(command[start], start + 1)
+    if end < 0:
+        return None
+    inner = command[start + 1 : end]
+    if command[start] == '"' and (inner.endswith("\\") or any(ch in DQUOTE_BAD for ch in inner)):
+        return None
+    return end
+
+
+def masked(command: str) -> str | None:
+    out, i = [], 0
+    while i < len(command):
+        if command[i] in "'\"":
+            end = quote_end(command, i)
+            if end is None:
+                return None
+            out.append(command[i] + "x" * (end - i - 1) + command[end])
+            i = end + 1
+        else:
+            out.append(command[i])
+            i += 1
+    return "".join(out)
 
 
 def segments(command: str) -> list[str] | None:
     mask = masked(command)
-    if UNSAFE.search(mask):
+    if mask is None or UNSAFE.search(mask):
         return None
     cuts = [0] + [p for m in SPLIT.finditer(mask) for p in (m.start(), m.end())] + [len(command)]
     parts = [command[cuts[i]:cuts[i + 1]].strip() for i in range(0, len(cuts), 2)]
@@ -37,33 +56,49 @@ def word(token: str, base: str) -> str:
     return path.replace("\\", "/") if os.path.isfile(path) else token
 
 
+def strip_exe(path: str) -> str:
+    return path[:-4] if path.lower().endswith(".exe") else path
+
+
 def program(token: str, base: str) -> str:
     if "/" in token.replace("\\", "/"):
-        return resolve(token, base).replace("\\", "/")
-    return os.path.basename(token).lower().removesuffix(".exe")
+        return strip_exe(resolve(token, base).replace("\\", "/"))
+    return strip_exe(os.path.basename(token).lower())
 
 
-def normal(text: str, base: str) -> list[str]:
-    words = tokens(text)
+def normalize(words: list[str], base: str) -> list[str]:
     return [program(words[0], base)] + [word(t, base) for t in words[1:]] if words else []
 
 
-def head(words: list[str], pattern: list[str]) -> list[str]:
-    if words and pattern and "/" not in pattern[0]:
-        return [program(os.path.basename(words[0]), "")] + words[1:]
-    return words
+def normal(text: str, base: str) -> list[str]:
+    return normalize(tokens(text), base)
 
 
 def fits(words: list[str], pattern: list[str]) -> bool:
     if pattern and pattern[-1] == "*":
         return len(words) >= len(pattern) - 1 and fits(words[:len(pattern) - 1], pattern[:-1])
-    fold, words = os.path.normcase, head(words, pattern)
+    fold = os.path.normcase
     return len(words) == len(pattern) and all(fnmatch.fnmatchcase(fold(w), fold(p)) for w, p in zip(words, pattern))
 
 
+def builtin_patterns() -> list[list[str]]:
+    base = str(GUARD_ROOT)
+    exe = Path(sys.executable).as_posix()
+    guard = (GUARD_ROOT / "guard.py").as_posix()
+    strata = STRATA.as_posix()
+    raw = (
+        ["python*", "-I", "-S", guard, "gate", "*"],
+        ["python*", guard, "gate", "*"],
+        [exe, "-I", "-S", guard, "gate", "*"],
+        [exe, guard, "gate", "*"],
+        [strata, "check", "*"],
+        [strata, "score", "*"],
+    )
+    return [normalize(parts, base) for parts in raw]
+
+
 def patterns(cfg: dict) -> list[list[str]]:
-    builtin = [normal(p, str(GUARD_ROOT)) for p in BUILTIN]
-    return builtin + [normal(p, str(base)) for base, p in cfg["allow"]]
+    return builtin_patterns() + [normal(p, str(base)) for base, p in cfg["allow"]]
 
 
 def approved(command: str, cwd: str) -> bool:
