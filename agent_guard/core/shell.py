@@ -2,7 +2,7 @@ import os
 import re
 
 from .. import scanners
-from .config import enabled, for_path, matches, resolve, sealed_below
+from .config import PLACEMENT, enabled, for_path, matches, misplaced, resolve, sealed_below
 from .event import Decision
 from .rules import protected
 
@@ -82,6 +82,8 @@ def check_segment(segment: str, cwd: str):
             yield Decision("deny", f"agent-guard: {path} contains firewalled path(s); mutation blocked.")
         elif path in targets and enabled(cfg, "protected") and protected(path, cfg):
             yield Decision("force_ask", f"agent-guard: shell write to protected file {path}; manual review required.")
+        elif path in targets and misplaced(path, cfg):
+            yield Decision("deny", PLACEMENT.format(path=path))
         elif path in targets and is_code(path) and enabled(cfg, "shell_write"):
             yield Decision("ask", f"agent-guard: shell write to {path} skips the comment and leak checks; use the edit tool.")
 

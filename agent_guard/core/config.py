@@ -21,11 +21,13 @@ DEFAULTS = {
     "test_timeout": 150,
     "seed_tests": 3,
     "plugins": [],
+    "placement": {},
     "max_file_lines": 800,
     "max_block_lines": 150,
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
 }
 MERGED = ("protected", "firewall")
+PLACEMENT = "agent-guard: {path} is outside the folders .agents/guard.toml allows for this file type (placement)."
 
 
 def resolve(path: str, cwd: str) -> str:
@@ -57,6 +59,9 @@ def load(root: Path | None) -> dict:
         data = tomllib.loads((base / CONFIG).read_text(encoding="utf-8"))
         for key in MERGED:
             data[key] = cfg[key] + [(base, pattern) for pattern in data.get(key, [])]
+        if data.get("placement"):
+            data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
+        data["plugins"] = [str(base / p) if p.endswith(".py") else p for p in data.get("plugins", cfg["plugins"])]
         if data.get("leak_patterns_file"):
             data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
         cfg.update(data)
@@ -65,6 +70,11 @@ def load(root: Path | None) -> dict:
 
 def for_path(path: str) -> dict:
     return load(repo_root(path))
+
+
+def misplaced(path: str, cfg: dict) -> bool:
+    allowed = cfg["placement"].get(os.path.splitext(path)[1].lower())
+    return bool(allowed) and enabled(cfg, "placement") and not matches(path, allowed)
 
 
 def enabled(cfg: dict, check: str) -> bool:

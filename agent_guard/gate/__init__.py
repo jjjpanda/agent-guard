@@ -1,5 +1,6 @@
 import argparse
 import importlib
+import importlib.util
 import sys
 import time
 from pathlib import Path
@@ -23,6 +24,20 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def plugin(name: str):
+    if not name.endswith(".py"):
+        try:
+            return importlib.import_module(f"agent_guard.plugins.{name}")
+        except ModuleNotFoundError:
+            return None
+    spec = importlib.util.spec_from_file_location(Path(name).stem, name) if Path(name).is_file() else None
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
     errors, warnings = [], []
     changed = files.collect(root, mode)
@@ -35,11 +50,15 @@ def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: floa
         found, warned = tools.run_tools(root, [r for r, lines in changed.items() if lines is None or lines])
         errors, warnings = errors + found, warnings + warned
     for name in cfg["plugins"]:
-        try:
-            found, warned = importlib.import_module(f"agent_guard.plugins.{name}").check(root, cfg)
-            errors, warnings = errors + found, warnings + warned
-        except ModuleNotFoundError:
+        module = plugin(name)
+        if module is None:
             errors.append(f"unknown plugin: {name}")
+            continue
+        try:
+            found, warned = module.check(root, cfg)
+        except Exception as error:
+            found, warned = [f"plugin {name} crashed: {type(error).__name__}: {error}"], []
+        errors, warnings = errors + found, warnings + warned
     if with_tests and enabled(cfg, "tests") and not errors:
         found, warned = tools.run_tests(root, cfg, edit_seconds)
         errors, warnings = errors + found, warnings + warned
