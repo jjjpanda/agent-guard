@@ -73,8 +73,8 @@ def load(path: Path) -> list[dict]:
   - It also blocks any email in the message that is not a GitHub noreply address, such as a `Signed-off-by` line.
   - It needs a git that runs config-based hooks (`git hook list`); agent-guard warns when git does not.
 - **Plugins:** a `.py` file with `check(root, cfg)` that returns `(errors, warnings)`.
-  - List it in `plugins` in `.agents/guard.toml`, as a path relative to that file's folder.
-  - The file must sit inside that folder, or the gate fails.
+  - List it in `plugins` in `.agents/guard.toml`, as a path relative to the repo folder that holds `.agents/`.
+  - The file must sit inside that repo folder, or the gate fails.
   - It runs in a separate Python process with the repo root as working directory.
   - `cfg` arrives as JSON: paths are strings and tuples are lists.
 

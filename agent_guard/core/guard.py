@@ -96,11 +96,9 @@ def check_file(event: Event) -> Decision:
         return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
     if misplaced(path, cfg):
         return Decision("deny", PLACEMENT.format(path=path))
-    if enabled(cfg, "seed_tests") and (costly := seed.check(path, cfg)).action != "allow":
-        return costly
     before, after = simulate(event, path)
     lines = changed_lines(before, after)
-    checks = []
+    checks = [seed.check(path, cfg)] if enabled(cfg, "seed_tests") else []
     if enabled(cfg, "comments"):
         checks.append(check_comments(path, after, lines))
     if enabled(cfg, "complexity"):
