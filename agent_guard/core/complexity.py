@@ -25,3 +25,8 @@ def over(path: str, text: str, cfg: dict) -> list[Score]:
 
 def describe(score: Score) -> str:
     return f"{score.name} has {score.metric} {score.value} (max {score.limit})"
+
+
+def worse(path: str, before: str, after: str, cfg: dict) -> list[Score]:
+    old = {(s.name, s.metric): s.value for s in over(path, before, cfg)}
+    return [s for s in over(path, after, cfg) if s.value > old.get((s.name, s.metric), 0)]
