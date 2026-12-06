@@ -2,12 +2,14 @@ import contextlib
 import io
 import os
 import subprocess
+import sys
+from pathlib import Path
 from unittest import mock
 
 from agent_guard.core import loop
 from agent_guard.core.config import load
 from agent_guard.gate import files, main, tools
-from agent_guard.gate.install import ensure_global
+from agent_guard.gate.install import ensure_global, global_command
 
 from .helpers import IDENTITY, RepoCase
 
@@ -171,6 +173,9 @@ class GateTest(RepoCase):
         self.assertEqual(ensure_global(), "")
         self.assertEqual(self.git("config", "--global", "--get-all", "hook.agent-guard-msg.event").split(), ["commit-msg"])
         self.assertIn("gate --commit-msg", self.git("config", "--global", "hook.agent-guard-msg.command"))
+        other = global_command().replace(Path(sys.executable).as_posix(), "C:/other/python.exe")
+        self.git("config", "--global", "hook.agent-guard-msg.command", other)
+        self.assertEqual(ensure_global(), "")
 
     def test_global_commit_hook_blocks_real_commit(self):
         self.write("a.py", "x = 1" + "\n")

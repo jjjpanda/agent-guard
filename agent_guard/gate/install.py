@@ -17,7 +17,7 @@ def global_command() -> str:
 def ensure_global() -> str:
     events = (git(".", "config", "--global", "--get-all", f"{GLOBAL}.event") or "").split()
     command = (git(".", "config", "--global", "--get", f"{GLOBAL}.command") or "").strip()
-    if "commit-msg" in events and command == global_command():
+    if "commit-msg" in events and f'"{(GUARD_ROOT / "guard.py").as_posix()}" gate --commit-msg' in command:
         return ""
     wrote = git(".", "config", "--global", f"{GLOBAL}.command", global_command()) is not None
     if wrote and "commit-msg" not in events:
