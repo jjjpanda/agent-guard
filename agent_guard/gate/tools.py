@@ -132,7 +132,7 @@ def runnable(root: Path, command: str) -> str | None:
 def run_tests(root: Path, cfg: dict, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
     commands, warnings = test_commands(root, cfg)
     if not commands:
-        return [], warnings + ["no tests found: prove the change by running what changed; if it cannot run, ask the user"]
+        return [], warnings + ["no test command found; tests skipped"]
     errors, budget = [], max(edit_seconds, cfg["test_timeout"]) if edit_seconds is not None else None
     for command in commands:
         resolved = runnable(root, command)

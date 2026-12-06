@@ -15,6 +15,11 @@ class GuardTest(RepoCase):
     def write_event(self, rel, content):
         return decide(Event("write", path=str(self.repo / rel), content=content, cwd=str(self.repo)))
 
+    def test_first_test_file_force_asks(self):
+        self.assertEqual(self.write_event("tests/test_a.py", "x = 1\n").action, "force_ask")
+        self.write(".agents/guard.toml", 'disable = ["seed_tests"]\n')
+        self.assertEqual(self.write_event("tests/test_a.py", "x = 1\n").action, "allow")
+
     def test_new_comment_denied(self):
         self.write("a.py", "x = 1\n")
         self.assertEqual(self.edit("a.py", "x = 1", "x = 2  # why").action, "deny")

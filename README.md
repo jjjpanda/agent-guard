@@ -40,8 +40,9 @@ Before replying, cut anything that could confuse or overwhelm.
 
 8. No "done" without proof. 
 
-After editing a repo, the agent cannot stop until linters and tests pass. With no tests, prove the change by running what changed; if it cannot run, ask.
-Tests should not take longer than the edit took. Heavy work (backtests, big data) may warrant longer tests: the agent owns the feature, ensures it passes, and paces the edit, test, edit loop.
+After editing a repo, the agent cannot stop until linters and existing tests pass.
+Tests must finish within the edit time or `test_timeout`, whichever is longer.
+Creating any of a repo's first `seed_tests` test files requires manual approval.
 
 ## Example
 

@@ -95,7 +95,7 @@ class GateTest(RepoCase):
     def test_no_tests_passes_with_warning(self):
         code, out = self.gate("--changed", "--run-tests")
         self.assertEqual(code, 0)
-        self.assertIn("prove the change", out)
+        self.assertIn("no test command found", out)
 
     def test_explicit_test_command_must_run(self):
         self.write(".agents/guard.toml", 'test_command = "no-such-runner-xyz --all"\n')
