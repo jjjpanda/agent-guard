@@ -47,9 +47,12 @@ def operands(args: list[str]) -> list[str]:
     return [a for a in args if not a.startswith("-")]
 
 
+def positional(args: list[str], skip: set[str]) -> list[str]:
+    return [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1].lower() not in skip)]
+
+
 def copy_paths(args: list[str]) -> tuple[list[str], str | None]:
-    skip = VALUE_FLAGS | {"-destination"}
-    files = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1].lower() not in skip)]
+    files = positional(args, VALUE_FLAGS | {"-destination"})
     if (target := flag_value(args, {"-destination"})) is not None:
         return files, target
     return files[:-1], files[-1] if files else None
@@ -89,8 +92,7 @@ def created(stage: str, cwd: str) -> list[str]:
     if name in RENAMERS:
         return [os.path.join(os.path.dirname(resolve(files[0], cwd)), files[-1])] if len(files) > 1 else []
     if name in {"new-item", "ni"} and (leaf := flag_value(args, {"-name"})) is not None:
-        folder = flag_value(args, PATH_FLAGS) or next(
-            (a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1].lower() not in NEW_ITEM_FLAGS)), ".")
+        folder = flag_value(args, PATH_FLAGS) or next(iter(positional(args, NEW_ITEM_FLAGS)), ".")
         return [resolve(os.path.join(folder, leaf), cwd)]
     if name in COPIERS or name in MOVERS:
         sources, target = copy_paths(args)
@@ -109,14 +111,8 @@ def flag_value(args: list[str], flags: set[str]) -> str | None:
 
 
 def path_argument(args: list[str]) -> list[str]:
-    for flag, value in zip(args, args[1:]):
-        if flag.lower() in PATH_FLAGS:
-            return [value]
-    rest = []
-    for i, arg in enumerate(args):
-        if not arg.startswith("-") and (i == 0 or args[i - 1].lower() not in VALUE_FLAGS):
-            rest.append(arg)
-    return rest[:1]
+    found = flag_value(args, PATH_FLAGS)
+    return [found] if found is not None else positional(args, VALUE_FLAGS)[:1]
 
 
 def listing_only(segment: str) -> bool:
