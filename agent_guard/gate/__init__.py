@@ -25,7 +25,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 def plugin(name: str, root: Path, cfg: dict) -> tuple[list[str], list[str]]:
     if name.startswith(OUTSIDE):
-        raise ValueError("a plugin file must sit inside the folder of the guard.toml that lists it")
+        raise ValueError("a plugin file must sit inside the folder that holds the .agents/ listing it")
     if name.endswith(".py"):
         return local.run(name, root, cfg)
     try:

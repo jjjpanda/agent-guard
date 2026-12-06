@@ -133,7 +133,8 @@ def runnable(root: Path, command: str) -> str | None:
 
 
 def bounded(command: str, root: Path, budget: float) -> int | None:
-    proc = subprocess.Popen(command, cwd=root, shell=True, start_new_session=os.name != "nt")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    proc = subprocess.Popen(command, cwd=root, shell=True, env=env, start_new_session=os.name != "nt")
     try:
         return proc.wait(timeout=budget)
     except BaseException as exc:
