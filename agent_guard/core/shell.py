@@ -105,7 +105,14 @@ def is_code(path: str) -> bool:
     return scanners.scanner(path) is not None
 
 
+def git_help(stage: str) -> bool:
+    name, args = command(stage)
+    return name == "git" and ("--help" in args or any(a == "help" for a in args[:1]))
+
+
 def check_segment(segment: str, cwd: str):
+    if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in segment.split("|")):
+        yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.")
     targets = {resolve(t, cwd) for t in REDIRECT.findall(segment) if t and t.strip("\"'").lower() not in NULL_TARGETS}
     creates = set(targets)
     for stage in segment.split("|"):

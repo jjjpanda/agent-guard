@@ -150,6 +150,15 @@ class GuardTest(RepoCase):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
         self.assertEqual(decide(Event("bash", command="cat CLAUDE.md > out.txt", cwd=cwd)).action, "allow")
 
+    def test_git_help_denied(self):
+        cwd = str(self.repo)
+        for command in ("git config --help", "git help config", "cd x && git log --help | cat"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
+        for command in ("git config -h", "git commit -m help", "echo --help"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+        self.write(".agents/guard.toml", 'disable = ["git_help"]\n')
+        self.assertEqual(decide(Event("bash", command="git help config", cwd=cwd)).action, "allow")
+
     def test_shell_non_write_redirects_allowed(self):
         cwd = str(self.repo)
         for command in ("cat .agents/hooks.json 2>/dev/null", "cat CLAUDE.md 2>&1", "type CLAUDE.md >NUL",
