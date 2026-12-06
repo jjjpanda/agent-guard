@@ -20,6 +20,8 @@ MUTATORS = {"new-item", "copy-item", "move-item", "rename-item", "remove-item", 
 COPIERS = {"cp", "copy", "copy-item", "cpi"}
 MOVERS = {"mv", "move", "move-item", "mi", "ren", "rename-item", "rni"}
 CREATORS = {"new-item", "ni", "touch"}
+RENAMERS = {"ren", "rename-item", "rni"}
+NEW_ITEM_FLAGS = PATH_FLAGS | {"-name", "-itemtype", "-type", "-value"}
 GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
 CHDIR = {"cd", "chdir", "set-location", "sl", "pushd", "push-location"}
 TOKEN = re.compile(r'"([^"]+)"|\'([^\']+)\'|([^\s"\'<>|;&(),]+)')
@@ -75,6 +77,12 @@ def created(stage: str, cwd: str) -> list[str]:
     files = operands(args)
     if name == "git" and args[:1] and args[0].lower() == "mv":
         name, files = "mv", operands(args[1:])
+    if name in RENAMERS:
+        return [os.path.join(os.path.dirname(resolve(files[0], cwd)), files[-1])] if len(files) > 1 else []
+    if name in {"new-item", "ni"} and (leaf := flag_value(args, {"-name"})) is not None:
+        folder = flag_value(args, PATH_FLAGS) or next(
+            (a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1].lower() not in NEW_ITEM_FLAGS)), ".")
+        return [resolve(os.path.join(folder, leaf), cwd)]
     if name in COPIERS or name in MOVERS:
         return destination(files[:-1], files[-1], cwd) if len(files) > 1 else []
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
@@ -84,6 +92,10 @@ def created(stage: str, cwd: str) -> list[str]:
     if name in WRITERS or name in CREATORS or DOTNET_WRITER.search(stage):
         return [resolve(a, cwd) for a in files]
     return []
+
+
+def flag_value(args: list[str], flags: set[str]) -> str | None:
+    return next((value for flag, value in zip(args, args[1:]) if flag.lower() in flags), None)
 
 
 def path_argument(args: list[str]) -> list[str]:
