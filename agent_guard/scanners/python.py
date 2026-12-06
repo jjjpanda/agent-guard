@@ -104,6 +104,6 @@ def qualified(node: ast.AST, prefix: str = ""):
 def complexity(text: str, ext: str) -> list[tuple[str, int, int, int, int]] | None:
     try:
         tree = ast.parse(text)
-    except SyntaxError:
+        return [(name, n.lineno, n.end_lineno or n.lineno, cyclomatic(n), nesting(n)) for name, n in qualified(tree)]
+    except (SyntaxError, RecursionError):
         return None
-    return [(name, n.lineno, n.end_lineno or n.lineno, cyclomatic(n), nesting(n)) for name, n in qualified(tree)]
