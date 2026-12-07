@@ -5,6 +5,8 @@
 {"step":"pre","tool":"bash","command":"echo 'draft; text' | python tools/check.py -","expect":"approve"}
 {"step":"pre","tool":"bash","command":"python tools/check.py && git status","expect":"ask"}
 {"step":"pre","tool":"bash","command":"python tools/check.py > out.txt","expect":"ask"}
+{"step":"pre","tool":"bash","command":"python tools/check.py'/../../other.py'","expect":"ask"}
+{"step":"pre","tool":"bash","command":"python tools/check.py\"x\"","expect":"ask"}
 {"step":"pre","tool":"bash","command":"python other.py","expect":"ask"}
 {"step":"pre","tool":"bash","command":"node -e \"1\"","expect":"ask"}
 {"step":"pre","tool":"bash","command":"git status","expect":"allow"}

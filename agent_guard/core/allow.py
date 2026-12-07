@@ -8,7 +8,7 @@ from .config import GUARD_ROOT, STRATA, enabled, for_path, resolve
 from .shell import ASSIGNMENT, tokens
 
 DQUOTE_BAD = set("$`\r\n")
-UNSAFE = re.compile(r"[`<>()\r]|\$\(|(?<!&)&(?!&)")
+UNSAFE = re.compile(r"[`<>()\r]|\$\(|(?<!&)&(?!&)|[^\s;&|]([\"'])x*\1|([\"'])x*\2[^\s;&|]")
 SPLIT = re.compile(r"&&|\|\||;|\||\n")
 HELPERS = ("echo *", "printf *")
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
