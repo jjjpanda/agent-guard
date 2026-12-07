@@ -1,12 +1,19 @@
+import contextlib
+import io
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from agent_guard.adapters import claude
 from agent_guard.core import loop, state
-from agent_guard.gate import main as gate
+from agent_guard.gate import main
 
 from .helpers import RepoCase
+
+
+def gate(argv):
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return main(argv)
 
 
 class StopLoopTest(RepoCase):

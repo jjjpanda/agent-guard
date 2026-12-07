@@ -17,7 +17,7 @@ from .helpers import IDENTITY, RepoCase
 class GateTest(RepoCase):
     def gate(self, *args):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             code = main([*args, "--repo", str(self.repo)])
         return code, out.getvalue()
 
@@ -208,9 +208,11 @@ class GateTest(RepoCase):
 
     def test_tests_past_edit_budget_fail(self):
         self.write(".agents/guard.toml", 'test_command = "python -c \\"import time; time.sleep(5)\\""\ntest_timeout = 1\n')
-        errors, _ = tools.run_tests(self.repo, load(self.repo), 0.5)
+        with contextlib.redirect_stdout(io.StringIO()):
+            errors, _ = tools.run_tests(self.repo, load(self.repo), 0.5)
+            later = tools.run_tests(self.repo, load(self.repo))[0][0]
         self.assertIn("ran past the test budget", errors[0])
-        self.assertIn("ran past the test budget", tools.run_tests(self.repo, load(self.repo))[0][0])
+        self.assertIn("ran past the test budget", later)
 
     def test_plugins(self):
         self.write(".agents/guard.toml", 'plugins = ["stale_binary", "no_such_plugin"]\n[stale_binary]\n"bin/app" = ["src/*.c"]\n')
