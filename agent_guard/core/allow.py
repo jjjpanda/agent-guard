@@ -9,7 +9,7 @@ from .config import GUARD_ROOT, STRATA, enabled, for_path, resolve
 from .shell import ASSIGNMENT, tokens
 
 DQUOTE_BAD = set("$`\r\n")
-UNSAFE = re.compile(r"[`<>()\r]|\$\(|(?<!&)&(?!&)|[^\s;&|]([\"'])x*\1|([\"'])x*\2[^\s;&|]")
+UNSAFE = re.compile(r"[`<>()\r\\]|\$\(|(?<!&)&(?!&)|[^\s;&|]([\"'])x*\1|([\"'])x*\2[^\s;&|]")
 SPLIT = re.compile(r"&&|\|\||;|\||\n")
 HELPERS = ("echo *",)
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
@@ -211,10 +211,14 @@ def skips(rest: list[str]):
             return
 
 
-def matches_ask(words: list[str], rule: list[str], cwd: str) -> bool:
+def ask_fits(words: list[str], rule: list[str], cwd: str) -> bool:
     rest = [word(t, cwd) for t in words[1:]]
     firsts = names(words[0]) if rule and "/" not in rule[0] else {program(words[0], cwd)}
     return any(fits([first] + rest[j:], rule) for first in firsts for j in skips(rest))
+
+
+def matches_ask(words: list[str], rule: list[str], cwd: str) -> bool:
+    return any(ask_fits(w, rule, cwd) for w in (words, [t.replace("\\", "") for t in words]))
 
 
 def asking(command: str, cwd: str) -> dict | None:
