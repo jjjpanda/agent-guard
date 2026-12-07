@@ -9,8 +9,8 @@ from .config import GUARD_ROOT, STRATA, enabled, for_path, resolve
 from .shell import ASSIGNMENT, tokens
 
 DQUOTE_BAD = set("$`\r\n")
-SMART_QUOTES = re.compile("[\u2018-\u201e]")
-UNSAFE = re.compile(r"[`<>()\r\\$]|(?:^|[\s;&|])#|(?<!&)&(?!&)|[^\s;&|]([\"'])x*\1|([\"'])x*\2[^\s;&|]")
+NON_ASCII = re.compile(r"[^\x20-\x7e\t\n]")
+UNSAFE = re.compile(r"[^A-Za-z0-9_ \t\n.,/:=@+'\";&|-]|(?<!&)&(?!&)|[^\s;&|]([\"'])x*\1|([\"'])x*\2[^\s;&|]")
 SPLIT = re.compile(r"&&|\|\||;|\||\n")
 HELPERS = ("echo *",)
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
@@ -57,7 +57,7 @@ def masked(command: str) -> str | None:
 
 def segments(command: str) -> list[str] | None:
     mask = masked(command)
-    if mask is None or UNSAFE.search(mask) or SMART_QUOTES.search(command):
+    if mask is None or NON_ASCII.search(command) or UNSAFE.search(mask):
         return None
     cuts = [0] + [p for m in SPLIT.finditer(mask) for p in (m.start(), m.end())] + [len(command)]
     parts = [command[cuts[i]:cuts[i + 1]].strip() for i in range(0, len(cuts), 2)]

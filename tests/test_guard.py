@@ -370,7 +370,8 @@ class GuardTest(RepoCase):
                         f'{strata} check "\u201d; notepad; \u201c"'):
             self.assertNotEqual(decide(Event("bash", command=command, cwd=cwd)).action, "approve", command)
         guard = (GUARD_ROOT / "guard.py").as_posix()
-        for command in (f"python${{IFS}}evil.py {guard} gate", f"python$IFS{guard} gate"):
+        for command in (f"python${{IFS}}evil.py {guard} gate", f"python$IFS{guard} gate", f"pyth* {guard} gate",
+                        f"{{python,evil.py}} {guard} gate", f"python {guard} gate\v"):
             self.assertNotEqual(decide(Event("bash", command=command, cwd=cwd)).action, "approve", command)
 
     def test_allow_list_rejects_local_prefix_spoofing(self):
