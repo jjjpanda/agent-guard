@@ -16,7 +16,7 @@ RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby",
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
 SUBSTAGE = re.compile(r"&&|\|\||[;|\n&`]|\$\(")
 EXTS = (".exe", ".cmd", ".bat")
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "parallel"}
 WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup", "time", "command", "builtin", "exec",
             "ionice", "watch", "if", "then", "else", "elif", "do", "while", "until", "!", "{"}
 VALUE_FLAGS = {"-a", "-c", "-C", "-d", "-D", "-e", "-E", "-g", "-h", "-i", "-I", "-k", "-l", "-L", "-n", "-o", "-p", "-P",

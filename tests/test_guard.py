@@ -412,6 +412,7 @@ class GuardTest(RepoCase):
             "xargs python a.py", "bash -c 'python a.py'", 'pwsh -Command "node a.js"', "cmd /c python a.py",
             "p''ython a.py", 'n"o"de a.js', "(python a.py)", "{ python a.py; }", "if python a.py; then x; fi",
             "pwsh -NoProfile -ExecutionPolicy Bypass -Command 'node a.js'", "timeout -s KILL 60 python a.py",
+            "eval python a.py", "parallel python a.py", "parallel -j4 'python {}' ::: a.py",
         ):
             self.assertEqual(bash(command), "ask", command)
         for command in ('git commit -m "fix python; node bug"', 'echo "python | node"', "which python", "ls python",
@@ -423,7 +424,7 @@ class GuardTest(RepoCase):
         self.assertEqual(bash("git push origin main"), "ask")
         for command in ("nice -n 5 git push", "timeout 60 git push origin main", "sudo -u me git push",
                         "bash -c 'git push'", "FOO=1 git push", "g''it push", "git -C . push", "git -c a=b push",
-                        "git --no-pager push", "sudo -E git push", "cmd /c git push"):
+                        "git --no-pager push", "sudo -E git push", "cmd /c git push", "eval git push", "eval 'git push'"):
             self.assertEqual(bash(command), "ask", command)
         self.assertEqual(bash("git status"), "allow")
         self.assertEqual(bash("git push --dry-run"), "ask")
