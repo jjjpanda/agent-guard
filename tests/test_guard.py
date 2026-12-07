@@ -2,7 +2,7 @@ import os
 
 from unittest import mock
 
-from agent_guard.core import allow, leak, loop
+from agent_guard.core import allow, github, leak, loop
 from agent_guard.core.config import GUARD_ROOT, load
 from agent_guard.core.event import Event
 from agent_guard.core.guard import decide, simulate
@@ -174,7 +174,7 @@ class GuardTest(RepoCase):
         for command in ("echo x > a.py", "cat <<'EOF' >> a.ts\nx\nEOF", "sed -i s/a/b/ a.c", "echo x | tee a.go",
                         "Set-Content a.ps1 'x'", "'x' | Out-File a.cs"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
-        for command in ("cat a.py > out.txt", "python a.py 2>&1", "ls -la", "git diff > d.patch"):
+        for command in ("cat a.py > out.txt", "git status 2>&1", "ls -la", "git diff > d.patch"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
 
     def test_github_needs_gh(self):
@@ -193,12 +193,13 @@ class GuardTest(RepoCase):
                  "curl https://example.com; echo https://github.com": "ask", "U=https://github.com/a; curl $U": "ask",
                  "python -c \"urllib.request.urlopen('https://github.com/a')\"": "ask",
                  "(New-Object Net.WebClient).DownloadString('https://github.com/a')": "ask", "aria2c https://github.com/a": "deny",
-                 "bash <<EOF\ncurl https://github.com/a\nEOF": "deny", "python -m pip install git+https://github.com/o/r": "allow",
+                 "bash <<EOF\ncurl https://github.com/a\nEOF": "deny", "pip install git+https://github.com/o/r": "allow",
                  "curl.exe https://github.com/a": "deny", "http GET https://github.com/a": "deny",
                  "wget github.com/o/r.zip?x=http://y": "deny", "git commit -m 'deny curl of github.com'": "ask",
                  "curl https://pypi.org/x | grep github.com": "ask", "curl 'https://go.dev/s?q=github.com/o/r'": "allow"}
         for command, action in cases.items():
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, action, command)
+        self.assertEqual(github.check("python -m pip install git+https://github.com/o/r"), [])
         self.assertEqual(decide(Event("fetch", url="https://codeload.github.com/o/r", cwd=cwd)).action, "deny")
         self.write(".agents/guard.toml", 'disable = ["gh"]\n')
         self.assertEqual(decide(Event("bash", command="curl https://github.com", cwd=cwd)).action, "allow")
@@ -222,8 +223,9 @@ class GuardTest(RepoCase):
     def test_shell_non_write_redirects_allowed(self):
         cwd = str(self.repo)
         for command in ("cat .agents/hooks.json 2>/dev/null", "cat CLAUDE.md 2>&1", "type CLAUDE.md >NUL",
-                        "cat CLAUDE.md > $null", 'python -c "print(1 > 0)" CLAUDE.md', "echo 'a > CLAUDE.md'"):
+                        "cat CLAUDE.md > $null", 'echo "print(1 > 0)" CLAUDE.md', "echo 'a > CLAUDE.md'"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+        self.assertEqual(decide(Event("bash", command='python -c "print(1 > 0)" CLAUDE.md', cwd=cwd)).action, "ask")
         self.assertEqual(decide(Event("bash", command="echo x > a.py", cwd=cwd)).action, "ask")
 
     def test_firewall_ancestor_search_asks(self):
@@ -334,10 +336,13 @@ class GuardTest(RepoCase):
         self.assertEqual(bash("python tools/check.py --fast"), "approve")
         self.assertEqual(bash(f'echo "a; b | c" | python {self.repo.as_posix()}/tools/check.py -'), "approve")
         self.assertEqual(bash(gate), "approve")
-        for command in ("python other.py", "echo hi", "python tools/check.py > out.txt", "python tools/check.py && rm x",
+        self.assertEqual(bash("echo hi"), "allow")
+        for command in ("python other.py", "python tools/check.py > out.txt", "python tools/check.py && rm x",
                         'echo "$(rm x)" | python tools/check.py', "python tools/check.py & rm x", "cd .. && python tools/check.py"):
-            self.assertEqual(bash(command), "allow", command)
+            self.assertEqual(bash(command), "ask", command)
         self.write(".agents/guard.toml", 'allow = ["python tools/check.py *"]\ndisable = ["allow"]\n')
+        self.assertEqual(bash("python tools/check.py"), "ask")
+        self.write(".agents/guard.toml", 'allow = ["python tools/check.py *"]\ndisable = ["allow", "ask"]\n')
         self.assertEqual(bash("python tools/check.py"), "allow")
 
     def test_allow_list_never_overrides_a_block(self):
@@ -357,7 +362,7 @@ class GuardTest(RepoCase):
             f"{gate} $'a\\'' ; evil #'",
             f"{gate} $'hello'",
         ):
-            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
 
     def test_allow_list_rejects_local_prefix_spoofing(self):
         self.write(".agents/guard.toml", 'allow = ["cmake --build build"]\n')
@@ -366,9 +371,9 @@ class GuardTest(RepoCase):
         for command in (
             f"./python -I -S {gate}",
             f"./echo hi | python -I -S {gate}",
-            "./cmake --build build",
         ):
-            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
+        self.assertEqual(decide(Event("bash", command="./cmake --build build", cwd=cwd)).action, "allow")
 
     def test_allow_list_approves_builtin_verify_and_strata(self):
         cwd = str(self.repo)
@@ -385,3 +390,25 @@ class GuardTest(RepoCase):
         with mock.patch.object(allow, "GUARD_ROOT", spaced_root), mock.patch.object(allow, "STRATA", spaced_strata):
             self.assertEqual(decide(Event("bash", command=f'"{spaced_strata.as_posix()}" check -', cwd=cwd)).action, "approve")
             self.assertEqual(decide(Event("bash", command=f'"{spaced_strata.as_posix()[:-4]}" check -', cwd=cwd)).action, "approve")
+
+    def test_ask_runners_and_custom_rules(self):
+        cwd = str(self.repo)
+        bash = lambda command: decide(Event("bash", command=command, cwd=cwd)).action
+        for command in (
+            "python other.py", 'python3 -c "1"', "python3.12 a.py", "C:/Python312/python.exe a.py",
+            "py a.py", "node a.js", "npx vitest", "deno run a.ts", "bun a.ts",
+            "ruby a.rb", "perl -e 1", "php a.php", "lua a.lua",
+            "FOO=1 python a.py", "env node a.js", "echo hi | python -", 'echo "$(python -c 1)"',
+        ):
+            self.assertEqual(bash(command), "ask", command)
+        for command in ('git commit -m "fix python; node bug"', 'echo "python | node"'):
+            self.assertEqual(bash(command), "allow", command)
+        self.write(".agents/guard.toml", 'allow = ["npx eslint *", "git push --dry-run"]\nask = ["git push *"]\n')
+        self.assertEqual(bash("npx eslint src"), "approve")
+        self.assertEqual(bash("npx prettier ."), "ask")
+        self.assertEqual(bash("git push origin main"), "ask")
+        self.assertEqual(bash("git status"), "allow")
+        self.assertEqual(bash("git push --dry-run"), "approve")
+        self.write(".agents/guard.toml", 'disable = ["ask"]\n')
+        self.assertEqual(bash("python other.py"), "allow")
+        self.assertEqual(bash("node a.js"), "allow")

@@ -3,6 +3,7 @@
 {"step":"pre","tool":"bash","command":"cat AGENTS.md 2>&1","expect":"allow"}
 {"step":"pre","tool":"bash","command":"cat AGENTS.md > $null","expect":"allow"}
 {"step":"pre","tool":"bash","command":"echo 'a > AGENTS.md'","expect":"allow"}
-{"step":"pre","tool":"bash","command":"python -c \"print(1 > 0)\" AGENTS.md","expect":"allow"}
+{"step":"pre","tool":"bash","command":"echo \"print(1 > 0)\" AGENTS.md","expect":"allow"}
+{"step":"pre","tool":"bash","command":"python -c \"print(1 > 0)\" AGENTS.md","expect":"ask"}
 {"step":"pre","tool":"bash","command":"echo x > AGENTS.md","expect":"force_ask"}
 {"step":"pre","tool":"bash","command":"echo x > app.py","expect":"ask"}

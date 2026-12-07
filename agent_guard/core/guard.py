@@ -122,8 +122,12 @@ def check_read(event: Event) -> Decision:
 
 
 def approve(decision: Decision, event: Event) -> Decision:
-    if decision.action == "allow" and allow.approved(event.command, event.cwd):
+    if decision.action != "allow":
+        return decision
+    if allow.approved(event.command, event.cwd):
         return Decision("approve", decision.reason, decision.warnings)
+    if reason := allow.ask_reason(event.command, event.cwd):
+        return Decision("ask", reason, decision.warnings)
     return decision
 
 

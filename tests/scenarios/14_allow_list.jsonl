@@ -1,8 +1,10 @@
-{"layout":"single","description":"Allow-listed commands are approved on both harnesses; anything unlisted, chained or redirected keeps the normal prompt"}
+{"layout":"single","description":"Allow-listed commands are approved on both harnesses; unlisted runners prompt and normal commands stay allowed"}
 {"step":"fs","write":"tools/check.py","content":"x = 1\n"}
 {"step":"fs","write":".agents/guard.toml","content":"allow = [\"python tools/check.py *\"]\n"}
 {"step":"pre","tool":"bash","command":"python tools/check.py --fast","expect":"approve"}
 {"step":"pre","tool":"bash","command":"echo 'draft; text' | python tools/check.py -","expect":"approve"}
-{"step":"pre","tool":"bash","command":"python tools/check.py && git status","expect":"allow"}
-{"step":"pre","tool":"bash","command":"python tools/check.py > out.txt","expect":"allow"}
-{"step":"pre","tool":"bash","command":"python other.py","expect":"allow"}
+{"step":"pre","tool":"bash","command":"python tools/check.py && git status","expect":"ask"}
+{"step":"pre","tool":"bash","command":"python tools/check.py > out.txt","expect":"ask"}
+{"step":"pre","tool":"bash","command":"python other.py","expect":"ask"}
+{"step":"pre","tool":"bash","command":"node -e \"1\"","expect":"ask"}
+{"step":"pre","tool":"bash","command":"git status","expect":"allow"}

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from agent_guard.adapters import antigravity
 from agent_guard.core import brevity, guard, loop
+from agent_guard.core.config import GUARD_ROOT
 from agent_guard.core.rules import MANUAL_ONLY
 
 from .helpers import RepoCase
@@ -85,6 +86,12 @@ class AdapterTest(RepoCase):
         self.write("a.py", "x = 1\n")
         out = antigravity.handle(self.pre("run_command", {"CommandLine": "echo y = 2 > a.py"}))
         self.assertEqual(out["decision"], "force_ask")
+
+    def test_runners_force_ask_unless_allow_listed(self):
+        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --changed'
+        self.assertEqual(antigravity.handle(self.pre("run_command", {"CommandLine": gate}))["decision"], "allow")
+        for command in ("python other.py", "node a.js"):
+            self.assertEqual(antigravity.handle(self.pre("run_command", {"CommandLine": command}))["decision"], "force_ask", command)
 
     def test_protected_edit_denied_manual_only(self):
         self.write("AGENTS.md", "rules\n")

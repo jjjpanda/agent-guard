@@ -7,6 +7,7 @@ from unittest import mock
 
 from agent_guard.adapters import claude
 from agent_guard.core import brevity
+from agent_guard.core.config import GUARD_ROOT
 from agent_guard.core.rules import MANUAL_ONLY
 
 from .helpers import IDENTITY, RepoCase
@@ -27,9 +28,14 @@ def pre(payload: dict) -> dict:
 class AdapterTest(RepoCase):
     def test_allow_listed_command_approved(self):
         self.write(".agents/guard.toml", 'allow = ["git status"]\n')
-        for command, expected in (("git status", "allow"), ("git log", None)):
-            out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command}}))
+        for command, expected in (("git status", "allow"), ("git log", None), ("python other.py", "ask"), ("node a.js", "ask")):
+            out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command},
+                                     "permission_mode": "auto"}))
             self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, command)
+        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --changed'
+        out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": gate},
+                                 "permission_mode": "auto"}))
+        self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), "allow")
 
     def test_edit_payload_denied(self):
         self.write("a.py", "x = 1\n")
