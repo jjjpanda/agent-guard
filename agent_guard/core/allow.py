@@ -1,21 +1,28 @@
 import fnmatch
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
 from .config import GUARD_ROOT, STRATA, enabled, for_path, resolve
-from .shell import tokens
+from .shell import ASSIGNMENT, tokens
 
 DQUOTE_BAD = set("$`\r\n")
 UNSAFE = re.compile(r"[`<>()\r]|\$\(|(?<!&)&(?!&)|[^\s;&|]([\"'])x*\1|([\"'])x*\2[^\s;&|]")
 SPLIT = re.compile(r"&&|\|\||;|\||\n")
-HELPERS = ("echo *", "printf *")
+HELPERS = ("echo *",)
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
 SUBSTAGE = re.compile(r"&&|\|\||[;|\n&`]|\$\(")
 EXTS = (".exe", ".cmd", ".bat")
-SHELL_FLAGS = {"-c", "-command", "/c", "/k"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd"}
+WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup", "time", "command", "builtin", "exec",
+            "ionice", "watch", "if", "then", "else", "elif", "do", "while", "until", "!", "{"}
+VALUE_FLAGS = {"-a", "-c", "-C", "-d", "-D", "-e", "-E", "-g", "-h", "-i", "-I", "-k", "-l", "-L", "-n", "-o", "-p", "-P",
+               "-r", "-s", "-S", "-t", "-u", "-U"}
+DURATION = re.compile(r"^[\d.]+[smhd]?$")
+GATE_FORMS = ([], ["--changed"], ["--staged"], ["--dirty", "*", "--changed", "--run-tests"])
 
 
 def quote_end(command: str, start: int) -> int | None:
@@ -91,14 +98,8 @@ def builtin_patterns() -> list[list[str]]:
     exe = Path(sys.executable).as_posix()
     guard = (GUARD_ROOT / "guard.py").as_posix()
     strata = STRATA.as_posix()
-    raw = (
-        ["python*", "-I", "-S", guard, "gate", "*"],
-        ["python*", guard, "gate", "*"],
-        [exe, "-I", "-S", guard, "gate", "*"],
-        [exe, guard, "gate", "*"],
-        [strata, "check", "*"],
-        [strata, "score", "*"],
-    )
+    prefixes = (["python*", "-I", "-S", guard], ["python*", guard], [exe, "-I", "-S", guard], [exe, guard])
+    raw = [p + ["gate"] + form for p in prefixes for form in GATE_FORMS] + [[strata, "check", "*"], [strata, "score", "*"]]
     return [normalize(parts, base) for parts in raw]
 
 
@@ -126,9 +127,12 @@ def strip_ext(name: str) -> str:
     return name
 
 
+def names(token: str) -> set[str]:
+    return {strip_ext(os.path.basename(t).lower()) for t in (token.replace("\\", "/"), token.replace("\\", ""))}
+
+
 def runner_name(token: str) -> str:
-    name = strip_ext(os.path.basename(token.replace("\\", "/")).lower())
-    return name if name in RUNNERS or PYTHON_NAME.match(name) else ""
+    return next((n for n in names(token) if n in RUNNERS or PYTHON_NAME.match(n)), "")
 
 
 def stages(command: str) -> list[str]:
@@ -141,22 +145,67 @@ def stages(command: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
+def lexed(stage: str) -> list[list[str]]:
+    lex = shlex.shlex(stage, posix=True, punctuation_chars="()")
+    lex.whitespace_split, lex.commenters, lex.escape = True, "", ""
+    try:
+        words = list(lex)
+    except ValueError:
+        return [tokens(stage)]
+    groups = [[]]
+    for w in words:
+        if w in ("(", ")"):
+            groups.append([])
+        else:
+            groups[-1].append(w)
+    return groups
+
+
 def heads(command: str):
     for stage in stages(command):
-        words = tokens(stage)
-        for i, prev in enumerate([""] + words[:-1]):
-            yield words[i:]
-            if prev.lower() in SHELL_FLAGS:
-                yield from heads(words[i])
+        for words in lexed(stage):
+            yield from command_heads(words)
 
 
-def matches_ask(words: list[str], pattern: list[str]) -> bool:
-    if pattern and pattern[-1] == "*":
-        return len(words) >= len(pattern) - 1 and matches_ask(words[:len(pattern) - 1], pattern[:-1])
-    fold = os.path.normcase
-    if words and pattern and "/" not in pattern[0]:
-        words = [strip_ext(os.path.basename(words[0].replace("\\", "/")).lower())] + words[1:]
-    return len(words) == len(pattern) and all(fnmatch.fnmatchcase(fold(w), fold(p)) for w, p in zip(words, pattern))
+def shell_heads(args: list[str]):
+    for i, arg in enumerate(args):
+        if not arg.startswith(("-", "/")):
+            yield from heads(arg)
+            yield from command_heads(args[i:])
+
+
+def command_heads(words: list[str]):
+    i = 0
+    while i < len(words) and ASSIGNMENT.match(words[i]):
+        i += 1
+    if i == len(words):
+        return
+    yield words[i:]
+    found = names(words[i])
+    if found & SHELLS:
+        yield from shell_heads(words[i + 1:])
+    if not found & WRAPPERS:
+        return
+    i += 1
+    while i < len(words) and (words[i].startswith("-") or DURATION.match(words[i])):
+        if words[i] in VALUE_FLAGS and i + 1 < len(words):
+            i += 1
+            yield from command_heads(words[i:])
+        i += 1
+    yield from command_heads(words[i:])
+
+
+def skips(rest: list[str]):
+    for j in range(len(rest) + 1):
+        yield j
+        if j < len(rest) and not (rest[j].startswith("-") or (j and rest[j - 1].startswith("-"))):
+            return
+
+
+def matches_ask(words: list[str], rule: list[str], cwd: str) -> bool:
+    rest = [word(t, cwd) for t in words[1:]]
+    firsts = names(words[0]) if rule and "/" not in rule[0] else {program(words[0], cwd)}
+    return any(fits([first] + rest[j:], rule) for first in firsts for j in skips(rest))
 
 
 def asking(command: str, cwd: str) -> dict | None:
@@ -168,7 +217,7 @@ def rule_reason(command: str, cwd: str) -> str:
     if (cfg := asking(command, cwd)) is None:
         return ""
     rules = [normal(p, str(base)) for base, p in cfg["ask"]]
-    if any(matches_ask(normalize(words, cwd), p) for words in heads(command) for p in rules):
+    if any(matches_ask(words, p, cwd) for words in heads(command) for p in rules):
         return "agent-guard: command matches ask rule in .agents/guard.toml; confirm before running."
     return ""
 

@@ -375,6 +375,15 @@ class GuardTest(RepoCase):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
         self.assertEqual(decide(Event("bash", command="./cmake --build build", cwd=cwd)).action, "allow")
 
+    def test_allow_list_rejects_printf_and_repo_tests(self):
+        cwd = str(self.repo)
+        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate'
+        for command in (f"printf -v PATH '%s' /c/x; {gate}", f"printf hi | {gate}", f"{gate} --repo . --run-tests",
+                        f"{gate} --run-tests", f"{gate} --repo ../other", f'{gate} --dirty "s1" --changed --run-tests --repo .'):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
+        for command in (gate, f"{gate} --changed", f"{gate} --staged", f"echo hi | {gate}"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "approve", command)
+
     def test_allow_list_approves_builtin_verify_and_strata(self):
         cwd = str(self.repo)
         strata = allow.STRATA.as_posix()
@@ -401,16 +410,20 @@ class GuardTest(RepoCase):
             "FOO=1 python a.py", "env node a.js", "echo hi | python -", 'echo "$(python -c 1)"',
             "timeout 60 python a.py", "nice -n 5 python a.py", "sudo -u root node a.js", "stdbuf -oL python a.py",
             "xargs python a.py", "bash -c 'python a.py'", 'pwsh -Command "node a.js"', "cmd /c python a.py",
+            "p''ython a.py", 'n"o"de a.js', "(python a.py)", "{ python a.py; }", "if python a.py; then x; fi",
+            "pwsh -NoProfile -ExecutionPolicy Bypass -Command 'node a.js'", "timeout -s KILL 60 python a.py",
         ):
             self.assertEqual(bash(command), "ask", command)
-        for command in ('git commit -m "fix python; node bug"', 'echo "python | node"'):
+        for command in ('git commit -m "fix python; node bug"', 'echo "python | node"', "which python", "ls python",
+                        "grep -rn node src", "git log --grep node"):
             self.assertEqual(bash(command), "allow", command)
         self.write(".agents/guard.toml", 'allow = ["npx eslint *", "git push --dry-run"]\nask = ["git push *"]\n')
         self.assertEqual(bash("npx eslint src"), "approve")
         self.assertEqual(bash("npx prettier ."), "ask")
         self.assertEqual(bash("git push origin main"), "ask")
         for command in ("nice -n 5 git push", "timeout 60 git push origin main", "sudo -u me git push",
-                        "bash -c 'git push'", "FOO=1 git push"):
+                        "bash -c 'git push'", "FOO=1 git push", "g''it push", "git -C . push", "git -c a=b push",
+                        "git --no-pager push", "sudo -E git push", "cmd /c git push"):
             self.assertEqual(bash(command), "ask", command)
         self.assertEqual(bash("git status"), "allow")
         self.assertEqual(bash("git push --dry-run"), "ask")
