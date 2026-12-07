@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from .config import GUARD_ROOT, STRATA, enabled, for_path, resolve
-from .shell import ASSIGNMENT, tokens
+from .shell import tokens
 
 DQUOTE_BAD = set("$`\r\n")
 UNSAFE = re.compile(r"[`<>()\r]|\$\(|(?<!&)&(?!&)|[^\s;&|]([\"'])x*\1|([\"'])x*\2[^\s;&|]")
@@ -13,9 +13,9 @@ SPLIT = re.compile(r"&&|\|\||;|\||\n")
 HELPERS = ("echo *", "printf *")
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
-WRAPPERS = {"env", "sudo", "command", "exec", "time", "nice", "nohup"}
 SUBSTAGE = re.compile(r"&&|\|\||[;|\n&`]|\$\(")
 EXTS = (".exe", ".cmd", ".bat")
+SHELL_FLAGS = {"-c", "-command", "/c", "/k"}
 
 
 def quote_end(command: str, start: int) -> int | None:
@@ -141,22 +141,13 @@ def stages(command: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-def wrapper(token: str) -> bool:
-    return strip_ext(os.path.basename(token.replace("\\", "/")).lower()) in WRAPPERS
-
-
-def stage_words(stage: str) -> list[str]:
-    words = tokens(stage)
-    while words:
-        if ASSIGNMENT.match(words[0]):
-            words.pop(0)
-        elif wrapper(words[0]):
-            words.pop(0)
-            while words and (words[0].startswith("-") or ASSIGNMENT.match(words[0])):
-                words.pop(0)
-        else:
-            break
-    return words
+def heads(command: str):
+    for stage in stages(command):
+        words = tokens(stage)
+        for i, prev in enumerate([""] + words[:-1]):
+            yield words[i:]
+            if prev.lower() in SHELL_FLAGS:
+                yield from heads(words[i])
 
 
 def matches_ask(words: list[str], pattern: list[str]) -> bool:
@@ -168,18 +159,25 @@ def matches_ask(words: list[str], pattern: list[str]) -> bool:
     return len(words) == len(pattern) and all(fnmatch.fnmatchcase(fold(w), fold(p)) for w, p in zip(words, pattern))
 
 
-def ask_reason(command: str, cwd: str) -> str:
+def asking(command: str, cwd: str) -> dict | None:
     cfg = for_path(resolve(".", cwd))
-    if not command or not enabled(cfg, "ask"):
+    return cfg if command and enabled(cfg, "ask") else None
+
+
+def rule_reason(command: str, cwd: str) -> str:
+    if (cfg := asking(command, cwd)) is None:
         return ""
     rules = [normal(p, str(base)) for base, p in cfg["ask"]]
-    for stage in stages(command):
-        raw = stage_words(stage)
-        if not raw:
-            continue
-        if name := runner_name(raw[0]):
-            return f"agent-guard: {name} is not allow-listed; confirm before running."
-        norm = normalize(raw, cwd)
-        if any(matches_ask(norm, p) for p in rules):
-            return "agent-guard: command matches ask rule in .agents/guard.toml; confirm before running."
+    if any(matches_ask(normalize(words, cwd), p) for words in heads(command) for p in rules):
+        return "agent-guard: command matches ask rule in .agents/guard.toml; confirm before running."
     return ""
+
+
+def runner(command: str) -> str:
+    return next((name for words in heads(command) if (name := runner_name(words[0]))), "")
+
+
+def runner_reason(command: str, cwd: str) -> str:
+    if asking(command, cwd) is None or not (name := runner(command)):
+        return ""
+    return f"agent-guard: {name} is not allow-listed; confirm before running."

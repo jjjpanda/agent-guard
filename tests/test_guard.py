@@ -399,6 +399,8 @@ class GuardTest(RepoCase):
             "py a.py", "node a.js", "npx vitest", "deno run a.ts", "bun a.ts",
             "ruby a.rb", "perl -e 1", "php a.php", "lua a.lua",
             "FOO=1 python a.py", "env node a.js", "echo hi | python -", 'echo "$(python -c 1)"',
+            "timeout 60 python a.py", "nice -n 5 python a.py", "sudo -u root node a.js", "stdbuf -oL python a.py",
+            "xargs python a.py", "bash -c 'python a.py'", 'pwsh -Command "node a.js"', "cmd /c python a.py",
         ):
             self.assertEqual(bash(command), "ask", command)
         for command in ('git commit -m "fix python; node bug"', 'echo "python | node"'):
@@ -407,8 +409,11 @@ class GuardTest(RepoCase):
         self.assertEqual(bash("npx eslint src"), "approve")
         self.assertEqual(bash("npx prettier ."), "ask")
         self.assertEqual(bash("git push origin main"), "ask")
+        for command in ("nice -n 5 git push", "timeout 60 git push origin main", "sudo -u me git push",
+                        "bash -c 'git push'", "FOO=1 git push"):
+            self.assertEqual(bash(command), "ask", command)
         self.assertEqual(bash("git status"), "allow")
-        self.assertEqual(bash("git push --dry-run"), "approve")
+        self.assertEqual(bash("git push --dry-run"), "ask")
         self.write(".agents/guard.toml", 'disable = ["ask"]\n')
         self.assertEqual(bash("python other.py"), "allow")
         self.assertEqual(bash("node a.js"), "allow")
