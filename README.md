@@ -95,7 +95,7 @@ python -I -S -m unittest discover -s tests -t .
 - Every part of the command must match; `echo` may feed a pipe.
 - Redirects, `$()`, backticks, background `&` and `cd` are never approved.
 - A command that another check asks about or denies is never approved.
-- Unlisted script runners (`python`, `py`, `node`, `npx`, `deno`, `bun`, `ruby`, `perl`, `php`, `lua`) and `ask = [...]` rules prompt first.
+- Unlisted script runners (`python`, `py`, `node`, `npx`, `deno`, `bun`, `bunx`, `tsx`, `ts-node`, `ruby`, `perl`, `php`, `lua`) and `ask = [...]` rules prompt first.
 - Opt out with `disable = ["allow"]` or `disable = ["ask"]`.
 
 ## Reply complexity

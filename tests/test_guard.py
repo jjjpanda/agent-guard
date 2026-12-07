@@ -413,6 +413,9 @@ class GuardTest(RepoCase):
             "p''ython a.py", 'n"o"de a.js', "(python a.py)", "{ python a.py; }", "if python a.py; then x; fi",
             "pwsh -NoProfile -ExecutionPolicy Bypass -Command 'node a.js'", "timeout -s KILL 60 python a.py",
             "eval python a.py", "parallel python a.py", "parallel -j4 'python {}' ::: a.py",
+            "env -S 'python a.py'", 'env --split-string="node a.js"', 'iex "python a.py"',
+            "Invoke-Expression 'node a.js'", "find . -exec python a.py ;", "find . -execdir node a.js {} +",
+            "bunx vitest", "tsx a.ts", "ts-node a.ts",
         ):
             self.assertEqual(bash(command), "ask", command)
         for command in ('git commit -m "fix python; node bug"', 'echo "python | node"', "which python", "ls python",
@@ -424,7 +427,9 @@ class GuardTest(RepoCase):
         self.assertEqual(bash("git push origin main"), "ask")
         for command in ("nice -n 5 git push", "timeout 60 git push origin main", "sudo -u me git push",
                         "bash -c 'git push'", "FOO=1 git push", "g''it push", "git -C . push", "git -c a=b push",
-                        "git --no-pager push", "sudo -E git push", "cmd /c git push", "eval git push", "eval 'git push'"):
+                        "git --no-pager push", "sudo -E git push", "cmd /c git push", "eval git push", "eval 'git push'",
+                        'env -S "git push origin main"', "env --split-string='git push'", "iex 'git push'",
+                        "find . -exec git push ;"):
             self.assertEqual(bash(command), "ask", command)
         self.assertEqual(bash("git status"), "allow")
         self.assertEqual(bash("git push --dry-run"), "ask")

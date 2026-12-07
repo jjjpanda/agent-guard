@@ -16,7 +16,9 @@ RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby",
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
 SUBSTAGE = re.compile(r"&&|\|\||[;|\n&`]|\$\(")
 EXTS = (".exe", ".cmd", ".bat")
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "parallel"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "parallel", "iex",
+          "invoke-expression"}
+EXEC_FLAGS = {"-exec", "-execdir", "-ok", "-okdir"}
 WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup", "time", "command", "builtin", "exec",
             "ionice", "watch", "if", "then", "else", "elif", "do", "while", "until", "!", "{"}
 VALUE_FLAGS = {"-a", "-c", "-C", "-d", "-D", "-e", "-E", "-g", "-h", "-i", "-I", "-k", "-l", "-L", "-n", "-o", "-p", "-P",
@@ -184,12 +186,19 @@ def command_heads(words: list[str]):
     found = names(words[i])
     if found & SHELLS:
         yield from shell_heads(words[i + 1:])
+    if "find" in found:
+        for j, w in enumerate(words[i + 1:], i + 2):
+            if w in EXEC_FLAGS:
+                yield from command_heads(words[j:])
     if not found & WRAPPERS:
         return
     i += 1
     while i < len(words) and (words[i].startswith("-") or DURATION.match(words[i])):
+        if "=" in words[i]:
+            yield from heads(words[i].split("=", 1)[1])
         if words[i] in VALUE_FLAGS and i + 1 < len(words):
             i += 1
+            yield from heads(words[i])
             yield from command_heads(words[i:])
         i += 1
     yield from command_heads(words[i:])
