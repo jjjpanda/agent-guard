@@ -213,7 +213,9 @@ class GuardTest(RepoCase):
     def test_shell_write_to_protected(self):
         cwd = str(self.repo)
         for command in ("echo x >> CLAUDE.md", "echo x > CLAUDE.md", "rm CLAUDE.md", "sudo rm CLAUDE.md",
-                        'bash -c "rm CLAUDE.md"', "timeout 5 cp a.txt CLAUDE.md"):
+                        'bash -c "rm CLAUDE.md"', "timeout 5 cp a.txt CLAUDE.md", "dd if=a.txt of=CLAUDE.md",
+                        "install -m 644 a.txt CLAUDE.md", "truncate -s 0 CLAUDE.md", "ln -sf a.txt CLAUDE.md",
+                        "patch CLAUDE.md fix.diff", "rsync a.txt CLAUDE.md"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
         self.assertEqual(decide(Event("bash", command="cat CLAUDE.md > out.txt", cwd=cwd)).action, "allow")
 

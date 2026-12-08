@@ -16,8 +16,8 @@ IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compil
 REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?<![-=<])\d?>[>|]?(?!&)\s*(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
 MUTATORS = {"new-item", "copy-item", "move-item", "rename-item", "remove-item", "cp", "mv", "rm", "rmdir", "del", "erase",
-            "copy", "move", "ren", "touch", "ni", "cpi", "mi", "rni", "ri"}
-COPIERS = {"cp", "copy", "copy-item", "cpi"}
+            "copy", "move", "ren", "touch", "ni", "cpi", "mi", "rni", "ri", "truncate", "patch"}
+COPIERS = {"cp", "copy", "copy-item", "cpi", "install", "rsync", "ln"}
 MOVERS = {"mv", "move", "move-item", "mi", "ren", "rename-item", "rni"}
 CREATORS = {"new-item", "ni", "touch"}
 RENAMERS = {"ren", "rename-item", "rni"}
@@ -103,6 +103,12 @@ def copy_paths(args: list[str]) -> tuple[list[str], str | None]:
 
 def write_targets(stage: str) -> list[str]:
     name, args = command(stage)
+    if name == "dd":
+        return [a[3:] for a in args if a.startswith("of=")]
+    return named_targets(name, args, stage)
+
+
+def named_targets(name: str, args: list[str], stage: str) -> list[str]:
     if name in COPIERS:
         return [t for t in copy_paths(args)[1:] if t is not None]
     if name in WRITERS or name in MUTATORS or DOTNET_WRITER.search(stage):
@@ -224,7 +230,7 @@ def written_path(path: str, cfg: dict) -> Decision | None:
 
 
 def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
-    for token in tokens(segment):
+    for token in [*tokens(segment), *sorted(targets)]:
         path = resolve(token, cwd)
         if token.startswith("-") and path not in targets:
             continue
