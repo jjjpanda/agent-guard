@@ -167,6 +167,7 @@ class AdapterTest(RepoCase):
         out = self.stop()
         self.assertEqual(out["decision"], "continue")
         self.assertIn("gate --dirty \"c1\" --changed --run-tests", out["reason"])
+        self.assertEqual(self.stop(active=True)["decision"], "continue")
         self.assertEqual(self.stop(active=True), {})
 
     def test_stop_ignores_abnormal_end(self):

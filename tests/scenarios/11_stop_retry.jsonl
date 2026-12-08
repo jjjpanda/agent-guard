@@ -1,7 +1,8 @@
-{"layout":"single","description":"Stop retry (stop_hook_active / continuationActive) and non-NO_TOOL_CALL never block"}
+{"layout":"single","description":"Stop retries (stop_hook_active / continuationActive) block up to stop_retries times; non-NO_TOOL_CALL never blocks"}
 {"step":"pre","tool":"edit","path":"app.py","edits":[{"old":"x = 1","new":"x = 2"}],"expect":"allow"}
 {"step":"fs","write":"app.py","content":"x = 2\ny = 2\n"}
 {"step":"post","tool":"edit","path":"app.py"}
 {"step":"stop","retry":false,"expect":"block","lists":["."]}
+{"step":"stop","retry":true,"expect":"block","lists":["."]}
 {"step":"stop","retry":true,"expect":"allow"}
 {"step":"stop","retry":false,"termination_reason":"USER_CANCELED","harnesses":["antigravity"],"expect":"allow"}

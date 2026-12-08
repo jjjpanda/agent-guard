@@ -60,7 +60,11 @@ def dirty(session_id: str) -> list[str]:
 def stop(event: Event) -> Decision:
     if not event.stop_retry:
         save(session_file(event.session_id, "prose"), False)
-    roots = [] if event.stop_retry else dirty(event.session_id)
+    blocks = session_file(event.session_id, "blocks")
+    count = load(blocks, 0) if event.stop_retry else 0
+    roots = dirty(event.session_id) if count < for_path(event.cwd or ".")["stop_retries"] else []
+    if roots or not event.stop_retry:
+        save(blocks, count + 1 if roots else 0)
     if roots:
         listed = ", ".join(Path(root).as_posix() for root in roots)
         return Decision("deny", f"agent-guard: edited repo(s) are not verified since the last edit: {listed}. "

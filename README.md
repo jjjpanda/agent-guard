@@ -41,6 +41,7 @@ Before replying, cut anything that could confuse or overwhelm.
 8. No "done" without proof. 
 
 After editing a repo, the agent cannot stop until linters and existing tests pass.
+The Stop hook blocks up to `stop_retries` stops in a row before it lets one through.
 Tests must finish within the edit time or `test_timeout`, whichever is longer.
 Creating any of a repo's first `seed_tests` test files requires manual approval.
 
