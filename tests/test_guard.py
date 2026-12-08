@@ -375,6 +375,14 @@ class GuardTest(RepoCase):
                         f"echo,./evil | {loop.verify_command('s1')}"):
             self.assertNotEqual(decide(Event("bash", command=command, cwd=cwd)).action, "approve", command)
 
+    def test_allow_list_keeps_flag_case_and_empty_words(self):
+        self.write(".agents/guard.toml", 'allow = ["git branch -d *", "git push --dry-run"]\n')
+        bash = lambda command: decide(Event("bash", command=command, cwd=str(self.repo))).action
+        self.assertEqual(bash("git branch -d feat"), "approve")
+        self.assertEqual(bash("git push --dry-run"), "approve")
+        for command in ("git branch -D feat", "git push --DRY-RUN", 'git push "" --dry-run', "git push '' --dry-run"):
+            self.assertNotEqual(bash(command), "approve", command)
+
     def test_allow_list_rejects_local_prefix_spoofing(self):
         self.write(".agents/guard.toml", 'allow = ["cmake --build build"]\n')
         cwd = str(self.repo)
