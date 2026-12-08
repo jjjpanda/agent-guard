@@ -3,6 +3,7 @@ import os
 import shlex
 import subprocess
 
+from .config import DRAFT
 from .event import Decision
 from .state import session_file
 
@@ -23,12 +24,17 @@ def limits_file(root):
 def check_command(args: list[str]) -> str:
     if "score" not in args:
         return ""
-    return shlex.join(["check" if arg == "score" else arg for arg in args if arg != "--ask"])
+    swap = {"score": "check", "-": DRAFT.as_posix()}
+    return shlex.join([swap.get(arg, arg) for arg in args if arg != "--ask"])
+
+
+def draft_hint(command: str, lead: str) -> str:
+    return f"{lead}, write the draft to `{DRAFT.as_posix()}` and run: `{command}`" if command else ""
 
 
 def detail(args: list[str]) -> str:
     command = check_command(args)
-    return f"\nFor detail, pipe your draft to: `{command} --detail`" if command else ""
+    return draft_hint(command and f"{command} --detail", "\nFor detail")
 
 
 def score(reply: str, args: list[str], cwd) -> dict:

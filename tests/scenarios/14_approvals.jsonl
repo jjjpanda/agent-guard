@@ -1,0 +1,11 @@
+{"layout":"single","description":"Only agent-guard's own exact commands are approved; runners and ask rules prompt; normal commands stay allowed"}
+{"step":"fs","write":"tools/check.py","content":"x = 1\n"}
+{"step":"pre","tool":"bash","command":"python tools/check.py --fast","expect":"ask"}
+{"step":"pre","tool":"bash","command":"node -e \"1\"","expect":"ask"}
+{"step":"pre","tool":"bash","command":"timeout 60 python tools/check.py","expect":"ask"}
+{"step":"pre","tool":"bash","command":"git status","expect":"allow"}
+{"step":"fs","write":".agents/guard.toml","content":"allow = [\"git *\"]\nask = [\"git push *\"]\n"}
+{"step":"pre","tool":"bash","command":"git push --force origin master","expect":"ask"}
+{"step":"pre","tool":"bash","command":"timeout 60 git push origin master","expect":"ask"}
+{"step":"pre","tool":"bash","command":"git pu\\sh origin","expect":"ask"}
+{"step":"pre","tool":"bash","command":"git status","expect":"allow"}

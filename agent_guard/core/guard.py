@@ -126,7 +126,7 @@ def approve(decision: Decision, event: Event) -> Decision:
         return decision
     if reason := allow.rule_reason(event.command, event.cwd):
         return Decision("ask", reason, decision.warnings)
-    if allow.approved(event.command, event.cwd):
+    if enabled(for_path(resolve(".", event.cwd)), "allow") and allow.approved(event.command, event.session_id):
         return Decision("approve", decision.reason, decision.warnings)
     if reason := allow.runner_reason(event.command, event.cwd):
         return Decision("ask", reason, decision.warnings)

@@ -59,7 +59,7 @@ def prompt(cwd: str) -> str:
     if not limits or not isinstance(limits, dict):
         return PROMPT
     command = prose.check_command(prose.split(cfg["prose_command"]))
-    tail = f"\n\nFor a long reply, preemptively pipe the draft to: `{command}`" if command else ""
+    tail = prose.draft_hint(command, "\n\nFor a long reply, preemptively")
     return f"{PROMPT}\n{SELF_CHECK}\n{rules(limits)}{tail}"
 
 

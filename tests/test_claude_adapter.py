@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from agent_guard.adapters import claude
-from agent_guard.core import brevity
+from agent_guard.core import brevity, loop
 from agent_guard.core.config import GUARD_ROOT
 from agent_guard.core.rules import MANUAL_ONLY
 
@@ -26,13 +26,12 @@ def pre(payload: dict) -> dict:
 
 
 class AdapterTest(RepoCase):
-    def test_allow_listed_command_approved(self):
-        self.write(".agents/guard.toml", 'allow = ["git status"]\n')
-        for command, expected in (("git status", "allow"), ("git log", None), ("python other.py", "ask"), ("node a.js", "ask")):
+    def test_gate_command_approved(self):
+        for command, expected in (("git status", None), ("python other.py", "ask"), ("node a.js", "ask")):
             out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command},
                                      "permission_mode": "auto"}))
             self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, command)
-        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --dirty s1 --changed --run-tests'
+        gate = loop.verify_command("s1")
         out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": gate},
                                  "permission_mode": "auto"}))
         self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), "allow")

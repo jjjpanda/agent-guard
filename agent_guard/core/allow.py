@@ -2,24 +2,17 @@ import fnmatch
 import os
 import re
 import shlex
-import shutil
 import sys
-from pathlib import Path
 
-from .config import GUARD_ROOT, STRATA, enabled, for_path, resolve
+from . import prose
+from .config import DEFAULTS, ENTRY, enabled, for_path, resolve
 from .shell import ASSIGNMENT, tokens
 
 DQUOTE_BAD = set("$`\r\n")
-NON_ASCII = re.compile(r"[^\x20-\x7e\t\n]")
-UNSAFE = re.compile(r"[^A-Za-z0-9_ \t\n./:=@+'\";&|-]|(?<!&)&(?!&)|[^\s;&|]([\"'])x*\1|([\"'])x*\2[^\s;&|]|([\"'])\3")
-SPLIT = re.compile(r"&&|\|\||;|\||\n")
-HELPERS = ("echo *",)
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
 SUBSTAGE = re.compile(r"&&|\|\||[;|\n&`]|\$\(")
 EXTS = (".exe", ".cmd", ".bat")
-BATCH = (".cmd", ".bat")
-BATCH_BAD = re.compile(r'[%!^&|<>"()]')
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "parallel", "iex",
           "invoke-expression"}
 EXEC_FLAGS = {"-exec", "-execdir", "-ok", "-okdir"}
@@ -29,7 +22,20 @@ VALUE_FLAGS = {"-a", "-c", "-C", "-d", "-D", "-e", "-E", "-g", "-h", "-i", "-I",
                "-r", "-s", "-S", "-t", "-u", "-U"}
 FRONTENDS = {"uv": ("run", ""), "poetry": ("run", ""), "npm": ("exec", "npx")}
 DURATION = re.compile(r"^[\d.]+[smhd]?$")
-VERIFY = ["gate", "--dirty", "*", "--changed", "--run-tests"]
+
+
+def verify_command(session_id: str) -> str:
+    exe = sys.executable.replace("\\", "/")
+    python = f'"{exe}"' if " " in exe else exe
+    return f'{python} -I -S "{ENTRY}" gate --dirty "{session_id}" --changed --run-tests'
+
+
+def approved(command: str, session_id: str) -> bool:
+    text = command.strip()
+    if session_id and text == verify_command(session_id):
+        return True
+    draft = prose.check_command(prose.split(DEFAULTS["prose_command"]))
+    return bool(draft) and text in (draft, f"{draft} --detail")
 
 
 def quote_end(command: str, start: int) -> int | None:
@@ -59,15 +65,6 @@ def masked(command: str) -> str | None:
     return "".join(out)
 
 
-def segments(command: str) -> list[str] | None:
-    mask = masked(command)
-    if mask is None or NON_ASCII.search(command) or UNSAFE.search(mask):
-        return None
-    cuts = [0] + [p for m in SPLIT.finditer(mask) for p in (m.start(), m.end())] + [len(command)]
-    parts = [command[cuts[i]:cuts[i + 1]].strip() for i in range(0, len(cuts), 2)]
-    return [p for p in parts if p]
-
-
 def word(token: str, base: str) -> str:
     if token == "-" or token.startswith("-"):
         return token
@@ -79,20 +76,10 @@ def strip_exe(path: str) -> str:
     return path[:-4] if path.lower().endswith(".exe") else path
 
 
-def exact_exe(path: str) -> str:
-    return path if os.path.isfile(strip_exe(path)) else strip_exe(path)
-
-
 def program(token: str, base: str) -> str:
     if "/" in token.replace("\\", "/"):
-        return exact_exe(resolve(token, base).replace("\\", "/"))
+        return strip_exe(resolve(token, base).replace("\\", "/"))
     return strip_exe(os.path.basename(token).lower())
-
-
-def batch_unsafe(part: str) -> bool:
-    words = tokens(part)
-    head = (shutil.which(words[0]) or "") if words else ""
-    return any(t.lower().endswith(BATCH) for t in [head, *words]) and bool(BATCH_BAD.search(part))
 
 
 def normalize(words: list[str], base: str) -> list[str]:
@@ -103,43 +90,11 @@ def normal(text: str, base: str) -> list[str]:
     return normalize(tokens(text), base)
 
 
-def folded(text: str, i: int, loose: bool) -> str:
-    return os.path.normcase(text) if loose or i == 0 or ("/" in text and not text.startswith("-")) else text
-
-
-def fits(words: list[str], pattern: list[str], loose: bool = False) -> bool:
+def fits(words: list[str], pattern: list[str]) -> bool:
     if pattern and pattern[-1] == "*":
-        return len(words) >= len(pattern) - 1 and fits(words[:len(pattern) - 1], pattern[:-1], loose)
-    return len(words) == len(pattern) and all(
-        fnmatch.fnmatchcase(folded(w, i, loose), folded(p, i, loose)) for i, (w, p) in enumerate(zip(words, pattern)))
-
-
-def builtin_patterns() -> list[list[str]]:
-    base = str(GUARD_ROOT)
-    exe = Path(sys.executable).as_posix()
-    guard = (GUARD_ROOT / "guard.py").as_posix()
-    strata = STRATA.as_posix()
-    prefixes = (["python*", "-I", "-S", guard], ["python*", guard], [exe, "-I", "-S", guard], [exe, guard])
-    raw = [p + VERIFY for p in prefixes] + [[strata, "check", "*"], [strata, "score", "*"]]
-    return [normalize(parts, base) for parts in raw]
-
-
-def patterns(cfg: dict) -> list[list[str]]:
-    return builtin_patterns() + [normal(p, str(base)) for base, p in cfg["allow"]]
-
-
-def approved(command: str, cwd: str) -> bool:
-    cfg = for_path(resolve(".", cwd))
-    parts = segments(command or "")
-    if not parts or not enabled(cfg, "allow"):
-        return False
-    known, helpers = patterns(cfg), [normal(p, cwd) for p in HELPERS]
-    if any(batch_unsafe(p) for p in parts):
-        return False
-    found = [normal(p, cwd) for p in parts]
-    if not all(any(fits(w, p) for p in known + helpers) for w in found):
-        return False
-    return any(any(fits(w, p) for p in known) for w in found)
+        return len(words) >= len(pattern) - 1 and fits(words[:len(pattern) - 1], pattern[:-1])
+    fold = os.path.normcase
+    return len(words) == len(pattern) and all(fnmatch.fnmatchcase(fold(w), fold(p)) for w, p in zip(words, pattern))
 
 
 def strip_ext(name: str) -> str:
@@ -248,7 +203,7 @@ def skips(rest: list[str]):
 def ask_fits(words: list[str], rule: list[str], cwd: str) -> bool:
     rest = [word(t, cwd) for t in words[1:]]
     firsts = names(words[0]) if rule and "/" not in rule[0] else {program(words[0], cwd)}
-    return any(fits([first] + rest[j:], rule, True) for first in firsts for j in skips(rest))
+    return any(fits([first] + rest[j:], rule) for first in firsts for j in skips(rest))
 
 
 def matches_ask(words: list[str], rule: list[str], cwd: str) -> bool:

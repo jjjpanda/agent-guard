@@ -1,14 +1,12 @@
-import sys
 import time
 from pathlib import Path
 
-from .config import GUARD_ROOT, enabled, for_path, resolve
+from .allow import verify_command
+from .config import enabled, for_path, resolve
 from .event import Decision, Event
 from .guard import ignored
 from .prose import check, limits_file
 from .state import load, pass_file, save, session_file, update, write
-
-ENTRY = (GUARD_ROOT / "guard.py").as_posix()
 
 
 def record_edit(event: Event) -> None:
@@ -57,12 +55,6 @@ def dirty(session_id: str) -> list[str]:
 
     update(session_file(session_id, "edits"), {}, fresh)
     return kept
-
-
-def verify_command(session_id: str) -> str:
-    exe = Path(sys.executable).as_posix()
-    python = f'"{exe}"' if " " in exe else exe
-    return f'{python} -I -S "{ENTRY}" gate --dirty "{session_id}" --changed --run-tests'
 
 
 def stop(event: Event) -> Decision:

@@ -86,16 +86,12 @@ python -I -S -m unittest discover -s tests -t .
 
 ## Allowed commands
 
-- Commands agent-guard asks agents to run skip the permission prompt in both harnesses:
-  - the Stop hook's verify command, `python -I -S <agent-guard>/guard.py gate --dirty <session> --changed --run-tests`
-  - `<agent-guard>/strata/.venv/.../strata check|score ...`
-- Add your own in `.agents/guard.toml`, such as `allow = ["python scripts/check.py *", "cmake --build build"]`.
-  - Script paths resolve from the folder that holds `.agents/`.
-  - A trailing `*` allows any extra arguments; without it, the command must match exactly.
-- Every part of the command must match; `echo` may feed a pipe.
-- Redirects, `$()`, backticks, background `&` and `cd` are never approved.
+- The exact commands agent-guard hands to agents skip the permission prompt in both harnesses:
+  - the Stop hook's verify command for that session
+  - the prose check on the draft file, with or without `--detail`
+- The match is exact text; anything else goes to the harness as usual. Allow your own commands in the harness's settings.
 - A command that another check asks about or denies is never approved.
-- Unlisted script runners (`python`, `py`, `node`, `npx`, `deno`, `bun`, `bunx`, `tsx`, `ts-node`, `ruby`, `perl`, `php`, `lua`) and `ask = [...]` rules prompt first.
+- Script runners (`python`, `py`, `node`, `npx`, `deno`, `bun`, `bunx`, `tsx`, `ts-node`, `ruby`, `perl`, `php`, `lua`, and `uv run`, `poetry run`, `npm exec`) and `ask = [...]` rules prompt first.
 - Opt out with `disable = ["allow"]` or `disable = ["ask"]`.
 
 ## Reply complexity

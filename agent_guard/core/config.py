@@ -9,13 +9,14 @@ STATE_DIR = Path(os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.enviro
 CONFIG = Path(".agents") / "guard.toml"
 STRATA = GUARD_ROOT / "strata" / ".venv" / ("Scripts/strata.exe" if os.name == "nt" else "bin/strata")
 PREFS = GUARD_ROOT / "prose.json"
+ENTRY = (GUARD_ROOT / "guard.py").as_posix()
+DRAFT = STATE_DIR / "draft.md"
 HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 DEFAULTS = {
     "disable": [],
     "protected": [],
     "firewall": [],
-    "allow": [],
     "ask": [],
     "leak_patterns": [],
     "leak_patterns_file": "",
@@ -30,7 +31,7 @@ DEFAULTS = {
     "max_nesting": 4,
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
 }
-MERGED = ("protected", "firewall", "allow", "ask")
+MERGED = ("protected", "firewall", "ask")
 OUTSIDE = "outside:"
 PLACEMENT = "agent-guard: {path} is outside the folders .agents/guard.toml allows for this file type (placement)."
 
