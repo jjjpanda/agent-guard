@@ -428,10 +428,12 @@ class GuardTest(RepoCase):
             "env -S 'python a.py'", 'env --split-string="node a.js"', 'iex "python a.py"',
             "Invoke-Expression 'node a.js'", "find . -exec python a.py ;", "find . -execdir node a.js {} +",
             "bunx vitest", "tsx a.ts", "ts-node a.ts",
+            "uv run python x.py", "poetry run python x.py", "npm exec foo", "uv run --with req python a.py",
+            "npm exec -- node a.js", "uv --quiet run node a.js",
         ):
             self.assertEqual(bash(command), "ask", command)
         for command in ('git commit -m "fix python; node bug"', 'echo "python | node"', "which python", "ls python",
-                        "grep -rn node src", "git log --grep node"):
+                        "grep -rn node src", "git log --grep node", "uv run pytest -k python", "npm run build"):
             self.assertEqual(bash(command), "allow", command)
         self.write(".agents/guard.toml", 'allow = ["npx eslint *", "git push --dry-run"]\nask = ["git push *"]\n')
         self.assertEqual(bash("npx eslint src"), "approve")

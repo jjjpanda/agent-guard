@@ -24,6 +24,7 @@ WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup"
             "ionice", "watch", "if", "then", "else", "elif", "do", "while", "until", "!", "{"}
 VALUE_FLAGS = {"-a", "-c", "-C", "-d", "-D", "-e", "-E", "-g", "-h", "-i", "-I", "-k", "-l", "-L", "-n", "-o", "-p", "-P",
                "-r", "-s", "-S", "-t", "-u", "-U"}
+FRONTENDS = {"uv": ("run", ""), "poetry": ("run", ""), "npm": ("exec", "npx")}
 DURATION = re.compile(r"^[\d.]+[smhd]?$")
 VERIFY = ["gate", "--dirty", "*", "--changed", "--run-tests"]
 
@@ -181,6 +182,18 @@ def shell_heads(args: list[str]):
             yield from command_heads(args[i:])
 
 
+def frontend_heads(found: set[str], rest: list[str]):
+    for sub, implied in (FRONTENDS[n] for n in found if n in FRONTENDS):
+        k = next((k for k, w in enumerate(rest) if not w.startswith("-")), len(rest))
+        if k == len(rest) or rest[k] != sub:
+            continue
+        inner = rest[k + 1:]
+        if implied:
+            yield [implied] + inner
+        for j in skips(inner):
+            yield from command_heads(inner[j:])
+
+
 def command_heads(words: list[str]):
     i = 0
     while i < len(words) and ASSIGNMENT.match(words[i]):
@@ -195,6 +208,7 @@ def command_heads(words: list[str]):
         for j, w in enumerate(words[i + 1:], i + 2):
             if w in EXEC_FLAGS:
                 yield from command_heads(words[j:])
+    yield from frontend_heads(found, words[i + 1:])
     if not found & WRAPPERS:
         return
     i += 1
