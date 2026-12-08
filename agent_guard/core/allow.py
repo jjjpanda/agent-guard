@@ -6,7 +6,7 @@ import sys
 
 from . import prose
 from .config import DEFAULTS, ENTRY, enabled, for_path, resolve
-from .shell import ASSIGNMENT, tokens
+from .shell import ASSIGNMENT, CHDIR, operands, tokens
 
 DQUOTE_BAD = set("$`\r\n")
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
@@ -123,12 +123,18 @@ def stages(command: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-def lexed(stage: str) -> list[list[str]]:
-    lex = shlex.shlex(stage, posix=True, punctuation_chars="()")
+def lex_words(text: str) -> list[str] | None:
+    lex = shlex.shlex(text, posix=True, punctuation_chars="()")
     lex.whitespace_split, lex.commenters, lex.escape = True, "", ""
     try:
-        words = list(lex)
+        return list(lex)
     except ValueError:
+        return None
+
+
+def lexed(stage: str) -> list[list[str]]:
+    words = next((w for text in (stage, stage + '"', stage + "'") if (w := lex_words(text)) is not None), None)
+    if words is None:
         return [tokens(stage)]
     groups = [[]]
     for w in words:
@@ -145,23 +151,40 @@ def heads(command: str):
             yield from command_heads(words)
 
 
+def located(command: str, cwd: str):
+    here = cwd
+    for stage in stages(command):
+        for words in lexed(stage):
+            for head in command_heads(words):
+                yield from ((head, d) for d in dict.fromkeys((cwd, here)))
+            if words and names(words[0]) & CHDIR and (dirs := operands(words[1:])):
+                here = resolve(dirs[-1], here)
+
+
 def shell_heads(args: list[str]):
     for i, arg in enumerate(args):
-        if not arg.startswith(("-", "/")):
+        if not arg.startswith("-"):
             yield from heads(arg)
             yield from command_heads(args[i:])
 
 
 def frontend_heads(found: set[str], rest: list[str]):
     for sub, implied in (FRONTENDS[n] for n in found if n in FRONTENDS):
-        k = next((k for k, w in enumerate(rest) if not w.startswith("-")), len(rest))
-        if k == len(rest) or rest[k] != sub:
-            continue
-        inner = rest[k + 1:]
-        if implied:
-            yield [implied] + inner
-        for j in skips(inner):
-            yield from command_heads(inner[j:])
+        for k in (k for k in skips(rest) if k < len(rest) and rest[k] == sub):
+            yield from run_heads(implied, rest[k + 1:])
+
+
+def run_heads(implied: str, inner: list[str]):
+    if implied:
+        yield [implied] + inner
+    for j in skips(inner):
+        yield from command_heads(inner[j:])
+        if j < len(inner) and inner[j].lower().endswith((".py", ".pyw")):
+            yield ["python"] + inner[j:]
+
+
+def takes_value(flag: str) -> bool:
+    return flag in VALUE_FLAGS or (flag.startswith("--") and "=" not in flag)
 
 
 def command_heads(words: list[str]):
@@ -185,7 +208,7 @@ def command_heads(words: list[str]):
     while i < len(words) and (words[i].startswith("-") or DURATION.match(words[i])):
         if "=" in words[i]:
             yield from heads(words[i].split("=", 1)[1])
-        if words[i] in VALUE_FLAGS and i + 1 < len(words):
+        if takes_value(words[i]) and i + 1 < len(words):
             i += 1
             yield from heads(words[i])
             yield from command_heads(words[i:])
@@ -215,20 +238,24 @@ def asking(command: str, cwd: str) -> dict | None:
     return cfg if command and enabled(cfg, "ask") else None
 
 
+def asked(words: list[str], cwd: str) -> bool:
+    if (cfg := asking(" ".join(words), cwd)) is None:
+        return False
+    return any(matches_ask(words, normal(p, str(base)), cwd) for base, p in cfg["ask"])
+
+
 def rule_reason(command: str, cwd: str) -> str:
-    if (cfg := asking(command, cwd)) is None:
-        return ""
-    rules = [normal(p, str(base)) for base, p in cfg["ask"]]
-    if any(matches_ask(words, p, cwd) for words in heads(command) for p in rules):
+    if any(asked(words, here) for words, here in located(command, cwd)):
         return "agent-guard: command matches ask rule in .agents/guard.toml; confirm before running."
     return ""
 
 
-def runner(command: str) -> str:
-    return next((name for words in heads(command) if (name := runner_name(words[0]))), "")
+def runner(command: str, cwd: str) -> str:
+    found = (runner_name(words[0]) for words, here in located(command, cwd) if asking(command, here) is not None)
+    return next((name for name in found if name), "")
 
 
 def runner_reason(command: str, cwd: str) -> str:
-    if asking(command, cwd) is None or not (name := runner(command)):
+    if not (name := runner(command, cwd)):
         return ""
     return f"agent-guard: {name} is not allow-listed; confirm before running."

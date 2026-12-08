@@ -8,6 +8,7 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent_guard.core.allow import verify_command
 
 from . import workspace as ws
 
@@ -39,6 +40,12 @@ def expand_content(step: dict) -> str:
         count, template = step["repeat"]
         return "".join(template.format(i=i) for i in range(count))
     return step.get("content", "")
+
+
+def expand_command(step: dict, session_id: str) -> dict:
+    if "command" not in step:
+        return step
+    return step | {"command": step["command"].replace("{verify}", verify_command(session_id))}
 
 
 def format_path(rel: str, cwd_dir: Path, style: str = "rel") -> str:
@@ -386,6 +393,7 @@ def execute_scenario(cache: ws.TemplateCache, name: str, header: dict, steps: li
                 else:
                     check_pre(step, target, raw, index)
                 continue
+            step = expand_command(step, session_id)
             if target.harness == "claude":
                 payload = claude_payload(step, cwd_dir, session_id, target.mode or "default")
             else:

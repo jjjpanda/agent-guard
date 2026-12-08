@@ -341,9 +341,15 @@ class GuardTest(RepoCase):
             self.assertNotEqual(action(command), "approve", command)
         self.write(".agents/guard.toml", 'prose_command = "evil.sh score -"\n')
         self.assertNotEqual(action(prose.check_command(["evil.sh", "score", "-"])), "approve")
+        self.write(".agents/guard.toml", 'disable = ["allow"]\n')
+        self.assertNotEqual(action(gate), "approve")
 
     def test_draft_file_is_writable(self):
         self.assertEqual(decide(Event("write", path=str(DRAFT), cwd=str(self.repo), content="x")).action, "allow")
+        with mock.patch("agent_guard.core.rules.STATE_DIR", DRAFT.parent):
+            self.assertEqual(decide(Event("write", path=str(DRAFT), cwd=str(self.repo), content="x")).action, "allow")
+            other = decide(Event("write", path=str(DRAFT.parent / "x.json"), cwd=str(self.repo), content="x"))
+            self.assertNotEqual(other.action, "allow")
 
     def test_ask_runners_and_custom_rules(self):
         cwd = str(self.repo)
@@ -362,7 +368,9 @@ class GuardTest(RepoCase):
             "Invoke-Expression 'node a.js'", "find . -exec python a.py ;", "find . -execdir node a.js {} +",
             "bunx vitest", "tsx a.ts", "ts-node a.ts",
             "uv run python x.py", "poetry run python x.py", "npm exec foo", "uv run --with req python a.py",
-            "npm exec -- node a.js", "uv --quiet run node a.js",
+            "npm exec -- node a.js", "uv --quiet run node a.js", 'bash -c "/usr/bin/python a.py"',
+            "uv --directory sub run python a.py", "npm --prefix sub exec foo", "timeout --signal KILL 60 python a.py",
+            'env --split-string "python a.py"', "uv run script.py", "echo \"$(p''ython a.py)\"",
         ):
             self.assertEqual(bash(command), "ask", command)
         for command in ('git commit -m "fix python; node bug"', 'echo "python | node"', "which python", "ls python",
@@ -379,6 +387,10 @@ class GuardTest(RepoCase):
             self.assertEqual(bash(command), "ask", command)
         self.assertEqual(bash("git status"), "allow")
         self.assertEqual(bash("git push --dry-run"), "ask")
+        self.assertEqual(bash("sudo --user root git push origin main"), "ask")
+        self.write("sub/deploy.sh", "x")
+        self.write(".agents/guard.toml", 'ask = ["sub/deploy.sh"]\n')
+        self.assertEqual(bash("cd sub && ./deploy.sh"), "ask")
         self.write(".agents/guard.toml", 'disable = ["ask"]\n')
         self.assertEqual(bash("python other.py"), "allow")
         self.assertEqual(bash("node a.js"), "allow")
