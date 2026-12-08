@@ -6,9 +6,8 @@ import sys
 
 from . import prose
 from .config import DEFAULTS, ENTRY, enabled, for_path, resolve
-from .shell import ASSIGNMENT, CHDIR, operands, tokens
+from .shell import ASSIGNMENT, CHDIR, operands, split_outside, tokens
 
-DQUOTE_BAD = set("$`\r\n")
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
 SUBSTAGE = re.compile(r"&&|\|\||[;|\n&`]|\$\(")
@@ -36,33 +35,6 @@ def approved(command: str, session_id: str) -> bool:
         return True
     draft = prose.check_command(prose.split(DEFAULTS["prose_command"]))
     return bool(draft) and text in (draft, f"{draft} --detail")
-
-
-def quote_end(command: str, start: int) -> int | None:
-    if start > 0 and (command[start - 1] == "\\" or command[start - 1 : start + 1] == "$'"):
-        return None
-    end = command.find(command[start], start + 1)
-    if end < 0:
-        return None
-    inner = command[start + 1 : end]
-    if command[start] == '"' and (inner.endswith("\\") or any(ch in DQUOTE_BAD for ch in inner)):
-        return None
-    return end
-
-
-def masked(command: str) -> str | None:
-    out, i = [], 0
-    while i < len(command):
-        if command[i] in "'\"":
-            end = quote_end(command, i)
-            if end is None:
-                return None
-            out.append(command[i] + "x" * (end - i - 1) + command[end])
-            i = end + 1
-        else:
-            out.append(command[i])
-            i += 1
-    return "".join(out)
 
 
 def word(token: str, base: str) -> str:
@@ -114,13 +86,7 @@ def runner_name(token: str) -> str:
 
 
 def stages(command: str) -> list[str]:
-    mask = masked(command)
-    if mask is None:
-        parts = SUBSTAGE.split(command)
-    else:
-        cuts = [0] + [p for m in SUBSTAGE.finditer(mask) for p in (m.start(), m.end())] + [len(command)]
-        parts = [command[cuts[i]:cuts[i + 1]] for i in range(0, len(cuts), 2)]
-    return [p.strip() for p in parts if p.strip()]
+    return [p.strip() for p in split_outside(SUBSTAGE, command) if p.strip()]
 
 
 def lex_words(text: str) -> list[str] | None:

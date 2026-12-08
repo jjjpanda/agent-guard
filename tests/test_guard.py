@@ -140,6 +140,10 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("read", path=cwd, patterns=["data/sealed/**"], cwd=cwd)).action, "deny")
         self.assertEqual(decide(Event("bash", command="cat data/sealed/x.csv", cwd=cwd)).action, "deny")
         self.assertEqual(decide(Event("bash", command="ls data/sealed", cwd=cwd)).action, "ask")
+        for command in ("F=data/sealed/x.csv; cat $F", 'F="data/sealed" && cat "${F}/x.csv"',
+                        "$F = 'data/sealed/x.csv'; Get-Content $F", "export F=data/sealed; cat $F/x.csv"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
+        self.assertEqual(decide(Event("bash", command="F=x.csv; cat $F", cwd=cwd)).action, "allow")
 
     def test_placement(self):
         self.write(".agents/guard.toml", 'placement = { ".md" = ["notes/**", "README.md"] }\n')
@@ -208,7 +212,8 @@ class GuardTest(RepoCase):
 
     def test_shell_write_to_protected(self):
         cwd = str(self.repo)
-        for command in ("echo x >> CLAUDE.md", "echo x > CLAUDE.md", "rm CLAUDE.md"):
+        for command in ("echo x >> CLAUDE.md", "echo x > CLAUDE.md", "rm CLAUDE.md", "sudo rm CLAUDE.md",
+                        'bash -c "rm CLAUDE.md"', "timeout 5 cp a.txt CLAUDE.md"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
         self.assertEqual(decide(Event("bash", command="cat CLAUDE.md > out.txt", cwd=cwd)).action, "allow")
 
@@ -216,7 +221,7 @@ class GuardTest(RepoCase):
         cwd = str(self.repo)
         for command in ("git config --help", "git help config", "cd x && git log --help | cat"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
-        for command in ("git config -h", "git commit -m help", "echo --help"):
+        for command in ("git config -h", "git commit -m help", "echo --help", 'git commit -m "docs; git --help"'):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
         self.write(".agents/guard.toml", 'disable = ["git_help"]\n')
         self.assertEqual(decide(Event("bash", command="git help config", cwd=cwd)).action, "allow")

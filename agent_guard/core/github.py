@@ -3,7 +3,7 @@ import re
 from urllib.parse import urlsplit
 
 from .event import Decision
-from .shell import SEGMENTS, command
+from .shell import SEGMENTS, command, pipes, split_outside
 
 WORDS = re.compile(r"[\s'\"`()|;&<>]+")
 OPTION = re.compile(r"^(?:-+[\w-]*[=:]|[A-Za-z_]\w*=)")
@@ -42,7 +42,7 @@ def check_segment(segment: str) -> Decision | None:
     hits = [w for w in words if host(w)]
     if not hits:
         return None
-    if any(direct(stage) for stage in segment.split("|")):
+    if any(direct(stage) for stage in pipes(segment)):
         return Decision("deny", f"agent-guard: {hits[0]} is GitHub; {USE_GH}.")
     if any(fetcher(w) for w in words):
         return Decision("ask", f"agent-guard: {hits[0]} may be fetched without gh; {USE_GH}.")
@@ -61,4 +61,4 @@ def check_whole(command_line: str) -> list[Decision]:
 
 
 def check(command_line: str) -> list[Decision]:
-    return [d for d in map(check_segment, SEGMENTS.split(command_line or "")) if d] or check_whole(command_line or "")
+    return [d for d in map(check_segment, split_outside(SEGMENTS, command_line or "")) if d] or check_whole(command_line or "")

@@ -1,6 +1,7 @@
 import difflib
 import os
 import re
+import shlex
 import subprocess
 
 from .. import scanners
@@ -133,10 +134,17 @@ def approve(decision: Decision, event: Event) -> Decision:
     return decision
 
 
+def check_shell(command: str, cwd: str) -> list[Decision]:
+    found = shell.check(command, cwd)
+    for words, here in allow.located(command, cwd):
+        found += shell.check(shlex.join(words), here)
+    return found
+
+
 def decide(event: Event) -> Decision:
     gh = event.tool in ("bash", "fetch") and enabled(for_path(resolve(".", event.cwd)), "gh")
     if event.tool == "bash":
-        return approve(strongest(shell.check(event.command, event.cwd) + (github.check(event.command) if gh else [])), event)
+        return approve(strongest(check_shell(event.command, event.cwd) + (github.check(event.command) if gh else [])), event)
     if event.tool == "fetch":
         return github.check_url(event.url) if gh else Decision()
     if event.tool in ("edit", "write"):

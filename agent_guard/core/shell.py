@@ -26,8 +26,51 @@ GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
 CHDIR = {"cd", "chdir", "set-location", "sl", "pushd", "push-location"}
 TOKEN = re.compile(r'"([^"]+)"|\'([^\']+)\'|([^\s"\'<>|;&(),]+)')
 SEGMENTS = re.compile(r";|&&|\|\||\n")
+PIPE = re.compile(r"\|")
+VARIABLE = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
+ASSIGNED = re.compile(r"^\s*(?:export\s+|set\s+|\$)?([A-Za-z_]\w*)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;|&]*)\s*$", re.I)
+DQUOTE_BAD = set("$`\r\n")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 LISTING = {"ls", "dir", "gci", "get-childitem", "test-path", "wc", "measure", "measure-object"}
+
+
+def quote_end(command: str, start: int) -> int | None:
+    if start > 0 and (command[start - 1] == "\\" or command[start - 1 : start + 1] == "$'"):
+        return None
+    end = command.find(command[start], start + 1)
+    if end < 0:
+        return None
+    inner = command[start + 1 : end]
+    if command[start] == '"' and (inner.endswith("\\") or any(ch in DQUOTE_BAD for ch in inner)):
+        return None
+    return end
+
+
+def masked(command: str) -> str | None:
+    out, i = [], 0
+    while i < len(command):
+        if command[i] in "'\"":
+            end = quote_end(command, i)
+            if end is None:
+                return None
+            out.append(command[i] + "x" * (end - i - 1) + command[end])
+            i = end + 1
+        else:
+            out.append(command[i])
+            i += 1
+    return "".join(out)
+
+
+def split_outside(pattern: re.Pattern, text: str) -> list[str]:
+    mask = masked(text)
+    if mask is None:
+        return pattern.split(text)
+    cuts = [0] + [p for m in pattern.finditer(mask) for p in (m.start(), m.end())] + [len(text)]
+    return [text[cuts[i]:cuts[i + 1]] for i in range(0, len(cuts), 2)]
+
+
+def pipes(segment: str) -> list[str]:
+    return split_outside(PIPE, segment)
 
 
 def tokens(text: str) -> list[str]:
@@ -135,7 +178,7 @@ def path_argument(args: list[str]) -> list[str]:
 
 
 def listing_only(segment: str) -> bool:
-    return all(command(stage)[0] in LISTING for stage in segment.split("|"))
+    return all(command(stage)[0] in LISTING for stage in pipes(segment))
 
 
 def is_code(path: str) -> bool:
@@ -158,7 +201,7 @@ class Configs(dict):
 def write_sets(segment: str, cwd: str) -> tuple[set[str], set[str]]:
     targets = {resolve(t, cwd) for t in REDIRECT.findall(segment) if t and t.strip("\"'").lower() not in NULL_TARGETS}
     creates = set(targets)
-    for stage in segment.split("|"):
+    for stage in pipes(segment):
         targets |= {resolve(t, cwd) for t in write_targets(stage)}
         creates |= set(created(stage, cwd))
     return targets, creates
@@ -210,7 +253,7 @@ def placed(creates: set[str], configs: Configs):
 
 
 def check_segment(segment: str, cwd: str):
-    if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in segment.split("|")):
+    if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in pipes(segment)):
         yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.")
     targets, creates = write_sets(segment, cwd)
     configs = Configs()
@@ -218,9 +261,20 @@ def check_segment(segment: str, cwd: str):
     yield from placed(creates, configs)
 
 
+def expand(segment: str, values: dict[str, str]) -> str:
+    return VARIABLE.sub(lambda m: values.get(m.group(1), m.group(0)), segment)
+
+
+def assigned(segment: str) -> dict[str, str]:
+    found = ASSIGNED.match(segment)
+    return {found.group(1): found.group(2).strip("\"'")} if found else {}
+
+
 def check(command_line: str, cwd: str):
-    decisions = []
-    for segment in SEGMENTS.split(command_line or ""):
+    decisions, values = [], {}
+    for segment in split_outside(SEGMENTS, command_line or ""):
+        segment = expand(segment, values)
+        values |= assigned(segment)
         decisions += check_segment(segment, cwd)
         name, args = command(segment)
         dirs = [a for a in operands(args) if a.lower() != "/d"]
