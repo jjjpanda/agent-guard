@@ -164,10 +164,14 @@ class GateTest(RepoCase):
         self.assertIn("gate --run-tests", (hooks / "pre-push").read_text())
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertIn("exit 0", (hooks / "pre-commit.local").read_text())
+        (hooks / "pre-commit").write_text("#!/bin/sh\nexit 3\n")
+        self.assertEqual(self.gate("--install-hooks")[0], 1)
+        self.assertIn("exit 0", (hooks / "pre-commit.local").read_text())
+        self.assertIn("exit 3", (hooks / "pre-commit").read_text())
 
     def test_install_hooks_reaches_nested_repos(self):
-        nested = self.repo / "sub"
-        nested.mkdir()
+        nested = self.repo / "sub" / "deep"
+        nested.mkdir(parents=True)
         subprocess.run(["git", "-C", str(nested), "init", "-q"], check=True)
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertIn("gate --staged", (nested / ".git" / "hooks" / "pre-commit").read_text())

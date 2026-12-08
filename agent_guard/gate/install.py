@@ -1,3 +1,4 @@
+import os
 import stat
 import sys
 from pathlib import Path
@@ -40,7 +41,23 @@ def body(name: str, flag: str) -> str:
 
 
 def nested(root: Path) -> list[Path]:
-    return [d for d in sorted(root.iterdir()) if d.is_dir() and (d / ".git").exists()]
+    found = []
+    for folder, dirs, files in os.walk(root):
+        if ".git" in dirs + files and Path(folder) != root:
+            found.append(Path(folder))
+        dirs[:] = [d for d in dirs if d != ".git"]
+    return sorted(found)
+
+
+def keep_existing(hook: Path, local: Path) -> bool:
+    if not hook.is_file() or MARK in hook.read_text(encoding="utf-8", errors="replace"):
+        return True
+    if local.exists():
+        print(f"agent-guard: {hook.name} and {local.name} both exist; merge them by hand, then rerun", file=sys.stderr)
+        return False
+    hook.replace(local)
+    print(f"agent-guard: kept existing {hook.name} as {local.name}; it runs first")
+    return True
 
 
 def install(root: Path) -> int:
@@ -57,12 +74,13 @@ def install_repo(root: Path) -> int:
     hooks = Path(out.strip())
     hooks = hooks if hooks.is_absolute() else root / hooks
     hooks.mkdir(parents=True, exist_ok=True)
+    failed = 0
     for name, flag in HOOKS.items():
         hook, local = hooks / name, hooks / f"{name}.local"
-        if hook.is_file() and MARK not in hook.read_text(encoding="utf-8", errors="replace"):
-            hook.replace(local)
-            print(f"agent-guard: kept existing {name} as {local.name}; it runs first")
+        if not keep_existing(hook, local):
+            failed = 1
+            continue
         hook.write_text(body(name, flag), encoding="utf-8", newline="\n")
         hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         print(f"agent-guard: installed {hook}")
-    return 0
+    return failed
