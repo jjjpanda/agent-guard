@@ -87,7 +87,7 @@ python -I -S -m unittest discover -s tests -t .
 ## Allowed commands
 
 - Commands agent-guard asks agents to run skip the permission prompt in both harnesses:
-  - `python [-I -S] <agent-guard>/guard.py gate [--changed | --staged]` and the Stop hook's verify command
+  - the Stop hook's verify command, `python -I -S <agent-guard>/guard.py gate --dirty <session> --changed --run-tests`
   - `<agent-guard>/strata/.venv/.../strata check|score ...`
 - Add your own in `.agents/guard.toml`, such as `allow = ["python scripts/check.py *", "cmake --build build"]`.
   - Script paths resolve from the folder that holds `.agents/`.

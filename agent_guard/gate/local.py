@@ -20,7 +20,7 @@ print(json.dumps(result))
 def run(name: str, root: Path, cfg: dict) -> tuple[list[str], list[str]]:
     if not Path(name).is_file():
         return [f"unknown plugin: {name}"], []
-    out = subprocess.run([sys.executable, "-c", RUNNER, name, str(root)], input=json.dumps(cfg, default=str),
+    out = subprocess.run([sys.executable, "-I", "-c", RUNNER, name, str(root)], input=json.dumps(cfg, default=str),
                          capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=root)
     try:
         result = json.loads(out.stdout.strip().splitlines()[-1])

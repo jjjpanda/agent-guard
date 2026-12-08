@@ -25,7 +25,7 @@ WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup"
 VALUE_FLAGS = {"-a", "-c", "-C", "-d", "-D", "-e", "-E", "-g", "-h", "-i", "-I", "-k", "-l", "-L", "-n", "-o", "-p", "-P",
                "-r", "-s", "-S", "-t", "-u", "-U"}
 DURATION = re.compile(r"^[\d.]+[smhd]?$")
-GATE_FORMS = ([], ["--changed"], ["--staged"], ["--dirty", "*", "--changed", "--run-tests"])
+VERIFY = ["gate", "--dirty", "*", "--changed", "--run-tests"]
 
 
 def quote_end(command: str, start: int) -> int | None:
@@ -102,7 +102,7 @@ def builtin_patterns() -> list[list[str]]:
     guard = (GUARD_ROOT / "guard.py").as_posix()
     strata = STRATA.as_posix()
     prefixes = (["python*", "-I", "-S", guard], ["python*", guard], [exe, "-I", "-S", guard], [exe, guard])
-    raw = [p + ["gate"] + form for p in prefixes for form in GATE_FORMS] + [[strata, "check", "*"], [strata, "score", "*"]]
+    raw = [p + VERIFY for p in prefixes] + [[strata, "check", "*"], [strata, "score", "*"]]
     return [normalize(parts, base) for parts in raw]
 
 

@@ -32,6 +32,7 @@ TOOLS = (
     Tool("gofmt", frozenset({".go"}), (("gofmt", "-l"),), ("go.mod",), output_fails=True),
     Tool("rustfmt", frozenset({".rs"}), (("rustfmt", "--check"),), ("Cargo.toml",)),
 )
+NODE_TOOLS = {"eslint", "prettier"}
 PACING = (
     "Tests should not take longer than the edit. For heavy work (backtests, big data), own the feature: "
     "run a fast subset here, run the slow suite in the background, and pace the edit, test, edit loop; "
@@ -49,7 +50,8 @@ def has_marker(root: Path, marker: str) -> bool:
 
 
 def executable(root: Path, name: str) -> str | None:
-    return shutil.which(name, path=str(root / "node_modules" / ".bin")) or shutil.which(name)
+    local = shutil.which(name, path=str(root / "node_modules" / ".bin")) if name in NODE_TOOLS else None
+    return local or shutil.which(name)
 
 
 def run_tools(root: Path, rels: list[str]) -> tuple[list[str], list[str]]:

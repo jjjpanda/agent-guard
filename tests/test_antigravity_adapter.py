@@ -88,7 +88,7 @@ class AdapterTest(RepoCase):
         self.assertEqual(out["decision"], "force_ask")
 
     def test_runners_force_ask_unless_allow_listed(self):
-        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --changed'
+        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --dirty s1 --changed --run-tests'
         self.assertEqual(antigravity.handle(self.pre("run_command", {"CommandLine": gate}))["decision"], "allow")
         for command in ("python other.py", "node a.js"):
             self.assertEqual(antigravity.handle(self.pre("run_command", {"CommandLine": command}))["decision"], "force_ask", command)

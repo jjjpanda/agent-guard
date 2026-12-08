@@ -332,7 +332,7 @@ class GuardTest(RepoCase):
         self.write(".agents/guard.toml", 'allow = ["python tools/check.py *"]\n')
         cwd = str(self.repo)
         bash = lambda command: decide(Event("bash", command=command, cwd=cwd)).action
-        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --changed'
+        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --dirty s1 --changed --run-tests'
         self.assertEqual(bash("python tools/check.py --fast"), "approve")
         self.assertEqual(bash(f'echo "a; b | c" | python {self.repo.as_posix()}/tools/check.py -'), "approve")
         self.assertEqual(bash(gate), "approve")
@@ -389,9 +389,10 @@ class GuardTest(RepoCase):
         cwd = str(self.repo)
         gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate'
         for command in (f"printf -v PATH '%s' /c/x; {gate}", f"printf hi | {gate}", f"{gate} --repo . --run-tests",
-                        f"{gate} --run-tests", f"{gate} --repo ../other", f'{gate} --dirty "s1" --changed --run-tests --repo .'):
+                        f"{gate} --run-tests", f"{gate} --repo ../other", f'{gate} --dirty "s1" --changed --run-tests --repo .',
+                        gate, f"{gate} --changed", f"{gate} --staged", f"echo hi | {gate}"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
-        for command in (gate, f"{gate} --changed", f"{gate} --staged", f"echo hi | {gate}"):
+        for command in (f'{gate} --dirty "s1" --changed --run-tests', f'echo hi | {gate} --dirty s1 --changed --run-tests'):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "approve", command)
 
     def test_allow_list_approves_builtin_verify_and_strata(self):

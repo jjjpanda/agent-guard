@@ -32,7 +32,7 @@ class AdapterTest(RepoCase):
             out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command},
                                      "permission_mode": "auto"}))
             self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, command)
-        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --changed'
+        gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --dirty s1 --changed --run-tests'
         out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": gate},
                                  "permission_mode": "auto"}))
         self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), "allow")

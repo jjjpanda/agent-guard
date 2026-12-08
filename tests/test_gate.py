@@ -238,6 +238,19 @@ class GateTest(RepoCase):
         self.assertIn("site 0", out)
         self.assertNotIn(f"pid {os.getpid()} ", out)
 
+    def test_local_plugin_ignores_repo_modules(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/local.py"]\n')
+        self.write("tools/local.py", "def check(root, cfg):\n    return ['plugin ran'], []\n")
+        self.write("json.py", "raise SystemExit('hijacked')\n")
+        out = self.gate("--changed")[1]
+        self.assertIn("plugin ran", out)
+        self.assertNotIn("hijacked", out)
+
+    def test_repo_bin_only_for_node_tools(self):
+        with mock.patch("shutil.which", side_effect=lambda name, path=None: f"{path or 'sys'}/{name}"):
+            self.assertEqual(tools.executable(self.repo, "eslint"), f"{self.repo / 'node_modules' / '.bin'}/eslint")
+            self.assertEqual(tools.executable(self.repo, "ruff"), "sys/ruff")
+
     def test_crashing_plugin_fails_gate(self):
         self.write(".agents/guard.toml", 'plugins = ["tools/boom.py"]\n')
         self.write("tools/boom.py", "def check(root, cfg):\n    raise RuntimeError('boom')\n")
