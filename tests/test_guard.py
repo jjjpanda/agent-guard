@@ -28,6 +28,16 @@ class GuardTest(RepoCase):
         self.write("a.py", "x = 1\n")
         self.assertEqual(self.edit("a.py", "x = 1", "x = 2  # why").action, "deny")
 
+    def test_edit_limits_checked_on_the_spot(self):
+        self.write(".agents/guard.toml", 'max_file_lines = 3\nmax_block_lines = 2\ndisable = ["seed_tests"]\n')
+        self.write("a.py", "x = 1\nbreakpoint()\n")
+        self.assertEqual(self.edit("a.py", "x = 1", "x = 2").action, "allow")
+        self.assertEqual(self.edit("a.py", "x = 1", "x = 1\nbreakpoint()").action, "deny")
+        self.assertEqual(self.edit("a.py", "x = 1", "x = 1\ny = 2\nz = 3").action, "deny")
+        self.assertEqual(self.write_event("tests/test_a.py", "a = 1\nb = 2\nc = 3\nd = 4\n").action, "allow")
+        self.write(".agents/guard.toml", 'max_file_lines = 3\ndisable = ["ratchet", "length"]\n')
+        self.assertEqual(self.edit("a.py", "x = 1", "x = 1\nbreakpoint()\ny = 2").action, "allow")
+
     def test_legacy_comment_outside_region_allowed(self):
         self.write("a.py", "# legacy\nx = 1\ny = 2\n")
         self.assertEqual(self.edit("a.py", "y = 2", "y = 3").action, "allow")

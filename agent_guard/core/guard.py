@@ -5,8 +5,8 @@ import shlex
 import subprocess
 
 from .. import scanners
-from . import allow, complexity, github, leak, seed, shell
-from .config import PLACEMENT, enabled, for_path, matches, misplaced, resolve, sealed_below
+from . import allow, complexity, github, leak, ratchet, seed, shell
+from .config import PLACEMENT, enabled, for_path, matches, misplaced, relative, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
 
@@ -76,6 +76,18 @@ def check_complexity(path: str, before: str, after: str, cfg: dict) -> Decision:
     return Decision("deny", f"agent-guard: this edit makes {path} too complex ({shown}). Split the function.")
 
 
+def check_limits(path: str, before: str, after: str, lines: set[int], cfg: dict) -> Decision:
+    if scanners.scanner(path) is None:
+        return Decision()
+    rel = relative(path, cfg["root"]) or os.path.basename(path)
+    errors = ratchet.ratchet(rel, after, lines) if enabled(cfg, "ratchet") else []
+    if enabled(cfg, "length"):
+        errors += ratchet.length(rel, after, lines, cfg, len(before.splitlines()))
+    if not errors:
+        return Decision()
+    return Decision("deny", f"agent-guard: this edit breaks repo limits ({'; '.join(errors[:5])}).")
+
+
 def check_leaks(path: str, after: str, lines: set[int], cfg: dict, event: Event) -> Decision:
     if cfg["root"] is None:
         return Decision()
@@ -104,6 +116,7 @@ def check_file(event: Event) -> Decision:
         checks.append(check_comments(path, after, lines))
     if enabled(cfg, "complexity"):
         checks.append(check_complexity(path, before, after, cfg))
+    checks.append(check_limits(path, before, after, lines, cfg))
     if enabled(cfg, "leak"):
         checks.append(check_leaks(path, after, lines, cfg, event))
     return strongest(checks)
