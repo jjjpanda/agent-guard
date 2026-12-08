@@ -1,6 +1,6 @@
 import re
 
-from .lexer import Span, brace_blocks, find_end, scan
+from .lexer import Span, brace_blocks, brace_scores, find_end, scan
 
 EXTENSIONS = {
     ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".ino",
@@ -10,6 +10,8 @@ EXTENSIONS = {
 }
 CPP_RAW = re.compile(r'(?:u8|[uUL])?R"([^()\\\s]{0,16})\(')
 RUST_RAW = re.compile(r'b?r(#*)"')
+BRANCH = re.compile(r"\b(?:if|for|foreach|while|case|catch|when|guard)\b|&&|\|\|")
+CONTROL = re.compile(r"(?:if|else|for|foreach|while|do|switch|try|catch|finally|loop|match|select|when|guard|defer|unsafe)\b")
 CHAR = re.compile(r"'(?:\\.[^'\n]{0,10}|[^\\'\n])'")
 STRINGS = (('"', '"', "\\", True),)
 DART_STRINGS = (("'''", "'''", "\\", False), ("'", "'", "\\", True), *STRINGS)
@@ -79,3 +81,7 @@ def spans(text: str, ext: str) -> list[Span]:
 
 def long_blocks(text: str, ext: str, limit: int) -> list[tuple[int, int]]:
     return brace_blocks(text, spans(text, ext), limit)
+
+
+def complexity(text: str, ext: str) -> list[tuple[str, int, int, int, int]]:
+    return brace_scores(text, spans(text, ext), BRANCH, CONTROL)

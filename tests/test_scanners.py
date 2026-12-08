@@ -136,7 +136,25 @@ class ComplexityTest(unittest.TestCase):
 
     def test_unparsed_or_unsupported(self):
         self.assertIsNone(scanners.complexity("a.py", "def f(:\n"))
-        self.assertEqual(scanners.complexity("a.js", "function f() { if (a) {} }"), [])
+        self.assertEqual(scanners.complexity("a.yaml", "a: 1\n"), [])
+
+    def test_brace_languages(self):
+        c = ("int f(int a) {\n  if (a) {\n    for (;;) {\n      if (a && b) { x; }\n    }\n  } else if (b) {\n    y;\n  }\n"
+             "  return 0;\n}\nint g(void) { return 1; }\n")
+        self.assertEqual(scanners.complexity("a.c", c), [("f", 1, 10, 6, 3), ("g", 11, 11, 1, 0)])
+        go = "func (s *S) Run(x int) error {\n\tif x > 0 {\n\t\tfor i := 0; i < x; i++ {\n\t\t}\n\t}\n\treturn nil\n}\n"
+        self.assertEqual(scanners.complexity("a.go", go), [("Run", 1, 7, 3, 2)])
+        ts = ("export class A {\n  run(a: number): void {\n    if (a) { const o = { k: 1 }; }\n"
+              "    switch (a) { case 1: break; case 2: break; }\n  }\n}\nconst f = (x) => {\n  return x ?? 1;\n};\n"
+              "if (top) {\n  go();\n}\n")
+        self.assertEqual(scanners.complexity("a.ts", ts), [("run", 2, 5, 4, 1), ("f", 7, 9, 2, 0)])
+
+    def test_shell_languages(self):
+        sh = ("f() {\n  if [ \"$a\" ]; then\n    for x in 1 2; do\n      echo $x\n    done\n  elif true; then :\n  fi\n}\n"
+              "function g {\n  a && b\n}\n")
+        self.assertEqual(scanners.complexity("a.sh", sh), [("f", 1, 8, 4, 2), ("g", 9, 11, 2, 0)])
+        ps = "function Get-X($a) {\n  if ($a -and $b) {\n    foreach ($x in $a) { $x }\n  } elseif ($b) { 1 }\n}\n"
+        self.assertEqual(scanners.complexity("a.ps1", ps), [("Get-X", 1, 5, 5, 2)])
 
     def test_byte_order_mark(self):
         self.assertEqual(scanners.complexity("a.py", "\ufeffdef f():\n    pass\n"), [("f", 1, 2, 1, 0)])
