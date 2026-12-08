@@ -34,14 +34,21 @@ def plugin(name: str, root: Path, cfg: dict) -> tuple[list[str], list[str]]:
         return [f"unknown plugin: {name}"], []
 
 
-def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
-    errors, warnings = [], []
-    changed = files.collect(root, mode)
-    regexes = leak.patterns(cfg, leak.identity(root))
+def file_errors(root: Path, changed: dict, cfg: dict, staged: bool) -> list[str]:
+    errors, regexes = [], leak.patterns(cfg, leak.identity(root))
     for rel, lines in sorted(changed.items()):
-        text = files.content(root, rel, mode == "staged")
+        text = files.content(root, rel, staged)
         if text is not None:
-            errors += checks.run(rel, text, lines, cfg, regexes)
+            errors += checks.run(rel, text, lines, cfg, regexes, files.head_lines(root, rel) if lines else 0)
+    return errors
+
+
+def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
+    try:
+        changed = files.collect(root, mode)
+    except files.GitError as error:
+        return [str(error)], []
+    errors, warnings = file_errors(root, changed, cfg, mode == "staged"), []
     if enabled(cfg, "tools"):
         found, warned = tools.run_tools(root, [r for r, lines in changed.items() if lines is None or lines])
         errors, warnings = errors + found, warnings + warned

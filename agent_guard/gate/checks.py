@@ -40,12 +40,12 @@ def ratchet(rel: str, text: str, lines) -> list[str]:
     return [f"{rel}:{k}: debug leftover or TODO marker" for k, line in enumerate(code, 1) if picked(lines, k) and DEBUG.search(line)]
 
 
-def length(rel: str, text: str, lines, cfg: dict) -> list[str]:
+def length(rel: str, text: str, lines, cfg: dict, before: int = 0) -> list[str]:
     if is_test(rel) or (lines is not None and not lines):
         return []
     errors = []
     total, max_file, max_block = len(text.splitlines()), cfg["max_file_lines"], cfg["max_block_lines"]
-    if lines is None and total > max_file:
+    if total > max_file and (lines is None or total > before):
         errors.append(f"{rel}: {total} lines (max {max_file})")
     errors += [
         f"{rel}:{start}: block is {size} lines (max {max_block})"
@@ -68,7 +68,7 @@ def leaks(rel: str, text: str, lines, regexes) -> list[str]:
     return errors
 
 
-def run(rel: str, text: str, lines, cfg: dict, regexes) -> list[str]:
+def run(rel: str, text: str, lines, cfg: dict, regexes, before: int = 0) -> list[str]:
     errors = []
     if scanners.scanner(rel):
         if enabled(cfg, "comments"):
@@ -76,7 +76,7 @@ def run(rel: str, text: str, lines, cfg: dict, regexes) -> list[str]:
         if enabled(cfg, "ratchet"):
             errors += ratchet(rel, text, lines)
         if enabled(cfg, "length"):
-            errors += length(rel, text, lines, cfg)
+            errors += length(rel, text, lines, cfg, before)
         if enabled(cfg, "complexity"):
             errors += complex_blocks(rel, text, lines, cfg)
     if enabled(cfg, "leak"):

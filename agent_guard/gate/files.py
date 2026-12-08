@@ -40,21 +40,36 @@ def parse_diff(diff: str) -> dict[str, set[int] | None]:
     return files
 
 
-def listed(out: str | None) -> list[str]:
-    return [line for line in (out or "").splitlines() if line]
+class GitError(Exception):
+    pass
+
+
+def required(root, *args) -> str:
+    out = git(root, *args)
+    if out is None:
+        raise GitError(f"git {' '.join(args[:2])} failed in {root}; no files were checked")
+    return out
+
+
+def listed(out: str) -> list[str]:
+    return [line for line in out.splitlines() if line]
 
 
 def collect(root: Path, mode: str) -> dict[str, set[int] | None]:
-    untracked = {p: None for p in listed(git(root, "ls-files", "--others", "--exclude-standard"))}
+    untracked = {p: None for p in listed(required(root, "ls-files", "--others", "--exclude-standard"))}
     has_head = git(root, "rev-parse", "--verify", "-q", "HEAD") is not None
     diff_args = ["diff", "-U0", "--no-color", "--no-ext-diff", "--diff-filter=ACMR"]
     if mode == "staged":
-        found = parse_diff(git(root, *diff_args, "--cached") or "")
+        found = parse_diff(required(root, *diff_args, "--cached"))
     elif mode == "changed" and has_head:
-        found = {**parse_diff(git(root, *diff_args, "HEAD") or ""), **untracked}
+        found = {**parse_diff(required(root, *diff_args, "HEAD")), **untracked}
     else:
-        found = {**{p: None for p in listed(git(root, "ls-files"))}, **untracked}
+        found = {**{p: None for p in listed(required(root, "ls-files"))}, **untracked}
     return {p: lines for p, lines in found.items() if mode == "staged" or (root / p).is_file()}
+
+
+def head_lines(root: Path, rel: str) -> int:
+    return len((git(root, "show", f"HEAD:{rel}") or "").splitlines())
 
 
 def content(root: Path, rel: str, staged: bool) -> str | None:

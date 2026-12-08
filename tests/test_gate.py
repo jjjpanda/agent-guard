@@ -66,6 +66,18 @@ class GateTest(RepoCase):
             self.assertEqual(code, 1, args)
             self.assertIn("a.py:1: block is 4 lines", out)
             self.assertNotIn("a.py: 7 lines", out)
+        self.write("a.py", legacy + "y = 1\n")
+        self.git("add", "a.py")
+        for args in (("--changed",), ("--staged",)):
+            self.assertIn("a.py: 8 lines (max 3)", self.gate(*args)[1], args)
+
+    def test_failed_git_diff_fails_the_gate(self):
+        self.write("a.py", "x = 1\n")
+        self.commit()
+        with mock.patch.object(files, "git", side_effect=lambda root, *args: None if args[0] == "diff" else "HEAD"):
+            code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("no files were checked", out)
 
     def test_complexity_ratchet_forces_split_on_touch(self):
         self.write(".agents/guard.toml", "max_complexity = 2\nmax_nesting = 1\n")
