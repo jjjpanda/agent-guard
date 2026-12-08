@@ -1,0 +1,31 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch|mcp__.*)$",
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py codex", "timeout": 15}]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^apply_patch$",
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py codex", "timeout": 15}]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py codex", "timeout": 10}]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py codex", "timeout": 10}]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py codex", "timeout": 30}]
+      }
+    ]
+  }
+}

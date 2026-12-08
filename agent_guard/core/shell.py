@@ -14,6 +14,7 @@ PATH_FLAGS = {"-path", "-filepath", "-literalpath", "-lp", "-pspath"}
 VALUE_FLAGS = {"-value", "-inputobject", "-encoding", "-width", "-stream", "-filter", "-include", "-exclude"}
 DOTNET_WRITER = re.compile(r"\b(?:writealltext|appendalltext|writealllines|appendalllines|writeallbytes)\b", re.I)
 IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compile(r"^-[A-Za-z]*i")}
+SCRIPT_FLAG = re.compile(r"^(?:-[A-Za-z]*[eEf]|--expression|--file)$")
 REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?<![-=<])\d?>[>|]?(?!&)\s*(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
 MUTATORS = {"new-item", "copy-item", "move-item", "rename-item", "remove-item", "cp", "mv", "rm", "rmdir", "del", "erase",
@@ -111,13 +112,25 @@ def write_targets(stage: str) -> list[str]:
     return named_targets(name, args, stage)
 
 
+def edited_in_place(args: list[str]) -> list[str]:
+    files, skip, scripted = [], False, False
+    for arg in args:
+        if skip:
+            skip = False
+        elif SCRIPT_FLAG.match(arg) or arg.startswith(("--expression=", "--file=")):
+            skip, scripted = "=" not in arg, True
+        elif not arg.startswith("-"):
+            files.append(arg)
+    return files if scripted else files[1:]
+
+
 def named_targets(name: str, args: list[str], stage: str) -> list[str]:
     if name in COPIERS:
         return [t for t in copy_paths(args)[1:] if t is not None]
     if name in WRITERS or name in MUTATORS or DOTNET_WRITER.search(stage):
         return args
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
-        return args
+        return edited_in_place(args)
     if name == "git" and args[:1] and args[0].lower() in GIT_MUTATORS:
         return args[1:]
     return []
@@ -158,7 +171,7 @@ def copied(args: list[str], cwd: str) -> list[str]:
 def written(name: str, args: list[str], stage: str) -> list[str]:
     files = operands(args)
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
-        return files[-1:]
+        return edited_in_place(args)
     if name in WRITERS and name not in TEE:
         return path_argument(args)
     if name in WRITERS or name in CREATORS or DOTNET_WRITER.search(stage):

@@ -92,8 +92,13 @@ class AdapterTest(RepoCase):
             out = claude.handle(pre({"tool_name": name, "cwd": str(self.repo), "tool_input": data}))
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny", name)
 
-    def test_unknown_tool_ignored(self):
-        self.assertEqual(claude.handle(pre({"tool_name": "WebSearch", "tool_input": {}})), {})
+    def test_unknown_tool_asks_unless_allowed(self):
+        self.write(".agents/guard.toml", 'allow_tools = ["mcp__safe__*"]\n')
+        verdict = {}
+        for name in ("mcp__safe__read", "mcp__other__write"):
+            out = claude.handle(pre({"tool_name": name, "cwd": str(self.repo), "tool_input": {}}))
+            verdict[name] = out["hookSpecificOutput"]["permissionDecision"]
+        self.assertEqual(verdict, {"mcp__safe__read": "allow", "mcp__other__write": "ask"})
 
     def test_webfetch_github_denied(self):
         cases = (("https://github.com/o/r/pull/1", "deny"), ("https://user@github.com/a", "deny"),
@@ -151,7 +156,7 @@ class WiringTest(unittest.TestCase):
     def test_sample_hooks(self):
         spec = json.loads(SAMPLE.read_text(encoding="utf-8"))["hooks"]
         self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
-        self.assertEqual(set(spec["PreToolUse"][0]["matcher"].split("|")), set(claude.TOOLS))
+        self.assertEqual(set(spec["PreToolUse"][0]["matcher"].split("|")), set(claude.TOOLS) | {"mcp__.*"})
         edits = {name for name, kind in claude.TOOLS.items() if kind in ("edit", "write")}
         self.assertEqual(set(spec["PostToolUse"][0]["matcher"].split("|")), edits)
 

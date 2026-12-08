@@ -6,6 +6,7 @@ RANK = {"allow": 0, "ask": 1, "force_ask": 2, "deny": 3}
 @dataclass
 class Event:
     tool: str
+    name: str = ""
     path: str = ""
     edits: list[dict] = field(default_factory=list)
     parallel: bool = False

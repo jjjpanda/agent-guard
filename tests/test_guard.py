@@ -7,6 +7,7 @@ from unittest import mock
 from agent_guard.core import allow, github, leak, loop, prose
 from agent_guard.core.config import DEFAULTS, GUARD_ROOT, draft, load, state_dir
 from agent_guard.core.event import Event
+from agent_guard.core.rules import HOME_FILES
 from agent_guard.core.guard import decide, simulate
 
 from .helpers import IDENTITY, RepoCase
@@ -315,6 +316,29 @@ class GuardTest(RepoCase):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
         self.assertEqual(decide(Event("bash", command="cp x.txt CLAUDE.md", cwd=cwd)).action, "force_ask")
 
+    def test_allow_and_deny_rules(self):
+        self.write(".agents/guard.toml", 'allow = ["git status *", "echo *"]\ndeny = ["cat /dev/null *"]\n')
+        cwd = str(self.repo)
+        cases = {"git status -s": "approve", "echo hi && git status": "approve", "echo hi && rm x": "allow",
+                 "echo $(rm x)": "allow", "echo x > CLAUDE.md": "force_ask", "cat /dev/null > a.txt": "deny",
+                 "git status; cat /dev/null": "deny"}
+        found = {c: decide(Event("bash", command=c, cwd=cwd)).action for c in cases}
+        self.assertEqual(found, cases)
+
+    def test_global_config_applies_outside_home_chain(self):
+        home = self.repo.parent / "home"
+        self.write("../home/.agents/guard.toml", 'deny = ["shred *"]\n')
+        with mock.patch("pathlib.Path.home", return_value=home):
+            self.assertEqual(decide(Event("bash", command="shred x", cwd=str(self.repo))).action, "deny")
+
+    def test_in_place_script_is_not_a_target(self):
+        cwd = str(self.repo)
+        for command in ("sed -i 's/x/y/ CLAUDE.md' notes.txt", "sed --in-place --expression='s/CLAUDE.md/x/' notes.txt",
+                        "sed -i -e 's/a/b/' -e 's/CLAUDE.md/c/' notes.txt"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+        for command in ("sed -i 's/a/b/' CLAUDE.md", "sed -n -i -f x.sed CLAUDE.md", "perl -i.bak -pe 's/a/b/' CLAUDE.md"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
+
     def test_guard_config_files_protected(self):
         self.write(".agents/guard.toml", 'leak_patterns_file = "leaks.txt"\n')
         for rel in ("leaks.txt", "plugins/x/hooks/hooks.json"):
@@ -331,13 +355,14 @@ class GuardTest(RepoCase):
             self.assertEqual(self.write_event(rel, "x\n").action, "allow", rel)
 
     def test_home_claude_files_protected(self):
-        home = os.path.expanduser("~")
+        home = str(HOME_FILES[0].parent)
         for path in (".claude.json", ".claude/scripts/conso-beep/beep.py"):
             event = Event("write", path=os.path.join(home, path), content="x\n", cwd=str(self.repo))
             self.assertEqual(decide(event).action, "force_ask", path)
-        for var in ("$HOME", "${HOME}", "%USERPROFILE%", "$env:USERPROFILE"):
-            command = f"echo x > {var}/.claude.json"
-            self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "force_ask", command)
+        with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
+            for var in ("$HOME", "${HOME}", "%USERPROFILE%", "$env:USERPROFILE"):
+                command = f"echo x > {var}/.claude.json"
+                self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "force_ask", command)
 
     def test_parallel_edits_apply_to_original(self):
         path = self.write("a.py", "a = 1\nb = 2\nb = 2\n")

@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from agent_guard.core import config
 from agent_guard.gate.install import ensure_global
 
 IDENTITY = {"home": "/home/zed-tester", "user": "zed-tester", "email": "zed@example.invalid"}
@@ -12,13 +13,18 @@ IDENTITY = {"home": "/home/zed-tester", "user": "zed-tester", "email": "zed@exam
 
 class RepoCase(unittest.TestCase):
     def setUp(self):
+        real_home, bases = Path.home(), config.bases
+        patcher = mock.patch.object(config, "bases", lambda root: [b for b in bases(root) if b != real_home])
+        patcher.start()
+        self.addCleanup(patcher.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name) / "repo"
         self.repo.mkdir()
         self.state = Path(temp.name) / "agent-guard"
         self.gitconfig = Path(temp.name) / "gitconfig"
-        patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.gitconfig), "TMPDIR": temp.name})
+        patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.gitconfig), "TMPDIR": temp.name,
+                                             "HOME": temp.name, "USERPROFILE": temp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
         ensure_global()

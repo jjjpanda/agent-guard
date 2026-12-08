@@ -76,13 +76,13 @@ def check_complexity(path: str, before: str, after: str, cfg: dict) -> Decision:
 
 
 def check_limits(path: str, before: str, after: str, lines: set[int], cfg: dict) -> Decision:
-    if scanners.scanner(path) is None or cfg["root"] is None or ignored(path, cfg["root"]):
+    if scanners.scanner(path) is None or cfg["root"] is None:
         return Decision()
     rel = relative(path, cfg["root"]) or os.path.basename(path)
     errors = ratchet.ratchet(rel, after, lines) if enabled(cfg, "ratchet") else []
     if enabled(cfg, "length"):
         errors += ratchet.length(rel, after, lines, cfg, len(before.splitlines()))
-    if not errors:
+    if not errors or ignored(path, cfg["root"]):
         return Decision()
     return Decision("deny", f"agent-guard: this edit breaks repo limits ({'; '.join(errors[:5])}).")
 
@@ -141,6 +141,8 @@ def approve(decision: Decision, event: Event) -> Decision:
         return Decision("ask", reason, decision.warnings)
     if enabled(for_path(resolve(".", event.cwd)), "allow") and allow.approved(event.command, event.session_id):
         return Decision("approve", decision.reason, decision.warnings)
+    if allow.allowed(event.command, event.cwd):
+        return Decision("approve", decision.reason, decision.warnings)
     if reason := allow.runner_reason(event.command, event.cwd):
         return Decision("ask", reason, decision.warnings)
     return decision
@@ -154,10 +156,26 @@ def check_shell(command: str, cwd: str) -> list[Decision]:
     return found
 
 
+def check_tool(event: Event) -> Decision:
+    if not enabled(for_path(resolve(".", event.cwd)), "allow_tools"):
+        return Decision()
+    if allow.tool_allowed(event.name, event.cwd):
+        return Decision("approve")
+    return Decision("ask", f"agent-guard: {event.name} is not in allow_tools in .agents/guard.toml; confirm before running.")
+
+
+def denied(command: str, cwd: str) -> list[Decision]:
+    reason = allow.deny_reason(command, cwd)
+    return [Decision("deny", reason)] if reason else []
+
+
 def decide(event: Event) -> Decision:
     gh = event.tool in ("bash", "fetch") and enabled(for_path(resolve(".", event.cwd)), "gh")
     if event.tool == "bash":
-        return approve(strongest(check_shell(event.command, event.cwd) + (github.check(event.command) if gh else [])), event)
+        found = check_shell(event.command, event.cwd) + denied(event.command, event.cwd)
+        return approve(strongest(found + (github.check(event.command) if gh else [])), event)
+    if event.tool == "tool":
+        return check_tool(event)
     if event.tool == "fetch":
         return github.check_url(event.url) if gh else Decision()
     if event.tool in ("edit", "write"):

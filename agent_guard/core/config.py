@@ -18,6 +18,9 @@ DEFAULTS = {
     "protected": [],
     "firewall": [],
     "ask": [],
+    "allow": [],
+    "deny": [],
+    "allow_tools": [],
     "leak_patterns": [],
     "leak_patterns_file": "",
     "test_command": "",
@@ -32,7 +35,7 @@ DEFAULTS = {
     "max_nesting": 4,
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
 }
-MERGED = ("protected", "firewall", "ask")
+MERGED = ("protected", "firewall", "ask", "allow", "deny", "allow_tools")
 OUTSIDE = "outside:"
 PLACEMENT = "agent-guard: {path} is outside the folders .agents/guard.toml allows for this file type (placement)."
 
@@ -86,9 +89,18 @@ def merge(cfg: dict, data: dict, base: Path) -> None:
     data["inherited"] = [key for key in MERGED if cfg[key]]
 
 
+def bases(root: Path | None) -> list[Path]:
+    home, chain = Path.home(), []
+    for folder in (root, *root.parents) if root else ():
+        if folder == home:
+            break
+        chain.append(folder)
+    return [home, *reversed(chain)]
+
+
 def load(root: Path | None) -> dict:
     cfg = dict(DEFAULTS, root=root)
-    for base in reversed((root, *root.parents) if root else ()):
+    for base in bases(root):
         if not (base / CONFIG).is_file():
             continue
         data = tomllib.loads((base / CONFIG).read_text(encoding="utf-8"))

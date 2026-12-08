@@ -199,21 +199,41 @@ def matches_ask(words: list[str], rule: list[str], cwd: str) -> bool:
     return any(ask_fits(w, rule, cwd) for w in (words, [t.replace("\\", "") for t in words]))
 
 
-def asking(command: str, cwd: str) -> dict | None:
+def asking(command: str, cwd: str, key: str = "ask") -> dict | None:
     cfg = for_path(resolve(".", cwd))
-    return cfg if command and enabled(cfg, "ask") else None
+    return cfg if command and enabled(cfg, key) else None
 
 
-def asked(words: list[str], cwd: str) -> bool:
-    if (cfg := asking(" ".join(words), cwd)) is None:
+def ruled(words: list[str], cwd: str, key: str) -> bool:
+    if (cfg := asking(" ".join(words), cwd, key)) is None:
         return False
-    return any(matches_ask(words, normal(p, str(base)), cwd) for base, p in cfg["ask"])
+    return any(matches_ask(words, normal(p, str(base)), cwd) for base, p in cfg[key])
+
+
+def rule_hits(command: str, cwd: str, key: str) -> list[bool]:
+    return [ruled(words, here, key) for words, here in located(command, cwd)]
 
 
 def rule_reason(command: str, cwd: str) -> str:
-    if any(asked(words, here) for words, here in located(command, cwd)):
+    if any(rule_hits(command, cwd, "ask")):
         return "agent-guard: command matches ask rule in .agents/guard.toml; confirm before running."
     return ""
+
+
+def deny_reason(command: str, cwd: str) -> str:
+    if any(rule_hits(command, cwd, "deny")):
+        return "agent-guard: command matches deny rule in .agents/guard.toml."
+    return ""
+
+
+def allowed(command: str, cwd: str) -> bool:
+    hits = rule_hits(command, cwd, "allow")
+    return bool(hits) and all(hits)
+
+
+def tool_allowed(name: str, cwd: str) -> bool:
+    cfg = for_path(resolve(".", cwd))
+    return any(fnmatch.fnmatchcase(name, p) for _, p in cfg["allow_tools"])
 
 
 def runner(command: str, cwd: str) -> str:
