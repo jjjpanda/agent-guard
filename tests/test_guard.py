@@ -246,6 +246,11 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("read", path="data", patterns=["*.py"], cwd=cwd)).action, "ask")
         self.assertEqual(decide(Event("read", path="other", cwd=cwd)).action, "allow")
         self.assertEqual(decide(Event("read", path="data/sealed/x", cwd=cwd)).action, "deny")
+        self.write(".agents/guard.toml", 'firewall = ["**/secret", "data/*.csv"]\n')
+        self.assertEqual(decide(Event("read", path="other", cwd=cwd)).action, "ask")
+        self.assertEqual(decide(Event("read", path="data", cwd=cwd)).action, "ask")
+        self.write(".agents/guard.toml", 'firewall = ["data/*.csv"]\n')
+        self.assertEqual(decide(Event("read", path="other", cwd=cwd)).action, "allow")
 
     def test_symlink_cannot_bypass_firewall(self):
         self.write(".agents/guard.toml", 'firewall = ["data/sealed"]\n')

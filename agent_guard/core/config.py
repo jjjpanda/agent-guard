@@ -12,6 +12,7 @@ PREFS = GUARD_ROOT / "prose.json"
 ENTRY = (GUARD_ROOT / "guard.py").as_posix()
 HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
+GLOB = re.compile(r"[*?\[]")
 DEFAULTS = {
     "disable": [],
     "protected": [],
@@ -112,7 +113,15 @@ def relative(path: str, root: Path | None) -> str | None:
 
 def sealed_below(path: str, patterns: list[tuple[Path, str]]) -> list[str]:
     found = (os.path.normpath(os.path.join(base, pattern.strip("/\\"))) for base, pattern in patterns)
-    return [entry for entry in found if under(entry, path)]
+    return [entry for entry in found if reaches(path, entry)]
+
+
+def reaches(path: str, entry: str) -> bool:
+    glob = GLOB.search(entry)
+    if glob is None:
+        return under(entry, path)
+    fixed = os.path.dirname(entry[:glob.start()])
+    return under(fixed, path) or under(path, fixed)
 
 
 def matches(path: str, patterns: list[tuple[Path, str]]) -> bool:
