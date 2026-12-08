@@ -10,7 +10,7 @@ from .shell import ASSIGNMENT, tokens
 
 DQUOTE_BAD = set("$`\r\n")
 NON_ASCII = re.compile(r"[^\x20-\x7e\t\n]")
-UNSAFE = re.compile(r"[^A-Za-z0-9_ \t\n.,/:=@+'\";&|-]|(?<!&)&(?!&)|[^\s;&|]([\"'])x*\1|([\"'])x*\2[^\s;&|]")
+UNSAFE = re.compile(r"[^A-Za-z0-9_ \t\n./:=@+'\";&|-]|(?<!&)&(?!&)|[^\s;&|]([\"'])x*\1|([\"'])x*\2[^\s;&|]")
 SPLIT = re.compile(r"&&|\|\||;|\||\n")
 HELPERS = ("echo *",)
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
