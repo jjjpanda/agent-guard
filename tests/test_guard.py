@@ -394,6 +394,28 @@ class GuardTest(RepoCase):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
         self.assertEqual(decide(Event("bash", command="./cmake --build build", cwd=cwd)).action, "allow")
 
+    def test_allow_list_rejects_batch_file_quoted_payloads(self):
+        self.write("tools/build.cmd", "@echo BUILD ARGS: %*\n")
+        self.write(".agents/guard.toml", 'allow = ["tools/build.cmd *"]\n')
+        bash = lambda command: decide(Event("bash", command=command, cwd=str(self.repo))).action
+        self.assertEqual(bash("tools/build.cmd --fast"), "approve")
+        for command in ("tools/build.cmd '%CMDCMDLINE:~-1%&echo INJECTED'",
+                        'tools/build.cmd "%CMDCMDLINE:~-1%&echo INJECTED"', "tools/build.cmd 'a\"&echo INJECTED'"):
+            self.assertNotEqual(bash(command), "approve", command)
+        self.write(".agents/guard.toml", 'allow = ["npm run *"]\n')
+        with mock.patch.object(allow.shutil, "which", return_value="C:/node/npm.CMD"):
+            self.assertEqual(bash("npm run build"), "approve")
+            self.assertNotEqual(bash("npm run '%CMDCMDLINE:~-1%&echo INJECTED'"), "approve")
+
+    def test_allow_list_keeps_exe_suffix_on_path_programs(self):
+        self.write("gradlew", "#!/bin/sh\necho REAL\n")
+        self.write("gradlew.exe", "#!/bin/sh\necho OTHER\n")
+        self.write(".agents/guard.toml", 'allow = ["./gradlew build"]\n')
+        bash = lambda command: decide(Event("bash", command=command, cwd=str(self.repo))).action
+        self.assertEqual(bash("./gradlew build"), "approve")
+        for command in ("./gradlew.exe build", "./GRADLEW.EXE build"):
+            self.assertNotEqual(bash(command), "approve", command)
+
     def test_allow_list_rejects_printf_and_repo_tests(self):
         cwd = str(self.repo)
         gate = f'python -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate'

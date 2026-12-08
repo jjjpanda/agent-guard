@@ -2,6 +2,7 @@ import fnmatch
 import os
 import re
 import shlex
+import shutil
 import sys
 from pathlib import Path
 
@@ -17,6 +18,8 @@ RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby",
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
 SUBSTAGE = re.compile(r"&&|\|\||[;|\n&`]|\$\(")
 EXTS = (".exe", ".cmd", ".bat")
+BATCH = (".cmd", ".bat")
+BATCH_BAD = re.compile(r'[%!^&|<>"()]')
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "parallel", "iex",
           "invoke-expression"}
 EXEC_FLAGS = {"-exec", "-execdir", "-ok", "-okdir"}
@@ -76,10 +79,20 @@ def strip_exe(path: str) -> str:
     return path[:-4] if path.lower().endswith(".exe") else path
 
 
+def exact_exe(path: str) -> str:
+    return path if os.path.isfile(strip_exe(path)) else strip_exe(path)
+
+
 def program(token: str, base: str) -> str:
     if "/" in token.replace("\\", "/"):
-        return strip_exe(resolve(token, base).replace("\\", "/"))
+        return exact_exe(resolve(token, base).replace("\\", "/"))
     return strip_exe(os.path.basename(token).lower())
+
+
+def batch_unsafe(part: str) -> bool:
+    words = tokens(part)
+    head = (shutil.which(words[0]) or "") if words else ""
+    return any(t.lower().endswith(BATCH) for t in [head, *words]) and bool(BATCH_BAD.search(part))
 
 
 def normalize(words: list[str], base: str) -> list[str]:
@@ -121,6 +134,8 @@ def approved(command: str, cwd: str) -> bool:
     if not parts or not enabled(cfg, "allow"):
         return False
     known, helpers = patterns(cfg), [normal(p, cwd) for p in HELPERS]
+    if any(batch_unsafe(p) for p in parts):
+        return False
     found = [normal(p, cwd) for p in parts]
     if not all(any(fits(w, p) for p in known + helpers) for w in found):
         return False
