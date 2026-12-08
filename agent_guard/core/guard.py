@@ -1,7 +1,6 @@
 import difflib
 import os
 import re
-import shlex
 import subprocess
 
 from .. import scanners
@@ -77,7 +76,7 @@ def check_complexity(path: str, before: str, after: str, cfg: dict) -> Decision:
 
 
 def check_limits(path: str, before: str, after: str, lines: set[int], cfg: dict) -> Decision:
-    if scanners.scanner(path) is None:
+    if scanners.scanner(path) is None or cfg["root"] is None or ignored(path, cfg["root"]):
         return Decision()
     rel = relative(path, cfg["root"]) or os.path.basename(path)
     errors = ratchet.ratchet(rel, after, lines) if enabled(cfg, "ratchet") else []
@@ -148,9 +147,10 @@ def approve(decision: Decision, event: Event) -> Decision:
 
 
 def check_shell(command: str, cwd: str) -> list[Decision]:
+    command = shell.expanded(command)
     found = shell.check(command, cwd)
     for words, here in allow.located(command, cwd):
-        found += shell.check(shlex.join(words), here)
+        found += shell.check(shell.joined(words), here)
     return found
 
 

@@ -37,9 +37,16 @@ OUTSIDE = "outside:"
 PLACEMENT = "agent-guard: {path} is outside the folders .agents/guard.toml allows for this file type (placement)."
 
 
+def user() -> str:
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError):
+        return str(os.getuid())
+
+
 def state_dir() -> Path:
     base = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP")
-    return Path(base) / "agent-guard" if base else Path("/tmp") / f"agent-guard-{getpass.getuser()}"
+    return Path(base) / "agent-guard" if base else Path("/tmp") / f"agent-guard-{user()}"
 
 
 def draft() -> Path:
@@ -128,7 +135,7 @@ def reaches(path: str, entry: str) -> bool:
     if glob is None:
         return under(entry, path)
     fixed = os.path.dirname(entry[:glob.start()])
-    return under(fixed, path) or under(path, fixed)
+    return under(fixed, path) or (os.path.isdir(path) and under(path, fixed))
 
 
 def matches(path: str, patterns: list[tuple[Path, str]]) -> bool:

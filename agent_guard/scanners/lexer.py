@@ -2,9 +2,10 @@ import bisect
 import re
 from dataclasses import dataclass
 
-CONTAINER = re.compile(
-    r"\b(?:namespace|class|struct|union|enum|interface|impl|trait|mod|object|module|extern|record)\b|=\s*$"
-)
+KEYWORDS = r"\b(?:namespace|class|struct|union|enum|interface|impl|trait|mod|object|module|extern|record)\b"
+CONTAINER = re.compile(KEYWORDS)
+NAMED = re.compile(KEYWORDS + r"\s+[\w$]+\s*(?:<[^()]*>)?\s*$")
+ASSIGNS = re.compile(r"=\s*$")
 PARENS = re.compile(r"\([^()]*\)")
 NAME = re.compile(r"([A-Za-z_$][\w$-]*)\s*(?:<[^()]*>)?\s*(?::[^=()]*)?=?\s*$")
 RECEIVER = re.compile(r"\bfunc\s*\([^)]*\)\s*")
@@ -98,6 +99,16 @@ def without_parens(text: str) -> str:
     return text
 
 
+def container(header: str) -> bool:
+    if ASSIGNS.search(without_parens(header)):
+        return True
+    head = header.split("->", 1)[0]
+    cut = head.find("(")
+    if cut >= 0 and CONTAINER.search(head[:cut]):
+        return bool(NAMED.search(head[:cut]))
+    return bool(CONTAINER.search(without_parens(head)))
+
+
 def brace_blocks(text: str, spans, limit: int) -> list[tuple[int, int]]:
     masked, lines = mask(text, spans), Lines(text)
     found, stack, last = [], [], 0
@@ -105,7 +116,7 @@ def brace_blocks(text: str, spans, limit: int) -> list[tuple[int, int]]:
         ch, i = m.group(), m.start()
         if ch == "{":
             inside = any(fn for fn, _ in stack)
-            stack.append((not inside and not CONTAINER.search(without_parens(masked[last:i])), lines.line(i)))
+            stack.append((not inside and not container(masked[last:i]), lines.line(i)))
         elif ch == "}" and stack:
             fn, start = stack.pop()
             length = lines.line(i) - start + 1
@@ -134,7 +145,7 @@ def function_bodies(masked: str, control: re.Pattern) -> list[tuple[str, int, in
         if ch == "{":
             header = masked[last:i]
             outer = not any(fn for fn, _, _ in stack) and not opens_control(masked, last, i, control)
-            stack.append((outer and not CONTAINER.search(without_parens(header)), i, header_name(header)))
+            stack.append((outer and not container(header), i, header_name(header)))
         elif ch == "}" and stack:
             fn, start, name = stack.pop()
             if fn:

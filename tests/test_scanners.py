@@ -149,6 +149,12 @@ class ComplexityTest(unittest.TestCase):
               "if (top) {\n  go();\n}\n")
         self.assertEqual(scanners.complexity("a.ts", ts), [("run", 2, 5, 4, 1), ("f", 7, 9, 2, 0)])
 
+    def test_container_return_types_still_scored(self):
+        c = "struct node *make(int a) {\n  if (a) { x; }\n}\nstruct S { int a; };\n"
+        self.assertEqual(scanners.complexity("a.c", c), [("make", 1, 3, 2, 1)])
+        rs = "fn it() -> impl Iterator<Item = u8> {\n  if a { x }\n}\nimpl A {\n  fn g() { }\n}\n"
+        self.assertEqual(scanners.complexity("a.rs", rs), [("it", 1, 3, 2, 1), ("g", 5, 5, 1, 0)])
+
     def test_shell_languages(self):
         sh = ("f() {\n  if [ \"$a\" ]; then\n    for x in 1 2; do\n      echo $x\n    done\n  elif true; then :\n  fi\n}\n"
               "function g {\n  a && b\n}\n")

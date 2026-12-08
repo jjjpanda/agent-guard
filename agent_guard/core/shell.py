@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 
 from .. import scanners
 from . import seed
@@ -29,6 +30,8 @@ SEGMENTS = re.compile(r";|&&|\|\||\n")
 PIPE = re.compile(r"\|")
 VARIABLE = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
 ASSIGNED = re.compile(r"^\s*(?:export\s+|set\s+|\$)?([A-Za-z_]\w*)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;|&]*)\s*$", re.I)
+DECLARERS = {"export", "declare", "local", "readonly", "typeset"}
+REDIRECT_WORD = re.compile(r"^\d?>")
 DQUOTE_BAD = set("$`\r\n")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 LISTING = {"ls", "dir", "gci", "get-childitem", "test-path", "wc", "measure", "measure-object"}
@@ -272,15 +275,34 @@ def expand(segment: str, values: dict[str, str]) -> str:
 
 
 def assigned(segment: str) -> dict[str, str]:
-    found = ASSIGNED.match(segment)
-    return {found.group(1): found.group(2).strip("\"'")} if found else {}
+    if found := ASSIGNED.match(segment):
+        return {found.group(1): found.group(2).strip("\"'")}
+    words = tokens(segment)
+    if words[:1] and words[0].lower() in DECLARERS:
+        words = operands(words[1:])
+    pairs = [w.split("=", 1) for w in words if ASSIGNMENT.match(w)]
+    return dict(pairs) if words and len(pairs) == len(words) else {}
+
+
+def expanded(command_line: str) -> str:
+    mask = masked(command_line) or command_line
+    cuts = [m.span() for m in SEGMENTS.finditer(mask)] + [(len(command_line), len(command_line))]
+    values, out, last = {}, [], 0
+    for start, end in cuts:
+        segment = expand(command_line[last:start], values)
+        values |= assigned(segment)
+        out.append(segment + command_line[start:end])
+        last = end
+    return "".join(out)
+
+
+def joined(words: list[str]) -> str:
+    return " ".join(w if REDIRECT_WORD.match(w) else shlex.quote(w) for w in words)
 
 
 def check(command_line: str, cwd: str):
-    decisions, values = [], {}
-    for segment in split_outside(SEGMENTS, command_line or ""):
-        segment = expand(segment, values)
-        values |= assigned(segment)
+    decisions = []
+    for segment in split_outside(SEGMENTS, expanded(command_line or "")):
         decisions += check_segment(segment, cwd)
         name, args = command(segment)
         dirs = [a for a in operands(args) if a.lower() != "/d"]

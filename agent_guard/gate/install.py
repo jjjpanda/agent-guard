@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from ..core.config import GUARD_ROOT
-from .files import git
+from .files import git, toplevel
 
 HOOKS = {"pre-commit": "--staged --run-tests", "pre-push": "--run-tests"}
 MARK = "agent-guard"
@@ -40,12 +40,19 @@ def body(name: str, flag: str) -> str:
     )
 
 
+def ignored_dirs(root: Path) -> set[Path]:
+    out = git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory") or ""
+    return {root / line.rstrip("/") for line in out.splitlines() if line.endswith("/")}
+
+
 def nested(root: Path) -> list[Path]:
-    found = []
+    found, skip = [], ignored_dirs(root)
     for folder, dirs, files in os.walk(root):
-        if ".git" in dirs + files and Path(folder) != root:
-            found.append(Path(folder))
-        dirs[:] = [d for d in dirs if d != ".git"]
+        here = Path(folder)
+        if here != root and ".git" in dirs + files:
+            found += [here, *nested(here)]
+            dirs[:] = []
+        dirs[:] = [d for d in dirs if d != ".git" and here / d not in skip]
     return sorted(found)
 
 
@@ -61,7 +68,11 @@ def keep_existing(hook: Path, local: Path) -> bool:
 
 
 def install(root: Path) -> int:
-    failed = max([install_repo(repo) for repo in [root, *nested(root)]])
+    repos = nested(root)
+    good = [repo for repo in repos if toplevel(repo) is not None]
+    for bad in sorted(set(repos) - set(good)):
+        print(f"agent-guard: skipped {bad}: not a git repo", file=sys.stderr)
+    failed = max([install_repo(repo) for repo in [root, *good]])
     print(ensure_global() or "agent-guard: global commit-msg hook already set")
     return failed
 

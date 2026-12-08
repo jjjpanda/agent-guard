@@ -159,6 +159,12 @@ class GateTest(RepoCase):
         diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -0,0 +1,2 @@\n+x = 1\n+++ evil\n@@ -9,0 +10 @@\n+y\n"
         self.assertEqual(files.parse_diff(diff), {"a.py": {1, 2, 10}})
 
+    def test_renamed_file_counts_old_lines(self):
+        self.write("old.py", "x = 1\ny = 2\n")
+        self.commit()
+        self.git("mv", "old.py", "new.py")
+        self.assertEqual(files.head_lines(self.repo, "new.py"), 2)
+
     def test_noprefix_config_ignored(self):
         self.write("a.py", "x = 1\n")
         self.commit()

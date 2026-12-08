@@ -267,6 +267,25 @@ class GuardTest(RepoCase):
         self.write(".agents/guard.toml", 'firewall = ["data/*.csv"]\n')
         self.assertEqual(decide(Event("read", path="other", cwd=cwd)).action, "allow")
 
+    def test_glob_firewall_spares_plain_files(self):
+        self.write(".agents/guard.toml", 'firewall = ["*.env"]\n')
+        self.write("src/a.py", "x = 1\n")
+        cwd = str(self.repo)
+        self.assertEqual(decide(Event("read", path="src/a.py", cwd=cwd)).action, "allow")
+        self.assertEqual(decide(Event("bash", command="echo x > out.txt", cwd=cwd)).action, "allow")
+        self.assertEqual(decide(Event("bash", command="cat a.env", cwd=cwd)).action, "deny")
+
+    def test_wrapped_shell_writes_checked(self):
+        cwd = str(self.repo)
+        for command in ('bash -c "echo x > CLAUDE.md"', 'sudo sh -c "echo x >CLAUDE.md"', "F=CLAUDE.md; sudo rm $F",
+                        'F=CLAUDE.md; bash -c "rm $F"', "export F=CLAUDE.md G=1; rm $F"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
+
+    def test_ignored_file_skips_limits(self):
+        self.write(".gitignore", "build/\n")
+        self.write("build/gen.py", "x = 1\n")
+        self.assertEqual(self.edit("build/gen.py", "x = 1", "x = 1\nbreakpoint()").action, "allow")
+
     def test_symlink_cannot_bypass_firewall(self):
         self.write(".agents/guard.toml", 'firewall = ["data/sealed"]\n')
         self.write("data/sealed/x.csv", "k\n")
