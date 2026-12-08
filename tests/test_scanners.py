@@ -56,6 +56,10 @@ class CFamilyTest(unittest.TestCase):
     def test_java_text_block(self):
         self.assertEqual(found("A.java", 'String s = """\n  // no\n  """;\n'), [])
 
+    def test_dart_single_quoted_strings(self):
+        text = "var u = 'http://x'; var m = '''\n// no\n'''; var e = 'it\\'s // no'; // yes\n"
+        self.assertEqual(found("a.dart", text), [(3, "// yes")])
+
 
 class JavaScriptTest(unittest.TestCase):
     def test_template_literal_nesting(self):
