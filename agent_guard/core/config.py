@@ -1,16 +1,15 @@
 import fnmatch
+import getpass
 import os
 import re
 import tomllib
 from pathlib import Path
 
 GUARD_ROOT = Path(__file__).resolve().parents[2]
-STATE_DIR = Path(os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp") / "agent-guard"
 CONFIG = Path(".agents") / "guard.toml"
 STRATA = GUARD_ROOT / "strata" / ".venv" / ("Scripts/strata.exe" if os.name == "nt" else "bin/strata")
 PREFS = GUARD_ROOT / "prose.json"
 ENTRY = (GUARD_ROOT / "guard.py").as_posix()
-DRAFT = STATE_DIR / "draft.md"
 HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 DEFAULTS = {
@@ -34,6 +33,15 @@ DEFAULTS = {
 MERGED = ("protected", "firewall", "ask")
 OUTSIDE = "outside:"
 PLACEMENT = "agent-guard: {path} is outside the folders .agents/guard.toml allows for this file type (placement)."
+
+
+def state_dir() -> Path:
+    base = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP")
+    return Path(base) / "agent-guard" if base else Path("/tmp") / f"agent-guard-{getpass.getuser()}"
+
+
+def draft() -> Path:
+    return state_dir() / "draft.md"
 
 
 def resolve(path: str, cwd: str) -> str:

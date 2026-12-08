@@ -16,19 +16,15 @@ class RepoCase(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name) / "repo"
         self.repo.mkdir()
-        self.state = Path(temp.name) / "state"
+        self.state = Path(temp.name) / "agent-guard"
         self.gitconfig = Path(temp.name) / "gitconfig"
-        patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.gitconfig)})
+        patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.gitconfig), "TMPDIR": temp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
         ensure_global()
         self.git("init", "-q")
         self.git("config", "user.email", "1+tester@users.noreply.github.com")
         self.git("config", "user.name", "tester")
-        for target in ("agent_guard.core.state.STATE_DIR", "agent_guard.core.rules.STATE_DIR"):
-            patcher = mock.patch(target, self.state)
-            patcher.start()
-            self.addCleanup(patcher.stop)
         patcher = mock.patch("agent_guard.core.leak.identity", return_value=IDENTITY)
         patcher.start()
         self.addCleanup(patcher.stop)

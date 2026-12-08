@@ -1,9 +1,10 @@
+import getpass
 import os
 
 from unittest import mock
 
 from agent_guard.core import allow, github, leak, loop, prose
-from agent_guard.core.config import DEFAULTS, DRAFT, GUARD_ROOT, load
+from agent_guard.core.config import DEFAULTS, GUARD_ROOT, draft, load, state_dir
 from agent_guard.core.event import Event
 from agent_guard.core.guard import decide, simulate
 
@@ -345,11 +346,13 @@ class GuardTest(RepoCase):
         self.assertNotEqual(action(gate), "approve")
 
     def test_draft_file_is_writable(self):
-        self.assertEqual(decide(Event("write", path=str(DRAFT), cwd=str(self.repo), content="x")).action, "allow")
-        with mock.patch("agent_guard.core.rules.STATE_DIR", DRAFT.parent):
-            self.assertEqual(decide(Event("write", path=str(DRAFT), cwd=str(self.repo), content="x")).action, "allow")
-            other = decide(Event("write", path=str(DRAFT.parent / "x.json"), cwd=str(self.repo), content="x"))
-            self.assertNotEqual(other.action, "allow")
+        self.assertEqual(decide(Event("write", path=str(draft()), cwd=str(self.repo), content="x")).action, "allow")
+        other = decide(Event("write", path=str(self.state / "x.json"), cwd=str(self.repo), content="x"))
+        self.assertNotEqual(other.action, "allow")
+
+    def test_state_dir_falls_back_per_user(self):
+        with mock.patch.dict(os.environ, {"TMPDIR": "", "TEMP": "", "TMP": ""}):
+            self.assertEqual(state_dir().name, f"agent-guard-{getpass.getuser()}")
 
     def test_ask_runners_and_custom_rules(self):
         cwd = str(self.repo)
