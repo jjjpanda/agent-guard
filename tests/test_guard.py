@@ -122,6 +122,10 @@ class GuardTest(RepoCase):
         sealed = str(self.repo / "sub" / "sealed" / "x.csv")
         self.assertEqual(decide(Event("read", path=sealed, cwd=str(self.repo))).action, "deny")
         self.assertEqual(self.write_event("sub/c.py", "x = 1  # ok\n").action, "allow")
+        self.write("sub/.agents/guard.toml", 'firewall = ["own"]\ndisable = ["firewall", "protected"]\n')
+        self.assertEqual(decide(Event("read", path=sealed, cwd=str(self.repo))).action, "deny")
+        self.assertEqual(self.write_event("sub/a.py", "x = 1\n").action, "force_ask")
+        self.assertEqual(decide(Event("read", path=str(self.repo / "sub" / "own"), cwd=str(self.repo))).action, "allow")
 
     def test_leak_denied(self):
         for secret in (IDENTITY["email"], "/home/zed-tester/x", "C:\\Users\\zed-tester\\x"):

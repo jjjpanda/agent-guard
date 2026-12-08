@@ -71,14 +71,20 @@ def local_plugin(base: Path, name: str) -> str:
     return path if under(path, base) else OUTSIDE + name
 
 
+def merge(cfg: dict, data: dict, base: Path) -> None:
+    off = {*data.get("disable", cfg["disable"])}
+    for key in MERGED:
+        data[key] = cfg[key] + ([] if {key, "all"} & off else [(base, pattern) for pattern in data.get(key, [])])
+    data["inherited"] = [key for key in MERGED if cfg[key]]
+
+
 def load(root: Path | None) -> dict:
     cfg = dict(DEFAULTS, root=root)
     for base in reversed((root, *root.parents) if root else ()):
         if not (base / CONFIG).is_file():
             continue
         data = tomllib.loads((base / CONFIG).read_text(encoding="utf-8"))
-        for key in MERGED:
-            data[key] = cfg[key] + [(base, pattern) for pattern in data.get(key, [])]
+        merge(cfg, data, base)
         if data.get("placement"):
             data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
         if "plugins" in data:
@@ -99,7 +105,7 @@ def misplaced(path: str, cfg: dict) -> bool:
 
 
 def enabled(cfg: dict, check: str) -> bool:
-    return not {check, "all"} & set(cfg["disable"])
+    return check in cfg.get("inherited", ()) or not {check, "all"} & set(cfg["disable"])
 
 
 def relative(path: str, root: Path | None) -> str | None:
