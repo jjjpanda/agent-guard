@@ -19,7 +19,7 @@ class RepoCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.repo = Path(temp.name) / "repo"
+        self.repo = Path(os.path.realpath(temp.name)) / "repo"
         self.repo.mkdir()
         self.state = Path(temp.name) / "agent-guard"
         self.gitconfig = Path(temp.name) / "gitconfig"

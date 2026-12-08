@@ -21,8 +21,9 @@ def run_hook(stdin: bytes) -> dict:
     return json.loads(out.stdout)
 
 
-def fixtures() -> list[dict]:
-    return [json.loads(line) for line in FIXTURES.read_text(encoding="utf-8").splitlines()]
+def fixtures(base: str = CAPTURED_CWD) -> list[dict]:
+    text = FIXTURES.read_text(encoding="utf-8").replace(json.dumps(CAPTURED_CWD)[1:-1], json.dumps(base)[1:-1])
+    return [json.loads(line) for line in text.splitlines()]
 
 
 class AdapterTest(RepoCase):
@@ -53,8 +54,10 @@ class AdapterTest(RepoCase):
         self.assertEqual(single.session_id, "conv-1")
 
     def test_captured_payloads_stay_neutral(self):
-        for payload in fixtures():
-            payload = payload | {"cwd": str(self.repo), "conversationId": "c1"}
+        outside = self.repo.parent / "outside"
+        outside.mkdir()
+        for payload in fixtures(str(outside)):
+            payload = payload | {"conversationId": "c1"}
             self.assertEqual(antigravity.handle(payload), NEUTRAL.get(payload["hookEventName"], {}), payload["hookEventName"])
 
     def test_edit_comment_denied(self):

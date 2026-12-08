@@ -49,7 +49,7 @@ def user() -> str:
 
 def state_dir() -> Path:
     base = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP")
-    return Path(base) / "agent-guard" if base else Path("/tmp") / f"agent-guard-{user()}"
+    return Path(os.path.realpath(Path(base) / "agent-guard" if base else Path("/tmp") / f"agent-guard-{user()}"))
 
 
 def draft() -> Path:
