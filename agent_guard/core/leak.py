@@ -15,6 +15,8 @@ def git_email(cwd) -> str:
 
 
 def identity(cwd, session_id: str = "") -> dict[str, str]:
+    if not session_id:
+        return {"home": str(Path.home()), "user": getpass.getuser(), "email": git_email(cwd)}
     cache = session_file(session_id, "identity")
     emails = load(cache, {})
     key = str(cwd or "")
@@ -28,7 +30,7 @@ def patterns(cfg: dict, ident: dict[str, str]) -> list[re.Pattern]:
     found = []
     tail = Path(ident.get("home", "")).parts[1:]
     if tail:
-        found.append(re.compile(r"[\\/]+".join(map(re.escape, tail)), re.I))
+        found.append(re.compile(rf"{r'[\\/]+'.join(map(re.escape, tail))}(?![A-Za-z0-9_])", re.I))
     if len(ident.get("user", "")) >= 3:
         found.append(re.compile(rf"(?<![A-Za-z0-9_]){re.escape(ident['user'])}(?![A-Za-z0-9_])", re.I))
     if ident.get("email"):

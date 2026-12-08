@@ -1,5 +1,6 @@
 import getpass
 import os
+import unittest
 
 from unittest import mock
 
@@ -322,6 +323,9 @@ class GuardTest(RepoCase):
         regexes = leak.patterns(load(None), {"user": "bob"})
         self.assertEqual(leak.scan("bob_count = bob2 + x_bob", regexes), [])
         self.assertEqual(leak.scan("by bob.", regexes), ["bob"])
+        regexes = leak.patterns(load(None), {"home": "/Users/me"})
+        self.assertEqual(leak.scan("open /Users/media/a", regexes), [])
+        self.assertEqual(leak.scan("open /Users/me/a", regexes), ["Users/me"])
 
     def test_shell_redirect_in_guard_root_allowed(self):
         decision = decide(Event("bash", command="git status 2>/dev/null", cwd=str(GUARD_ROOT)))
@@ -409,3 +413,9 @@ class GuardTest(RepoCase):
         self.write(".agents/guard.toml", 'disable = ["ask"]\n')
         self.assertEqual(bash("python other.py"), "allow")
         self.assertEqual(bash("node a.js"), "allow")
+
+
+class IdentityTest(unittest.TestCase):
+    def test_gate_identity_reads_email_each_time(self):
+        with mock.patch.object(leak, "git_email", side_effect=["a@x.invalid", "b@x.invalid"]):
+            self.assertEqual([leak.identity(".")["email"] for _ in range(2)], ["a@x.invalid", "b@x.invalid"])
