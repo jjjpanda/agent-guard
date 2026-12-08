@@ -89,11 +89,15 @@ def normal(text: str, base: str) -> list[str]:
     return normalize(tokens(text), base)
 
 
-def fits(words: list[str], pattern: list[str]) -> bool:
+def folded(text: str, i: int, loose: bool) -> str:
+    return os.path.normcase(text) if loose or i == 0 or ("/" in text and not text.startswith("-")) else text
+
+
+def fits(words: list[str], pattern: list[str], loose: bool = False) -> bool:
     if pattern and pattern[-1] == "*":
-        return len(words) >= len(pattern) - 1 and fits(words[:len(pattern) - 1], pattern[:-1])
-    fold = os.path.normcase
-    return len(words) == len(pattern) and all(fnmatch.fnmatchcase(fold(w), fold(p)) for w, p in zip(words, pattern))
+        return len(words) >= len(pattern) - 1 and fits(words[:len(pattern) - 1], pattern[:-1], loose)
+    return len(words) == len(pattern) and all(
+        fnmatch.fnmatchcase(folded(w, i, loose), folded(p, i, loose)) for i, (w, p) in enumerate(zip(words, pattern)))
 
 
 def builtin_patterns() -> list[list[str]]:
@@ -215,7 +219,7 @@ def skips(rest: list[str]):
 def ask_fits(words: list[str], rule: list[str], cwd: str) -> bool:
     rest = [word(t, cwd) for t in words[1:]]
     firsts = names(words[0]) if rule and "/" not in rule[0] else {program(words[0], cwd)}
-    return any(fits([first] + rest[j:], rule) for first in firsts for j in skips(rest))
+    return any(fits([first] + rest[j:], rule, True) for first in firsts for j in skips(rest))
 
 
 def matches_ask(words: list[str], rule: list[str], cwd: str) -> bool:
