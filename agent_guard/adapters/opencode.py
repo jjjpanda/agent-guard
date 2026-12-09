@@ -7,7 +7,7 @@ from ..gate.install import ensure_global
 
 TOOLS = {"edit": "edit", "write": "write", "bash": "bash", "read": "read", "glob": "read", "grep": "read",
          "webfetch": "fetch"}
-VERDICT = {"approve": "approve", "deny": "deny", "ask": "ask", "force_ask": "ask"}
+VERDICT = {"approve": "approve", "deny": "deny", "ask": "ask", "force_ask": "force_ask"}
 PATTERN_KEY = {"glob": "pattern", "grep": "include"}
 
 

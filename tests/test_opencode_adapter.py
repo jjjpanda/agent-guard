@@ -30,7 +30,7 @@ class AdapterTest(RepoCase):
         protected = wrap(body + ["*** Delete File: CLAUDE.md"])
         moved = wrap(["*** Update File: a.py", "*** Move to: c.py"])
         onto_rules = wrap(["*** Update File: a.py", "*** Move to: CLAUDE.md"])
-        cases = {clean: "allow", commented: "deny", protected: "ask", moved: "allow", onto_rules: "ask", "garbage": "ask"}
+        cases = {clean: "allow", commented: "deny", protected: "force_ask", moved: "allow", onto_rules: "force_ask", "garbage": "ask"}
         found = {k: self.call("pre", "apply_patch", {"patchText": k})["decision"] for k in cases}
         self.assertEqual(found, cases)
 
@@ -39,7 +39,7 @@ class AdapterTest(RepoCase):
         self.write(".agents/guard.toml", 'allow = ["git status *"]\nallow_tools = ["safe_*"]\n')
         cases = {
             ("write", json.dumps({"filePath": "a.py", "content": "# note\nx = 1\n"})): "deny",
-            ("write", json.dumps({"filePath": "CLAUDE.md", "content": "x\n"})): "ask",
+            ("write", json.dumps({"filePath": "CLAUDE.md", "content": "x\n"})): "force_ask",
             ("bash", json.dumps({"command": "git status"})): "approve",
             ("bash", json.dumps({"command": "ls"})): "allow",
             ("safe_read", "{}"): "approve",
