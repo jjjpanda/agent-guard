@@ -40,6 +40,7 @@ DECLARERS = {"export", "declare", "local", "readonly", "typeset"}
 REDIRECT_WORD = re.compile(r"^\d?>")
 DQUOTE_BAD = set("$`\r\n")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+HEREDOC = re.compile(r"<<-?\s*[\\'\"]?[A-Za-z_]")
 LISTING = {"ls", "dir", "gci", "get-childitem", "test-path", "wc", "measure", "measure-object"}
 
 
@@ -62,7 +63,14 @@ def escaped(command: str, i: int) -> bool:
     return (i - j) % 2 == 1
 
 
+def comment_end(command: str, start: int) -> int:
+    ends = [command.find("\n", start), command.find("#>", start)]
+    return min([e + 2 * (command[e] == "#") for e in ends if e >= 0] or [len(command)])
+
+
 def masked(command: str) -> str | None:
+    if HEREDOC.search(command):
+        return None
     out, i, depth = [], 0, 0
     while i < len(command):
         if command.startswith("${", i) and not escaped(command, i):
@@ -75,8 +83,7 @@ def masked(command: str) -> str | None:
             i += 1
         elif command[i] == "#" and not depth and (i == 0 or (command[i - 1] in " \t\n;&|("
                                                     and not escaped(command, i - 1))):
-            end = command.find("\n", i)
-            end = len(command) if end < 0 else end
+            end = comment_end(command, i)
             out.append("x" * (end - i))
             i = end
         elif command[i] in "'\"":

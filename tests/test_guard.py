@@ -350,7 +350,15 @@ class GuardTest(RepoCase):
                  "PATH=./evil; git status": "allow", "GIT_CONFIG_COUNT=1 git status": "allow",
                  "git status 2>&1": "approve", "echo hi >& a.txt": "allow", "echo a \\ #; cat /dev/null x": "deny",
                  "echo ${x:- #}; cat /dev/null x": "deny", "echo payload >& git status": "allow", "echo a >&2": "approve",
-                 "git branch -d f": "approve", "git branch -D f": "allow", "echo x >& CLAUDE.md": "force_ask"}
+                 "git branch -d f": "approve", "git branch -D f": "allow", "echo x >& CLAUDE.md": "force_ask",
+                 "C=cat; $C /dev/null x": "deny", "f() { cat /dev/null x; }; f": "deny", "coproc cat /dev/null x": "deny",
+                 "trap 'cat /dev/null x' EXIT": "deny", "coproc N { cat /dev/null x; }": "deny",
+                 "function f { cat /dev/null x; }; f": "deny", "setsid cat /dev/null x": "deny",
+                 "flock /tmp/l cat /dev/null x": "deny", 'su -c "cat /dev/null x"': "deny",
+                 'script -qc "cat /dev/null x" /dev/null': "deny", "echo a <# #> ; cat /dev/null x": "deny",
+                 "echo a <# # #> ; cat /dev/null x": "deny", "echo a #> ; git status": "approve",
+                 "echo <<echo\necho '\necho\ncat /dev/null x\necho <<echo\necho '\necho": "deny",
+                 "echo <<echo\necho '\necho\nprintf x > CLAUDE.md\necho <<echo\necho '\necho": "force_ask"}
         found = {c: decide(Event("bash", command=c, cwd=cwd)).action for c in cases}
         self.assertEqual(found, cases)
 
@@ -477,6 +485,7 @@ class GuardTest(RepoCase):
             "npm exec -- node a.js", "uv --quiet run node a.js", 'bash -c "/usr/bin/python a.py"',
             "uv --directory sub run python a.py", "npm --prefix sub exec foo", "timeout --signal KILL 60 python a.py",
             'env --split-string "python a.py"', "uv run script.py", "echo \"$(p''ython a.py)\"",
+            "x=python; $x a.py", "p=node; $p a.js", "export X=python; $X a.py",
         ):
             self.assertEqual(bash(command), "ask", command)
         for command in ('git commit -m "fix python; node bug"', 'echo "python | node"', "which python", "ls python",
@@ -489,7 +498,11 @@ class GuardTest(RepoCase):
                         "bash -c 'git push'", "FOO=1 git push", "g''it push", "git -C . push", "git -c a=b push",
                         "git --no-pager push", "sudo -E git push", "cmd /c git push", "eval git push", "eval 'git push'",
                         'env -S "git push origin main"', "env --split-string='git push'", "iex 'git push'",
-                        "find . -exec git push ;"):
+                        "find . -exec git push ;", "x=push; git $x", "f() { git push; }; f", "coproc git push",
+                        "trap 'git push' EXIT", "coproc N { git push; }", "function f { git push; }; f",
+                        "setsid git push", "flock /tmp/l git push", "taskset 1 git push", "chrt 1 git push",
+                        "unbuffer git push", "runuser -u me -- git push", 'su -c "git push"',
+                        'script -qc "git push" /dev/null'):
             self.assertEqual(bash(command), "ask", command)
         self.assertEqual(bash("git status"), "allow")
         self.assertEqual(bash("git push --dry-run"), "ask")

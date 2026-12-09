@@ -12,10 +12,11 @@ PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
 SUBSTAGE = re.compile(r"&&|\|\||[;|\n`]|(?<![<>])&|&(?!(?:\d+|-)(?:[\s;|&<>()`]|$))|[$<>]\(")
 EXTS = (".exe", ".cmd", ".bat")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "parallel", "iex",
-          "invoke-expression"}
+          "invoke-expression", "trap", "su", "runuser", "script", "flock", "taskset", "chrt"}
 EXEC_FLAGS = {"-exec", "-execdir", "-ok", "-okdir"}
 WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup", "time", "command", "builtin", "exec",
-            "ionice", "watch", "if", "then", "else", "elif", "do", "while", "until", "!", "{"}
+            "ionice", "watch", "coproc", "setsid", "unbuffer", "if", "then", "else", "elif", "do", "while", "until",
+            "!", "{"}
 VALUE_FLAGS = {"-a", "-c", "-C", "-d", "-D", "-e", "-E", "-g", "-h", "-i", "-I", "-k", "-l", "-L", "-n", "-o", "-p", "-P",
                "-r", "-s", "-S", "-t", "-u", "-U"}
 FRONTENDS = {"uv": ("run", ""), "poetry": ("run", ""), "npm": ("exec", "npx")}
@@ -98,7 +99,7 @@ def lexed(stage: str) -> list[list[str]]:
         return [tokens(stage)]
     groups = [[]]
     for w in words:
-        if w in ("(", ")"):
+        if w and not w.strip("()"):
             groups.append([])
         else:
             groups[-1].append(w)
@@ -143,6 +144,11 @@ def run_heads(implied: str, inner: list[str]):
             yield ["python"] + inner[j:]
 
 
+def named_heads(found: set[str], rest: list[str]):
+    if "function" in found or ("coproc" in found and rest[1:2] and rest[1] in WRAPPERS):
+        yield from command_heads(rest[1:])
+
+
 def takes_value(words: list[str], i: int) -> bool:
     flag = words[i]
     valued = flag in VALUE_FLAGS or (flag.startswith("--") and "=" not in flag)
@@ -164,6 +170,7 @@ def command_heads(words: list[str]):
             if w in EXEC_FLAGS:
                 yield from command_heads(words[j:])
     yield from frontend_heads(found, words[i + 1:])
+    yield from named_heads(found, words[i + 1:])
     if not found & WRAPPERS:
         return
     i += 1
@@ -212,14 +219,18 @@ def rule_hits(command: str, cwd: str, key: str) -> list[bool]:
     return [ruled(words, here, key) for words, here in located(command, cwd)]
 
 
+def rule_hit(command: str, cwd: str, key: str) -> bool:
+    return any(any(rule_hits(text, cwd, key)) for text in dict.fromkeys((command, expanded(command))))
+
+
 def rule_reason(command: str, cwd: str) -> str:
-    if any(rule_hits(command, cwd, "ask")):
+    if rule_hit(command, cwd, "ask"):
         return "agent-guard: command matches ask rule in .agents/guard.toml; confirm before running."
     return ""
 
 
 def deny_reason(command: str, cwd: str) -> str:
-    if any(rule_hits(command, cwd, "deny")):
+    if rule_hit(command, cwd, "deny"):
         return "agent-guard: command matches deny rule in .agents/guard.toml."
     return ""
 
@@ -245,7 +256,8 @@ def tool_allowed(name: str, cwd: str) -> bool:
 
 
 def runner(command: str, cwd: str) -> str:
-    found = (runner_name(words[0]) for words, here in located(command, cwd) if asking(command, here) is not None)
+    found = (runner_name(words[0]) for text in dict.fromkeys((command, expanded(command)))
+             for words, here in located(text, cwd) if asking(text, here) is not None)
     return next((name for name in found if name), "")
 
 
