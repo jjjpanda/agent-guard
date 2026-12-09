@@ -14,6 +14,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "antigravity.jsonl"
 CAPTURED_CWD = "C:\\work\\agytest"
 SAMPLE = ENTRY.parent / "hooks.antigravity.sample.json"
 NEUTRAL = {"PreToolUse": antigravity.NEUTRAL}
+NOT_LISTED = "agent-guard: command is not on the allow list in guard.toml; confirm before running."
 
 
 def run_hook(stdin: bytes) -> dict:
@@ -58,7 +59,9 @@ class AdapterTest(RepoCase):
         outside.mkdir()
         for payload in fixtures(str(outside)):
             payload = payload | {"conversationId": "c1"}
-            self.assertEqual(antigravity.handle(payload), NEUTRAL.get(payload["hookEventName"], {}), payload["hookEventName"])
+            shell = payload["hookEventName"] == "PreToolUse" and payload["toolCall"]["name"] == "run_command"
+            expected = {"decision": "force_ask", "reason": NOT_LISTED} if shell else NEUTRAL.get(payload["hookEventName"], {})
+            self.assertEqual(antigravity.handle(payload), expected, payload["hookEventName"])
 
     def test_edit_comment_denied(self):
         self.write("a.py", "x = 1\n")

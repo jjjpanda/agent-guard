@@ -15,11 +15,16 @@ def global_command() -> str:
     return f'"{Path(sys.executable).as_posix()}" -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --commit-msg'
 
 
-def ensure_global() -> str:
+def global_set() -> bool:
     events = (git(".", "config", "--global", "--get-all", f"{GLOBAL}.event") or "").split()
     command = (git(".", "config", "--global", "--get", f"{GLOBAL}.command") or "").strip()
-    if "commit-msg" in events and f'"{(GUARD_ROOT / "guard.py").as_posix()}" gate --commit-msg' in command:
+    return "commit-msg" in events and f'"{(GUARD_ROOT / "guard.py").as_posix()}" gate --commit-msg' in command
+
+
+def ensure_global() -> str:
+    if global_set():
         return ""
+    events = (git(".", "config", "--global", "--get-all", f"{GLOBAL}.event") or "").split()
     wrote = git(".", "config", "--global", f"{GLOBAL}.command", global_command()) is not None
     if wrote and "commit-msg" not in events:
         wrote = git(".", "config", "--global", "--add", f"{GLOBAL}.event", "commit-msg") is not None
@@ -77,13 +82,41 @@ def install(root: Path) -> int:
     return failed
 
 
-def install_repo(root: Path) -> int:
+def hooks_dir(root: Path) -> Path | None:
     out = git(root, "rev-parse", "--git-path", "hooks")
     if out is None:
+        return None
+    hooks = Path(out.strip())
+    return hooks if hooks.is_absolute() else root / hooks
+
+
+def current(hook: Path, text: str) -> bool:
+    try:
+        return hook.read_text(encoding="utf-8") == text
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def pending(root: Path) -> list[str]:
+    repos = [root, *(repo for repo in nested(root) if toplevel(repo) is not None)]
+    found = [str(hooks / name) for repo in repos if (hooks := hooks_dir(repo)) is not None
+             for name, flag in HOOKS.items() if not current(hooks / name, body(name, flag))]
+    return found + ([] if global_set() else ["global commit-msg hook in ~/.gitconfig"])
+
+
+def check_hooks(root: Path) -> int:
+    found = pending(root)
+    for item in found:
+        print(f"agent-guard: missing or stale: {item}")
+    print("agent-guard: hooks need --install-hooks" if found else "agent-guard: all hooks current")
+    return 1 if found else 0
+
+
+def install_repo(root: Path) -> int:
+    hooks = hooks_dir(root)
+    if hooks is None:
         print("agent-guard: not a git repo", file=sys.stderr)
         return 1
-    hooks = Path(out.strip())
-    hooks = hooks if hooks.is_absolute() else root / hooks
     hooks.mkdir(parents=True, exist_ok=True)
     failed = 0
     for name, flag in HOOKS.items():

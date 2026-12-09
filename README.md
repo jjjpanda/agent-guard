@@ -89,14 +89,19 @@ python -I -S -m unittest discover -s tests -t .
 
 ## Allowed commands
 
-- agent-guard holds the allowlist for both harnesses; leave their own permission lists empty.
+- agent-guard holds the allowlist for every harness; leave their own permission lists empty.
 - `allow`, `ask` and `deny` in `.agents/guard.toml` take command patterns such as `git status *`.
   - A command runs unprompted only if every part of it matches `allow`.
+  - Any other command asks.
   - `~/.agents/guard.toml` applies to every repo.
+- `[syntax]` in `.agents/guard.toml` sets `yes`, `ask` or `no` per kind of shell syntax.
+  - Pipes and output thrown away are `yes`. Chains, quotes, variables, heredocs, wrappers and the rest ask.
+  - See `syntax` in `agent_guard/core/config.py` for every key.
 - MCP tools ask unless they match a glob in `allow_tools`. Opt out with `disable = ["allow_tools"]`.
-- The exact commands agent-guard hands to agents skip the permission prompt in both harnesses:
-  - the Stop hook's verify command for that session
-  - the prose check on the draft file, with or without `--detail`
+- agent-guard's own commands skip the prompt:
+  - the Stop hook's verify command and the prose check on the draft, exactly as printed
+  - other `guard.py gate` checks and strata on any file
+  - `gate --install-hooks` only when `gate --check-hooks` finds nothing to do
 - A command that another check asks about or denies is never approved.
 - Script runners (`python`, `py`, `node`, `npx`, `deno`, `bun`, `bunx`, `tsx`, `ts-node`, `ruby`, `perl`, `php`, `lua`, and `uv run`, `poetry run`, `npm exec`) and `ask = [...]` rules prompt first.
 - Opt out with `disable = ["allow"]` or `disable = ["ask"]`.

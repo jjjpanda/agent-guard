@@ -1,9 +1,10 @@
-{"layout":"single","description":"Safe shell redirects are allowed; redirect to protected file gives force_ask; redirect to code file gives ask"}
-{"step":"pre","tool":"bash","command":"cat AGENTS.md 2>/dev/null","expect":"allow"}
-{"step":"pre","tool":"bash","command":"cat AGENTS.md 2>&1","expect":"allow"}
-{"step":"pre","tool":"bash","command":"cat AGENTS.md > $null","expect":"allow"}
-{"step":"pre","tool":"bash","command":"echo 'a > AGENTS.md'","expect":"allow"}
-{"step":"pre","tool":"bash","command":"echo \"print(1 > 0)\" AGENTS.md","expect":"allow"}
+{"layout":"single","description":"Safe redirects pass the shell checks; protected file gives force_ask; code file gives ask; quotes ask"}
+{"step":"fs","write":".agents/guard.toml","content":"allow = [\"cat *\", \"echo *\"]\n"}
+{"step":"pre","tool":"bash","command":"cat AGENTS.md 2>/dev/null","expect":"approve"}
+{"step":"pre","tool":"bash","command":"cat AGENTS.md 2>&1","expect":"approve"}
+{"step":"pre","tool":"bash","command":"cat AGENTS.md > $null","expect":"approve"}
+{"step":"pre","tool":"bash","command":"echo 'a > AGENTS.md'","expect":"ask"}
+{"step":"pre","tool":"bash","command":"echo \"print(1 > 0)\" AGENTS.md","expect":"ask"}
 {"step":"pre","tool":"bash","command":"python -c \"print(1 > 0)\" AGENTS.md","expect":"ask"}
 {"step":"pre","tool":"bash","command":"echo x > AGENTS.md","expect":"force_ask"}
 {"step":"pre","tool":"bash","command":"echo x > app.py","expect":"ask"}

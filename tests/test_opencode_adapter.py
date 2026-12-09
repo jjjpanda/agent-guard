@@ -41,7 +41,7 @@ class AdapterTest(RepoCase):
             ("write", json.dumps({"filePath": "a.py", "content": "# note\nx = 1\n"})): "deny",
             ("write", json.dumps({"filePath": "CLAUDE.md", "content": "x\n"})): "force_ask",
             ("bash", json.dumps({"command": "git status"})): "approve",
-            ("bash", json.dumps({"command": "ls"})): "allow",
+            ("bash", json.dumps({"command": "ls"})): "ask",
             ("safe_read", "{}"): "approve",
             ("other_write", "{}"): "ask",
         }

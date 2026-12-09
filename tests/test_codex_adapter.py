@@ -23,7 +23,7 @@ class AdapterTest(RepoCase):
         patch = "*** Begin Patch\n*** Update File: a.py\n@@\n-x = 1\n+x = 2\n*** End Patch"
         cases = {
             ("Bash", "git status"): "allow",
-            ("Bash", "ls"): None,
+            ("Bash", "ls"): "deny",
             ("Bash", "python x.py"): "deny",
             ("apply_patch", patch): None,
             ("apply_patch", patch.replace("+x = 2", "+x = 2  # why")): "deny",

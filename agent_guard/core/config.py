@@ -34,6 +34,12 @@ DEFAULTS = {
     "max_complexity": 15,
     "max_nesting": 4,
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
+    "syntax": {
+        "plain": "yes", "chain": "ask", "pipe": "yes", "group": "ask", "quote": "ask", "nullout": "yes",
+        "fileout": "ask", "envpre": "ask", "argvar": "ask", "cmdvar": "ask", "subst": "ask", "heredoc": "ask",
+        "func": "ask", "wrap": "ask", "sudo": "ask", "bg": "ask", "comment": "ask", "unlisted": "ask",
+        "runner": "ask", "gate": "yes", "install": "ask", "strata": "yes",
+    },
 }
 MERGED = ("protected", "firewall", "ask", "allow", "deny", "allow_tools")
 OUTSIDE = "outside:"
@@ -109,6 +115,8 @@ def load(root: Path | None) -> dict:
             data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
         if "plugins" in data:
             data["plugins"] = [local_plugin(base, p) if p.endswith(".py") else p for p in data["plugins"]]
+        if "syntax" in data:
+            data["syntax"] = cfg["syntax"] | {k: v if v in ("yes", "ask", "no") else "ask" for k, v in data["syntax"].items()}
         if data.get("leak_patterns_file"):
             data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
         cfg.update(data)

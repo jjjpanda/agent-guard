@@ -4,7 +4,7 @@ import re
 import subprocess
 
 from .. import scanners
-from . import allow, complexity, github, leak, ratchet, seed, shell
+from . import allow, complexity, github, leak, ratchet, seed, shell, syntax
 from .config import PLACEMENT, enabled, for_path, matches, misplaced, relative, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
@@ -135,17 +135,22 @@ def check_read(event: Event) -> Decision:
 
 
 def approve(decision: Decision, event: Event) -> Decision:
+    if decision.action == "deny":
+        return decision
+    cfg = for_path(resolve(".", event.cwd))
+    if not enabled(cfg, "allow"):
+        reason = "" if decision.action != "allow" else allow.rule_reason(event.command, event.cwd) or allow.runner_reason(event.command, event.cwd)
+        return Decision("ask", reason, decision.warnings) if reason else decision
+    if decision.action == "allow" and allow.approved(event.command, event.session_id):
+        return Decision("approve", decision.reason, decision.warnings)
+    found = syntax.decide(event.command, event.cwd, cfg["syntax"]) or decision
+    if found.action == "deny":
+        return Decision("deny", found.reason, decision.warnings)
     if decision.action != "allow":
         return decision
     if reason := allow.rule_reason(event.command, event.cwd):
         return Decision("ask", reason, decision.warnings)
-    if enabled(for_path(resolve(".", event.cwd)), "allow") and allow.approved(event.command, event.session_id):
-        return Decision("approve", decision.reason, decision.warnings)
-    if allow.allowed(event.command, event.cwd):
-        return Decision("approve", decision.reason, decision.warnings)
-    if reason := allow.runner_reason(event.command, event.cwd):
-        return Decision("ask", reason, decision.warnings)
-    return decision
+    return Decision(found.action, found.reason, decision.warnings)
 
 
 def check_shell(command: str, cwd: str) -> list[Decision]:
@@ -169,11 +174,16 @@ def denied(command: str, cwd: str) -> list[Decision]:
     return [Decision("deny", reason)] if reason else []
 
 
+def screen(event: Event) -> Decision:
+    gh = enabled(for_path(resolve(".", event.cwd)), "gh")
+    found = check_shell(event.command, event.cwd) + denied(event.command, event.cwd)
+    return strongest(found + (github.check(event.command) if gh else []))
+
+
 def decide(event: Event) -> Decision:
-    gh = event.tool in ("bash", "fetch") and enabled(for_path(resolve(".", event.cwd)), "gh")
+    gh = event.tool == "fetch" and enabled(for_path(resolve(".", event.cwd)), "gh")
     if event.tool == "bash":
-        found = check_shell(event.command, event.cwd) + denied(event.command, event.cwd)
-        return approve(strongest(found + (github.check(event.command) if gh else [])), event)
+        return approve(screen(event), event)
     if event.tool == "tool":
         return check_tool(event)
     if event.tool == "fetch":

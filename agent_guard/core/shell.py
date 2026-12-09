@@ -15,7 +15,7 @@ VALUE_FLAGS = {"-value", "-inputobject", "-encoding", "-width", "-stream", "-fil
 DOTNET_WRITER = re.compile(r"\b(?:writealltext|appendalltext|writealllines|appendalllines|writeallbytes)\b", re.I)
 IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compile(r"^-[A-Za-z]*i")}
 SCRIPT_FLAG = re.compile(r"^(?:--expression|--file|-[A-Za-z]*[eEf])")
-REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?<![-=<])\d?>(?:[>|]|&(?!\s*(?:\d+|-)(?:[\s;|&<>()`]|$)))?\s*"
+REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:\d?<>|(?<![-=<])\d?>(?:[>|]|&(?!\s*(?:\d+|-)(?:[\s;|&<>()`]|$)))?)\s*"
                       r"(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
 MUTATORS = {"new-item", "copy-item", "move-item", "rename-item", "remove-item", "cp", "mv", "rm", "rmdir", "del", "erase",

@@ -7,7 +7,7 @@ from pathlib import Path
 from ..core import leak, loop
 from ..core.config import OUTSIDE, enabled, load
 from . import checks, commit, files, local, tools
-from .install import install
+from .install import check_hooks, install
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
@@ -18,6 +18,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--run-tests", action="store_true", help="also run the project tests")
     scope.add_argument("--commit-msg", metavar="FILE", help="check a commit message and the commit identity (commit-msg)")
     parser.add_argument("--install-hooks", action="store_true", help="write commit and push hooks into this repo")
+    parser.add_argument("--check-hooks", action="store_true", help="list repos whose commit and push hooks are missing or stale")
     parser.add_argument("--repo", default=".", help="repo path (default: cwd)")
     parser.add_argument("--dirty", metavar="SESSION", help="gate every repo this session edited and did not verify (ignores --repo)")
     return parser.parse_args(argv)
@@ -86,6 +87,8 @@ def gate(path: str, args: argparse.Namespace) -> int:
         return 2
     if args.install_hooks:
         return install(root)
+    if args.check_hooks:
+        return check_hooks(root)
     started = time.time()
     mode = "staged" if args.staged else "changed" if args.changed else "all"
     edit_seconds = loop.edit_seconds(args.dirty, root) if args.dirty else None

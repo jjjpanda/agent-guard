@@ -27,7 +27,7 @@ def pre(payload: dict) -> dict:
 
 class AdapterTest(RepoCase):
     def test_gate_command_approved(self):
-        for command, expected in (("git status", None), ("python other.py", "ask"), ("node a.js", "ask")):
+        for command, expected in (("git status", "ask"), ("python other.py", "ask"), ("node a.js", "ask")):
             out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command},
                                      "permission_mode": "auto"}))
             self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, command)
