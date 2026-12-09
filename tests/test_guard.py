@@ -339,11 +339,18 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("bash", command="cp x.txt CLAUDE.md", cwd=cwd)).action, "force_ask")
 
     def test_allow_and_deny_rules(self):
-        self.write(".agents/guard.toml", 'allow = ["git status *", "echo *"]\ndeny = ["cat /dev/null *"]\n')
+        self.write(".agents/guard.toml", 'allow = ["git status *", "echo *", "git branch -d *"]\n'
+                                         'deny = ["cat /dev/null *"]\n')
         cwd = str(self.repo)
         cases = {"git status -s": "approve", "echo hi && git status": "approve", "echo hi && rm x": "allow",
                  "echo $(rm x)": "allow", "echo x > CLAUDE.md": "force_ask", "cat /dev/null > a.txt": "deny",
-                 "git status; cat /dev/null": "deny"}
+                 "git status; cat /dev/null": "deny", "git -C /etc status": "allow", "git --exec-path=/x status": "allow",
+                 'git -c "core.fsmonitor=sh x" status': "allow", "echo x >> ~/.bashrc": "allow", "echo hi > /dev/null": "approve",
+                 "./evil/git status": "allow", "evil/git status": "allow", "PATH=./evil git status": "allow",
+                 "PATH=./evil; git status": "allow", "GIT_CONFIG_COUNT=1 git status": "allow",
+                 "git status 2>&1": "approve", "echo hi >& a.txt": "allow", "echo a \\ #; cat /dev/null x": "deny",
+                 "echo ${x:- #}; cat /dev/null x": "deny", "echo payload >& git status": "allow", "echo a >&2": "approve",
+                 "git branch -d f": "approve", "git branch -D f": "allow", "echo x >& CLAUDE.md": "force_ask"}
         found = {c: decide(Event("bash", command=c, cwd=cwd)).action for c in cases}
         self.assertEqual(found, cases)
 

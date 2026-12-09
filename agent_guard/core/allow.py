@@ -5,11 +5,11 @@ import sys
 
 from . import prose
 from .config import DEFAULTS, ENTRY, enabled, for_path, resolve
-from .shell import ASSIGNMENT, CHDIR, expanded, lex_words, operands, split_outside, tokens
+from .shell import ASSIGNMENT, CHDIR, NULL_TARGETS, REDIRECT, expanded, lex_words, operands, split_outside, tokens
 
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
-SUBSTAGE = re.compile(r"&&|\|\||[;|\n&`]|\$\(")
+SUBSTAGE = re.compile(r"&&|\|\||[;|\n`]|(?<![<>])&|&(?!(?:\d+|-)(?:[\s;|&<>()`]|$))|[$<>]\(")
 EXTS = (".exe", ".cmd", ".bat")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "parallel", "iex",
           "invoke-expression"}
@@ -61,11 +61,15 @@ def normal(text: str, base: str) -> list[str]:
     return normalize(tokens(text), base)
 
 
-def fits(words: list[str], pattern: list[str]) -> bool:
+def folded(text: str, i: int, loose: bool) -> str:
+    return os.path.normcase(text) if loose or i == 0 or ("/" in text and not text.startswith("-")) else text
+
+
+def fits(words: list[str], pattern: list[str], loose: bool = False) -> bool:
     if pattern and pattern[-1] == "*":
-        return len(words) >= len(pattern) - 1 and fits(words[:len(pattern) - 1], pattern[:-1])
-    fold = os.path.normcase
-    return len(words) == len(pattern) and all(fnmatch.fnmatchcase(fold(w), fold(p)) for w, p in zip(words, pattern))
+        return len(words) >= len(pattern) - 1 and fits(words[:len(pattern) - 1], pattern[:-1], loose)
+    return len(words) == len(pattern) and all(
+        fnmatch.fnmatchcase(folded(w, i, loose), folded(p, i, loose)) for i, (w, p) in enumerate(zip(words, pattern)))
 
 
 def strip_ext(name: str) -> str:
@@ -181,14 +185,16 @@ def skips(rest: list[str]):
             return
 
 
-def ask_fits(words: list[str], rule: list[str], cwd: str) -> bool:
+def ask_fits(words: list[str], rule: list[str], cwd: str, anchored: bool = False) -> bool:
     rest = [word(t, cwd) for t in words[1:]]
-    firsts = names(words[0]) if rule and "/" not in rule[0] else {program(words[0], cwd)}
-    return any(fits([first] + rest[j:], rule) for first in firsts for j in skips(rest))
+    bare = not (anchored and "/" in words[0].replace("\\", "/"))
+    firsts = names(words[0]) if rule and "/" not in rule[0] and bare else {program(words[0], cwd)}
+    starts = [0] if anchored else list(skips(rest))
+    return any(fits([first] + rest[j:], rule, not anchored) for first in firsts for j in starts)
 
 
-def matches_ask(words: list[str], rule: list[str], cwd: str) -> bool:
-    return any(ask_fits(w, rule, cwd) for w in (words, [t.replace("\\", "") for t in words]))
+def matches_ask(words: list[str], rule: list[str], cwd: str, anchored: bool = False) -> bool:
+    return any(ask_fits(w, rule, cwd, anchored) for w in (words, [t.replace("\\", "") for t in words]))
 
 
 def asking(command: str, cwd: str, key: str = "ask") -> dict | None:
@@ -199,7 +205,7 @@ def asking(command: str, cwd: str, key: str = "ask") -> dict | None:
 def ruled(words: list[str], cwd: str, key: str) -> bool:
     if (cfg := asking(" ".join(words), cwd, key)) is None:
         return False
-    return any(matches_ask(words, normal(p, str(base)), cwd) for base, p in cfg[key])
+    return any(matches_ask(words, normal(p, str(base)), cwd, key == "allow") for base, p in cfg[key])
 
 
 def rule_hits(command: str, cwd: str, key: str) -> list[bool]:
@@ -218,7 +224,17 @@ def deny_reason(command: str, cwd: str) -> str:
     return ""
 
 
+def redirects(command: str) -> bool:
+    return any(t and t.strip("\"'").lower() not in NULL_TARGETS for t in REDIRECT.findall(expanded(command)))
+
+
+def assigns(command: str) -> bool:
+    return any(words and ASSIGNMENT.match(words[0]) for stage in stages(command) for words in lexed(stage))
+
+
 def allowed(command: str, cwd: str) -> bool:
+    if redirects(command) or assigns(command):
+        return False
     hits = rule_hits(command, cwd, "allow")
     return bool(hits) and all(hits)
 

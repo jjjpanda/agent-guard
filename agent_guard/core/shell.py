@@ -15,7 +15,8 @@ VALUE_FLAGS = {"-value", "-inputobject", "-encoding", "-width", "-stream", "-fil
 DOTNET_WRITER = re.compile(r"\b(?:writealltext|appendalltext|writealllines|appendalllines|writeallbytes)\b", re.I)
 IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compile(r"^-[A-Za-z]*i")}
 SCRIPT_FLAG = re.compile(r"^(?:--expression|--file|-[A-Za-z]*[eEf])")
-REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?<![-=<])\d?>[>|]?(?!&)\s*(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)")
+REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?<![-=<])\d?>(?:[>|]|&(?!\s*(?:\d+|-)(?:[\s;|&<>()`]|$)))?\s*"
+                      r"(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
 MUTATORS = {"new-item", "copy-item", "move-item", "rename-item", "remove-item", "cp", "mv", "rm", "rmdir", "del", "erase",
             "copy", "move", "ren", "touch", "ni", "cpi", "mi", "rni", "ri", "truncate", "patch"}
@@ -54,10 +55,26 @@ def quote_end(command: str, start: int) -> int | None:
     return end
 
 
+def escaped(command: str, i: int) -> bool:
+    j = i
+    while j > 0 and command[j - 1] == "\\":
+        j -= 1
+    return (i - j) % 2 == 1
+
+
 def masked(command: str) -> str | None:
-    out, i = [], 0
+    out, i, depth = [], 0, 0
     while i < len(command):
-        if command[i] == "#" and (i == 0 or command[i - 1] in " \t\n;&|("):
+        if command.startswith("${", i) and not escaped(command, i):
+            depth += 1
+            out.append("${")
+            i += 2
+        elif command[i] == "}" and depth:
+            depth -= 1
+            out.append("}")
+            i += 1
+        elif command[i] == "#" and not depth and (i == 0 or (command[i - 1] in " \t\n;&|("
+                                                    and not escaped(command, i - 1))):
             end = command.find("\n", i)
             end = len(command) if end < 0 else end
             out.append("x" * (end - i))
@@ -92,7 +109,7 @@ def tokens(text: str) -> list[str]:
 
 def lex_words(text: str) -> list[str] | None:
     lex = shlex.shlex(text, posix=True, punctuation_chars="()")
-    lex.whitespace_split, lex.commenters, lex.escape = True, "", "\\" if '\\"' in text else ""
+    lex.whitespace_split, lex.commenters, lex.escape = True, "", "\\" if '\\"' in text or "\\'" in text else ""
     try:
         return list(lex)
     except ValueError:
