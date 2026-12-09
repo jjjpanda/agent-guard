@@ -97,6 +97,12 @@ def tag(text: str, i: int, stack: list, found: list) -> tuple[int, str | None]:
     if text.startswith("/>", i):
         stack.pop()
         return i + 2, None if stack and stack[-1][0] == "children" else ")"
+    if c == "<":
+        stack[-1][1] += 1
+        return i + 1, None
+    if c == ">" and stack[-1][1]:
+        stack[-1][1] -= 1
+        return i + 1, None
     if c == ">":
         stack.pop()
         if stack and stack[-1][0] == "children":

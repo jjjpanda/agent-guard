@@ -17,9 +17,9 @@ CMAKE_STRINGS = (('"', '"', "\\", False), ("[[", "]]", None, False))
 CMAKE_BRACKET = re.compile(r"#\[(=*)\[")
 SH = {".sh", ".bash", ".zsh", ".ksh"}
 POWERSHELL = {".ps1", ".psm1", ".psd1"}
-SH_BRANCH = re.compile(r"\b(?:if|elif|for|while|until|case)\b|&&|\|\|")
-SH_OPEN = re.compile(r"\b(?:if|for|while|until|case|select)\b")
-SH_CLOSE = re.compile(r"\b(?:fi|done|esac)\b")
+SH_BRANCH = re.compile(r"(?<![\w-])(?:if|elif|for|while|until|case)(?![\w=-])|&&|\|\|")
+SH_OPEN = re.compile(r"(?<![\w-])(?:if|for|while|until|case|select)(?![\w=-])")
+SH_CLOSE = re.compile(r"(?<![\w-])(?:fi|done|esac)(?![\w=-])")
 PS_BRANCH = re.compile(r"\b(?:if|elseif|for|foreach|while|until|catch|trap)\b|-and\b|-or\b|&&|\|\|", re.I)
 PS_CONTROL = re.compile(r"(?:if|elseif|else|for|foreach|while|do|switch|try|catch|finally)\b", re.I)
 NEVER = re.compile(r"(?!)")

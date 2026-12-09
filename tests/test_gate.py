@@ -164,6 +164,8 @@ class GateTest(RepoCase):
         self.commit()
         self.git("mv", "old.py", "new.py")
         self.assertEqual(files.head_lines(self.repo, "new.py"), 2)
+        self.write("new.py", "".join(f"z{k} = {k}\n" for k in range(40)))
+        self.assertEqual(files.head_lines(self.repo, "new.py", True), 2)
 
     def test_noprefix_config_ignored(self):
         self.write("a.py", "x = 1\n")
@@ -193,6 +195,22 @@ class GateTest(RepoCase):
         subprocess.run(["git", "-C", str(nested), "init", "-q"], check=True)
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertIn("gate --staged", (nested / ".git" / "hooks" / "pre-commit").read_text())
+
+    def test_install_hooks_reaches_ignored_nested_repos(self):
+        child = self.repo / "child"
+        child.mkdir()
+        subprocess.run(["git", "-C", str(child), "init", "-q"], check=True)
+        self.write(".gitignore", "child/\n")
+        self.assertEqual(self.gate("--install-hooks")[0], 0)
+        self.assertIn("gate --staged", (child / ".git" / "hooks" / "pre-commit").read_text())
+
+    def test_install_hooks_skips_broken_nested_git(self):
+        broken = self.repo / "broken"
+        broken.mkdir()
+        (broken / ".git").write_text(f"gitdir: {broken / 'missing'}\n")
+        self.assertEqual(self.gate("--install-hooks")[0], 0)
+        self.assertIn("gate --staged", (self.repo / ".git" / "hooks" / "pre-commit").read_text())
+        self.assertFalse((broken / "missing").exists())
 
     def test_commit_msg_blocks_agent_attribution_and_public_email(self):
         self.git("config", "user.email", IDENTITY["email"])

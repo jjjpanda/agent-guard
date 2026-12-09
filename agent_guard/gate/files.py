@@ -68,15 +68,15 @@ def collect(root: Path, mode: str) -> dict[str, set[int] | None]:
     return {p: lines for p, lines in found.items() if mode == "staged" or (root / p).is_file()}
 
 
-def origin(root: Path, rel: str) -> str:
-    out = git(root, "diff", "-M", "--name-status", "--diff-filter=R", "HEAD") or ""
+def origin(root: Path, rel: str, staged: bool) -> str:
+    out = git(root, "diff", "-M", "--name-status", "--diff-filter=R", *(["--cached"] if staged else []), "HEAD") or ""
     return next((old for _, old, new in (line.split("\t") for line in out.splitlines()) if new == rel), rel)
 
 
-def head_lines(root: Path, rel: str) -> int:
+def head_lines(root: Path, rel: str, staged: bool = False) -> int:
     text = git(root, "show", f"HEAD:{rel}")
     if text is None:
-        text = git(root, "show", f"HEAD:{origin(root, rel)}")
+        text = git(root, "show", f"HEAD:{origin(root, rel, staged)}")
     return len((text or "").splitlines())
 
 

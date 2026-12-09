@@ -52,7 +52,7 @@ def nested(root: Path) -> list[Path]:
         if here != root and ".git" in dirs + files:
             found += [here, *nested(here)]
             dirs[:] = []
-        dirs[:] = [d for d in dirs if d != ".git" and here / d not in skip]
+        dirs[:] = [d for d in dirs if d != ".git" and (here / d not in skip or (here / d / ".git").exists())]
     return sorted(found)
 
 

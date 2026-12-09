@@ -162,6 +162,21 @@ class ComplexityTest(unittest.TestCase):
         ps = "function Get-X($a) {\n  if ($a -and $b) {\n    foreach ($x in $a) { $x }\n  } elseif ($b) { 1 }\n}\n"
         self.assertEqual(scanners.complexity("a.ps1", ps), [("Get-X", 1, 5, 5, 2)])
 
+    def test_review_gaps(self):
+        sh = "f() {\n  grep --for x --case y --if-exists z\n  dd if=a of=b\n}\n"
+        self.assertEqual(scanners.complexity("a.sh", sh), [("f", 1, 4, 1, 0)])
+        tsx = "function A() {\n  return <Foo<string> a={1} />;\n}\nfunction g(x) {\n  if (x) { return 1; }\n}\n"
+        self.assertEqual(scanners.complexity("a.tsx", tsx), [("A", 1, 3, 1, 0), ("g", 4, 6, 2, 1)])
+        ts = "class A extends Mixin(Base) {\n  run(x) {\n    if (x) { return 1; }\n  }\n}\n"
+        self.assertEqual(scanners.complexity("a.ts", ts), [("run", 2, 4, 2, 1)])
+        rs = "impl<T: Fn()> Foo<T> {\n    fn go() {}\n}\nunsafe fn run(x: i32) {\n    if x > 0 { }\n}\n"
+        self.assertEqual(scanners.complexity("a.rs", rs), [("go", 2, 2, 1, 0), ("run", 4, 6, 2, 1)])
+        cpp = "bool operator==(const Foo& o) {\n  return a && b;\n}\n"
+        self.assertEqual(scanners.complexity("a.cpp", cpp), [("<block>", 1, 3, 2, 0)])
+        dart = "var p = r'C:\\'; // yes\nvar q = r\'\'\'C:\\\'\'\';\nint f(x) {\n  if (x) { return 1; }\n}\n"
+        self.assertEqual(found("a.dart", dart), [(1, "// yes")])
+        self.assertEqual(scanners.complexity("a.dart", dart), [("f", 3, 5, 2, 1)])
+
     def test_byte_order_mark(self):
         self.assertEqual(scanners.complexity("a.py", "\ufeffdef f():\n    pass\n"), [("f", 1, 2, 1, 0)])
 

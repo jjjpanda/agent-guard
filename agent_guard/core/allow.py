@@ -1,12 +1,11 @@
 import fnmatch
 import os
 import re
-import shlex
 import sys
 
 from . import prose
 from .config import DEFAULTS, ENTRY, enabled, for_path, resolve
-from .shell import ASSIGNMENT, CHDIR, operands, split_outside, tokens
+from .shell import ASSIGNMENT, CHDIR, expanded, lex_words, operands, split_outside, tokens
 
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
@@ -89,15 +88,6 @@ def stages(command: str) -> list[str]:
     return [p.strip() for p in split_outside(SUBSTAGE, command) if p.strip()]
 
 
-def lex_words(text: str) -> list[str] | None:
-    lex = shlex.shlex(text, posix=True, punctuation_chars="()")
-    lex.whitespace_split, lex.commenters, lex.escape = True, "", ""
-    try:
-        return list(lex)
-    except ValueError:
-        return None
-
-
 def lexed(stage: str) -> list[list[str]]:
     words = next((w for text in (stage, stage + '"', stage + "'") if (w := lex_words(text)) is not None), None)
     if words is None:
@@ -123,14 +113,14 @@ def located(command: str, cwd: str):
         for words in lexed(stage):
             for head in command_heads(words):
                 yield from ((head, d) for d in dict.fromkeys((cwd, here)))
-            if words and names(words[0]) & CHDIR and (dirs := operands(words[1:])):
-                here = resolve(dirs[-1], here)
+                if names(head[0]) & CHDIR and (dirs := operands(head[1:])):
+                    here = resolve(dirs[-1], here)
 
 
 def shell_heads(args: list[str]):
     for i, arg in enumerate(args):
         if not arg.startswith("-"):
-            yield from heads(arg)
+            yield from heads(expanded(arg))
             yield from command_heads(args[i:])
 
 
@@ -149,8 +139,10 @@ def run_heads(implied: str, inner: list[str]):
             yield ["python"] + inner[j:]
 
 
-def takes_value(flag: str) -> bool:
-    return flag in VALUE_FLAGS or (flag.startswith("--") and "=" not in flag)
+def takes_value(words: list[str], i: int) -> bool:
+    flag = words[i]
+    valued = flag in VALUE_FLAGS or (flag.startswith("--") and "=" not in flag)
+    return valued and i + 1 < len(words) and not words[i + 1].startswith("-")
 
 
 def command_heads(words: list[str]):
@@ -174,7 +166,7 @@ def command_heads(words: list[str]):
     while i < len(words) and (words[i].startswith("-") or DURATION.match(words[i])):
         if "=" in words[i]:
             yield from heads(words[i].split("=", 1)[1])
-        if takes_value(words[i]) and i + 1 < len(words):
+        if takes_value(words, i):
             i += 1
             yield from heads(words[i])
             yield from command_heads(words[i:])

@@ -11,10 +11,11 @@ EXTENSIONS = {
 CPP_RAW = re.compile(r'(?:u8|[uUL])?R"([^()\\\s]{0,16})\(')
 RUST_RAW = re.compile(r'b?r(#*)"')
 BRANCH = re.compile(r"\b(?:if|for|foreach|while|case|catch|when|guard)\b|&&|\|\|")
-CONTROL = re.compile(r"(?:if|else|for|foreach|while|do|switch|try|catch|finally|loop|match|select|when|guard|defer|unsafe)\b")
+CONTROL = re.compile(r"(?:if|else|for|foreach|while|do|switch|try|catch|finally|loop|match|select|when|guard|defer)\b|unsafe\s*$")
 CHAR = re.compile(r"'(?:\\.[^'\n]{0,10}|[^\\'\n])'")
 STRINGS = (('"', '"', "\\", True),)
-DART_STRINGS = (("'''", "'''", "\\", False), ("'", "'", "\\", True), *STRINGS)
+DART_STRINGS = (("r'''", "'''", None, False), ('r"""', '"""', None, False), ("r'", "'", None, True), ('r"', '"', None, True),
+                ("'''", "'''", "\\", False), ("'", "'", "\\", True), *STRINGS)
 
 
 def identifier_before(text: str, i: int) -> bool:

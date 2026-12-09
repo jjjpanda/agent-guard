@@ -6,6 +6,8 @@ KEYWORDS = r"\b(?:namespace|class|struct|union|enum|interface|impl|trait|mod|obj
 CONTAINER = re.compile(KEYWORDS)
 NAMED = re.compile(KEYWORDS + r"\s+[\w$]+\s*(?:<[^()]*>)?\s*$")
 ASSIGNS = re.compile(r"=\s*$")
+OPERATOR = re.compile(r"\boperator\s*[^\w\s]*=\s*$")
+HERITAGE = re.compile(KEYWORDS + r"(?:\s*<|\s+[\w$]+\s*(?:<.*?>)?\s*(?::|(?:extends|implements|for|where)\b))")
 PARENS = re.compile(r"\([^()]*\)")
 NAME = re.compile(r"([A-Za-z_$][\w$-]*)\s*(?:<[^()]*>)?\s*(?::[^=()]*)?=?\s*$")
 RECEIVER = re.compile(r"\bfunc\s*\([^)]*\)\s*")
@@ -100,12 +102,13 @@ def without_parens(text: str) -> str:
 
 
 def container(header: str) -> bool:
-    if ASSIGNS.search(without_parens(header)):
+    bare = without_parens(header)
+    if ASSIGNS.search(bare) and not OPERATOR.search(bare):
         return True
     head = header.split("->", 1)[0]
     cut = head.find("(")
     if cut >= 0 and CONTAINER.search(head[:cut]):
-        return bool(NAMED.search(head[:cut]))
+        return bool(NAMED.search(head[:cut]) or HERITAGE.search(head[:cut]))
     return bool(CONTAINER.search(without_parens(head)))
 
 

@@ -13,7 +13,7 @@ def sections(text: str) -> list[list]:
         if m := HEADER.match(line):
             found.append([m[1], m[2].strip(), []])
         elif found and line.startswith(MOVE):
-            found[-1][0] = "Move"
+            found.append(["Move", line[len(MOVE):].strip(), found[-1][2]])
         elif found and not line.startswith("*** "):
             found[-1][2].append(line)
     return found
@@ -35,9 +35,7 @@ def event(kind: str, path: str, lines: list[str], base: Event) -> Event:
         return replace(base, tool="write", path=path, content="\n".join(l[1:] for l in lines if l.startswith("+")))
     if kind == "Delete":
         return replace(base, tool="write", path=path, content="")
-    if kind == "Update":
-        return replace(base, tool="edit", path=path, edits=hunks(lines))
-    return replace(base, tool="tool", name="apply_patch move")
+    return replace(base, tool="edit", path=path, edits=hunks(lines))
 
 
 def events(text: str, base: Event) -> list[Event]:

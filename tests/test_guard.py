@@ -226,6 +226,28 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("bash", command="curl https://github.com", cwd=cwd)).action, "allow")
         self.assertEqual(decide(Event("fetch", url="https://github.com", cwd=cwd)).action, "allow")
 
+    def test_github_quoted_separators(self):
+        for command in ('curl -H "a;b" https://github.com/a', 'curl -H "a|b" https://github.com/a',
+                        "curl -H 'a&&b' https://github.com/a", 'curl -H "a||b" https://github.com/a'):
+            self.assertEqual([d.action for d in github.check(command)], ["deny"], command)
+
+    def test_shell_parsing_gaps(self):
+        cwd = str(self.repo)
+        cases = {"echo # it's\necho x > CLAUDE.md\necho 'y' it's": "force_ask",
+                 "X=\"a'b\"; echo $X > CLAUDE.md; echo $X": "force_ask",
+                 'declare X="CLAUDE.md"; echo x > $X': "force_ask", 'A=1 B="CLAUDE.md"; echo x > $B': "force_ask",
+                 "bash -c 'F=CLAUDE.md; echo x > $F'": "force_ask", 'dd if=a.txt of="out.txt"': "allow",
+                 "dd if=a of=tests/test_x.py": "force_ask", "install a.txt CLAUDE.md -m 644": "force_ask",
+                 "rsync a.txt CLAUDE.md --exclude x": "force_ask", "sed -es/a/b/ -i CLAUDE.md": "force_ask",
+                 "sed -ffix.sed -i CLAUDE.md": "force_ask", "bash -c 'echo x >\"my file.py\"'": "ask",
+                 'bash -c "rm \\"CLAUDE.md\\""': "force_ask", "cp -f a.txt b.txt": "allow"}
+        for command, action in cases.items():
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, action, command)
+        self.write(".agents/guard.toml", 'deny = ["rm *"]\nfirewall = ["d/secret"]\n')
+        self.assertEqual(decide(Event("bash", command="sudo -E -u root rm x", cwd=cwd)).action, "deny")
+        decision = decide(Event("bash", command="bash -c 'cd d && touch secret/x'", cwd=cwd))
+        self.assertIn("firewalled", decision.reason)
+
     def test_shell_write_to_protected(self):
         cwd = str(self.repo)
         for command in ("echo x >> CLAUDE.md", "echo x > CLAUDE.md", "rm CLAUDE.md", "sudo rm CLAUDE.md",

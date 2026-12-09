@@ -39,7 +39,7 @@ def file_errors(root: Path, changed: dict, cfg: dict, staged: bool) -> list[str]
     for rel, lines in sorted(changed.items()):
         text = files.content(root, rel, staged)
         if text is not None:
-            errors += checks.run(rel, text, lines, cfg, regexes, files.head_lines(root, rel) if lines else 0)
+            errors += checks.run(rel, text, lines, cfg, regexes, files.head_lines(root, rel, staged) if lines else 0)
     return errors
 
 

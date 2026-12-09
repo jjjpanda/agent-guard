@@ -29,7 +29,8 @@ class AdapterTest(RepoCase):
         commented = clean.replace("+y = 3", "+y = 3  # why")
         protected = wrap(body + ["*** Delete File: CLAUDE.md"])
         moved = wrap(["*** Update File: a.py", "*** Move to: c.py"])
-        cases = {clean: "allow", commented: "deny", protected: "ask", moved: "ask", "garbage": "ask"}
+        onto_rules = wrap(["*** Update File: a.py", "*** Move to: CLAUDE.md"])
+        cases = {clean: "allow", commented: "deny", protected: "ask", moved: "allow", onto_rules: "ask", "garbage": "ask"}
         found = {k: self.call("pre", "apply_patch", {"patchText": k})["decision"] for k in cases}
         self.assertEqual(found, cases)
 
@@ -46,6 +47,33 @@ class AdapterTest(RepoCase):
         }
         found = {k: self.call("pre", k[0], json.loads(k[1]))["decision"] for k in cases}
         self.assertEqual(found, cases)
+
+    def test_read_and_fetch_args_map(self):
+        cases = {"read": ({"filePath": "a.py"}, "read", []), "glob": ({"path": "src", "pattern": "*.py"}, "read", ["*.py"]),
+                 "grep": ({"path": "src", "include": "*.ts"}, "read", ["*.ts"]),
+                 "webfetch": ({"url": "https://x.y"}, "fetch", [])}
+        for name, (args, tool, patterns) in cases.items():
+            event = opencode.to_event({"event": "pre", "tool": name, "cwd": "/w", "args": args})
+            self.assertEqual((event.tool, event.patterns), (tool, patterns), name)
+        self.assertEqual(opencode.to_event({"tool": "webfetch", "args": {"url": "https://x.y"}}).url, "https://x.y")
+        event = opencode.to_event({"tool": "bash", "cwd": "/w", "args": {"command": "ls", "workdir": "/w/sub"}})
+        self.assertEqual(event.cwd, "/w/sub")
+        event = opencode.to_event({"event": "stop", "retry": True, "reply": "done"})
+        self.assertEqual((event.stop_retry, event.reply), (True, "done"))
+
+    def test_pre_forwards_warnings(self):
+        out = self.call("pre", "write", {"filePath": str(self.repo / "a.xyz"), "content": "x\n"})
+        self.assertEqual(out["decision"], "allow")
+        self.assertIn("no comment scanner", out["warnings"][0])
+
+    def test_post_records_edit_and_patch(self):
+        self.write(".agents/guard.toml", 'disable = ["prose"]\nstop_retries = 1\n')
+        self.write("a.py", "x = 1\n")
+        self.call("post", "edit", {"filePath": str(self.repo / "a.py"), "oldString": "x = 1", "newString": "x = 2"})
+        self.assertTrue(self.call("stop")["block"])
+        self.assertEqual(self.call("stop", retry=True), {})
+        self.call("post", "apply_patch", {"patchText": "*** Begin Patch\n*** Add File: b.py\n+y = 1\n*** End Patch"})
+        self.assertTrue(self.call("stop")["block"])
 
     def test_context_first_turn_adds_rules(self):
         first, later = self.call("context", first=True)["text"], self.call("context")["text"]
