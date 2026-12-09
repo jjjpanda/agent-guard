@@ -6,7 +6,6 @@ from pathlib import Path
 
 from agent_guard.adapters import antigravity
 from agent_guard.core import brevity, guard, loop
-from agent_guard.core.rules import MANUAL_ONLY
 
 from .helpers import RepoCase
 
@@ -22,8 +21,9 @@ def run_hook(stdin: bytes) -> dict:
     return json.loads(out.stdout)
 
 
-def fixtures() -> list[dict]:
-    return [json.loads(line) for line in FIXTURES.read_text(encoding="utf-8").splitlines()]
+def fixtures(base: str = CAPTURED_CWD) -> list[dict]:
+    text = FIXTURES.read_text(encoding="utf-8").replace(json.dumps(CAPTURED_CWD)[1:-1], json.dumps(base)[1:-1])
+    return [json.loads(line) for line in text.splitlines()]
 
 
 class AdapterTest(RepoCase):
@@ -54,8 +54,10 @@ class AdapterTest(RepoCase):
         self.assertEqual(single.session_id, "conv-1")
 
     def test_captured_payloads_stay_neutral(self):
-        for payload in fixtures():
-            payload = payload | {"cwd": str(self.repo), "conversationId": "c1"}
+        outside = self.repo.parent / "outside"
+        outside.mkdir()
+        for payload in fixtures(str(outside)):
+            payload = payload | {"conversationId": "c1"}
             self.assertEqual(antigravity.handle(payload), NEUTRAL.get(payload["hookEventName"], {}), payload["hookEventName"])
 
     def test_edit_comment_denied(self):
@@ -92,15 +94,15 @@ class AdapterTest(RepoCase):
         for command in ("python other.py", "node a.js"):
             self.assertEqual(antigravity.handle(self.pre("run_command", {"CommandLine": command}))["decision"], "force_ask", command)
 
-    def test_protected_edit_denied_manual_only(self):
+    def test_protected_edit_force_asks(self):
         self.write("AGENTS.md", "rules\n")
         for name, args in (("write_file", {"Path": "AGENTS.md", "Content": "x"}),
                            ("edit_file", {"Path": "AGENTS.md", "Target": "rules", "Replacement": "x"}),
                            ("replace_file_content", {"TargetFile": "AGENTS.md", "TargetContent": "rules", "ReplacementContent": "x"}),
                            ("edit_notebook", {"NotebookPath": "AGENTS.md"})):
             out = antigravity.handle(self.pre(name, args))
-            self.assertEqual(out["decision"], "deny", name)
-            self.assertTrue(out["reason"].startswith(MANUAL_ONLY), name)
+            self.assertEqual(out["decision"], "force_ask", name)
+            self.assertIn("protected", out["reason"], name)
 
     def test_allow_emits_nothing(self):
         self.assertEqual(antigravity.handle(self.pre("write_file", {"Path": "a.py", "Content": "x = 1\n"})), antigravity.NEUTRAL)
@@ -125,8 +127,13 @@ class AdapterTest(RepoCase):
         out = antigravity.handle(self.pre("read_url_content", {"Url": "https://docs.github.com/en"}))
         self.assertEqual(out, antigravity.NEUTRAL)
 
-    def test_unknown_tool_ignored(self):
-        self.assertEqual(antigravity.handle(self.pre("update_steps", {"steps": []})), antigravity.NEUTRAL)
+    def test_unknown_tool_asks_unless_allowed(self):
+        self.write(".agents/guard.toml", 'allow_tools = ["mcp_*safe_*"]\n')
+        self.assertEqual(antigravity.handle(self.pre("mcp_plug_safe_read", {}))["decision"], "allow")
+        self.assertEqual(antigravity.handle(self.pre("mcp_plug_other_write", {}))["decision"], "force_ask")
+        lazy = {"ServerName": "plug_safe", "ToolName": "read", "Arguments": {}}
+        self.assertEqual(antigravity.handle(self.pre("call_mcp_tool", lazy))["decision"], "allow")
+        self.assertEqual(antigravity.handle(self.pre("call_mcp_tool", lazy | {"ServerName": "plug_x"}))["decision"], "force_ask")
 
     def test_warnings_delivered_once(self):
         self.assertEqual(antigravity.handle(self.pre("write_file", {"Path": "a.rb", "Content": "x\n"})), antigravity.NEUTRAL)
@@ -167,6 +174,7 @@ class AdapterTest(RepoCase):
         out = self.stop()
         self.assertEqual(out["decision"], "continue")
         self.assertIn("gate --dirty \"c1\" --changed --run-tests", out["reason"])
+        self.assertEqual(self.stop(active=True)["decision"], "continue")
         self.assertEqual(self.stop(active=True), {})
 
     def test_stop_ignores_abnormal_end(self):
@@ -186,7 +194,7 @@ class WiringTest(unittest.TestCase):
         def matcher(*kinds: str) -> str:
             return "^(" + "|".join(name for name, kind in antigravity.TOOLS.items() if kind in kinds) + ")$"
 
-        self.assertEqual(spec["PreToolUse"][0]["matcher"], matcher("edit", "write", "bash", "read", "fetch"))
+        self.assertEqual(spec["PreToolUse"][0]["matcher"], matcher("edit", "write", "bash", "read", "fetch").replace(")$", "|call_mcp_tool|mcp_.*)$"))
         self.assertEqual(spec["PostToolUse"][0]["matcher"], matcher("edit", "write"))
         self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "Stop", "PreInvocation"})
 

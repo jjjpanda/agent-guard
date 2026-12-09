@@ -1,10 +1,13 @@
+import getpass
 import os
+import unittest
 
 from unittest import mock
 
 from agent_guard.core import allow, github, leak, loop, prose
-from agent_guard.core.config import DEFAULTS, DRAFT, GUARD_ROOT, load
+from agent_guard.core.config import DEFAULTS, GUARD_ROOT, draft, load, state_dir
 from agent_guard.core.event import Event
+from agent_guard.core.rules import HOME_FILES
 from agent_guard.core.guard import decide, simulate
 
 from .helpers import IDENTITY, RepoCase
@@ -25,6 +28,16 @@ class GuardTest(RepoCase):
     def test_new_comment_denied(self):
         self.write("a.py", "x = 1\n")
         self.assertEqual(self.edit("a.py", "x = 1", "x = 2  # why").action, "deny")
+
+    def test_edit_limits_checked_on_the_spot(self):
+        self.write(".agents/guard.toml", 'max_file_lines = 3\nmax_block_lines = 2\ndisable = ["seed_tests"]\n')
+        self.write("a.py", "x = 1\nbreakpoint()\n")
+        self.assertEqual(self.edit("a.py", "x = 1", "x = 2").action, "allow")
+        self.assertEqual(self.edit("a.py", "x = 1", "x = 1\nbreakpoint()").action, "deny")
+        self.assertEqual(self.edit("a.py", "x = 1", "x = 1\ny = 2\nz = 3").action, "deny")
+        self.assertEqual(self.write_event("tests/test_a.py", "a = 1\nb = 2\nc = 3\nd = 4\n").action, "allow")
+        self.write(".agents/guard.toml", 'max_file_lines = 3\ndisable = ["ratchet", "length"]\n')
+        self.assertEqual(self.edit("a.py", "x = 1", "x = 1\nbreakpoint()\ny = 2").action, "allow")
 
     def test_legacy_comment_outside_region_allowed(self):
         self.write("a.py", "# legacy\nx = 1\ny = 2\n")
@@ -120,6 +133,10 @@ class GuardTest(RepoCase):
         sealed = str(self.repo / "sub" / "sealed" / "x.csv")
         self.assertEqual(decide(Event("read", path=sealed, cwd=str(self.repo))).action, "deny")
         self.assertEqual(self.write_event("sub/c.py", "x = 1  # ok\n").action, "allow")
+        self.write("sub/.agents/guard.toml", 'firewall = ["own"]\ndisable = ["firewall", "protected"]\n')
+        self.assertEqual(decide(Event("read", path=sealed, cwd=str(self.repo))).action, "deny")
+        self.assertEqual(self.write_event("sub/a.py", "x = 1\n").action, "force_ask")
+        self.assertEqual(decide(Event("read", path=str(self.repo / "sub" / "own"), cwd=str(self.repo))).action, "allow")
 
     def test_leak_denied(self):
         for secret in (IDENTITY["email"], "/home/zed-tester/x", "C:\\Users\\zed-tester\\x"):
@@ -139,6 +156,10 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("read", path=cwd, patterns=["data/sealed/**"], cwd=cwd)).action, "deny")
         self.assertEqual(decide(Event("bash", command="cat data/sealed/x.csv", cwd=cwd)).action, "deny")
         self.assertEqual(decide(Event("bash", command="ls data/sealed", cwd=cwd)).action, "ask")
+        for command in ("F=data/sealed/x.csv; cat $F", 'F="data/sealed" && cat "${F}/x.csv"',
+                        "$F = 'data/sealed/x.csv'; Get-Content $F", "export F=data/sealed; cat $F/x.csv"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
+        self.assertEqual(decide(Event("bash", command="F=x.csv; cat $F", cwd=cwd)).action, "allow")
 
     def test_placement(self):
         self.write(".agents/guard.toml", 'placement = { ".md" = ["notes/**", "README.md"] }\n')
@@ -205,9 +226,34 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("bash", command="curl https://github.com", cwd=cwd)).action, "allow")
         self.assertEqual(decide(Event("fetch", url="https://github.com", cwd=cwd)).action, "allow")
 
+    def test_github_quoted_separators(self):
+        for command in ('curl -H "a;b" https://github.com/a', 'curl -H "a|b" https://github.com/a',
+                        "curl -H 'a&&b' https://github.com/a", 'curl -H "a||b" https://github.com/a'):
+            self.assertEqual([d.action for d in github.check(command)], ["deny"], command)
+
+    def test_shell_parsing_gaps(self):
+        cwd = str(self.repo)
+        cases = {"echo # it's\necho x > CLAUDE.md\necho 'y' it's": "force_ask",
+                 "X=\"a'b\"; echo $X > CLAUDE.md; echo $X": "force_ask",
+                 'declare X="CLAUDE.md"; echo x > $X': "force_ask", 'A=1 B="CLAUDE.md"; echo x > $B': "force_ask",
+                 "bash -c 'F=CLAUDE.md; echo x > $F'": "force_ask", 'dd if=a.txt of="out.txt"': "allow",
+                 "dd if=a of=tests/test_x.py": "force_ask", "install a.txt CLAUDE.md -m 644": "force_ask",
+                 "rsync a.txt CLAUDE.md --exclude x": "force_ask", "sed -es/a/b/ -i CLAUDE.md": "force_ask",
+                 "sed -ffix.sed -i CLAUDE.md": "force_ask", "bash -c 'echo x >\"my file.py\"'": "ask",
+                 'bash -c "rm \\"CLAUDE.md\\""': "force_ask", "cp -f a.txt b.txt": "allow"}
+        for command, action in cases.items():
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, action, command)
+        self.write(".agents/guard.toml", 'deny = ["rm *"]\nfirewall = ["d/secret"]\n')
+        self.assertEqual(decide(Event("bash", command="sudo -E -u root rm x", cwd=cwd)).action, "deny")
+        decision = decide(Event("bash", command="bash -c 'cd d && touch secret/x'", cwd=cwd))
+        self.assertIn("firewalled", decision.reason)
+
     def test_shell_write_to_protected(self):
         cwd = str(self.repo)
-        for command in ("echo x >> CLAUDE.md", "echo x > CLAUDE.md", "rm CLAUDE.md"):
+        for command in ("echo x >> CLAUDE.md", "echo x > CLAUDE.md", "rm CLAUDE.md", "sudo rm CLAUDE.md",
+                        'bash -c "rm CLAUDE.md"', "timeout 5 cp a.txt CLAUDE.md", "dd if=a.txt of=CLAUDE.md",
+                        "install -m 644 a.txt CLAUDE.md", "truncate -s 0 CLAUDE.md", "ln -sf a.txt CLAUDE.md",
+                        "patch CLAUDE.md fix.diff", "rsync a.txt CLAUDE.md"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
         self.assertEqual(decide(Event("bash", command="cat CLAUDE.md > out.txt", cwd=cwd)).action, "allow")
 
@@ -215,7 +261,7 @@ class GuardTest(RepoCase):
         cwd = str(self.repo)
         for command in ("git config --help", "git help config", "cd x && git log --help | cat"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
-        for command in ("git config -h", "git commit -m help", "echo --help"):
+        for command in ("git config -h", "git commit -m help", "echo --help", 'git commit -m "docs; git --help"'):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
         self.write(".agents/guard.toml", 'disable = ["git_help"]\n')
         self.assertEqual(decide(Event("bash", command="git help config", cwd=cwd)).action, "allow")
@@ -238,6 +284,30 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("read", path="data", patterns=["*.py"], cwd=cwd)).action, "ask")
         self.assertEqual(decide(Event("read", path="other", cwd=cwd)).action, "allow")
         self.assertEqual(decide(Event("read", path="data/sealed/x", cwd=cwd)).action, "deny")
+        self.write(".agents/guard.toml", 'firewall = ["**/secret", "data/*.csv"]\n')
+        self.assertEqual(decide(Event("read", path="other", cwd=cwd)).action, "ask")
+        self.assertEqual(decide(Event("read", path="data", cwd=cwd)).action, "ask")
+        self.write(".agents/guard.toml", 'firewall = ["data/*.csv"]\n')
+        self.assertEqual(decide(Event("read", path="other", cwd=cwd)).action, "allow")
+
+    def test_glob_firewall_spares_plain_files(self):
+        self.write(".agents/guard.toml", 'firewall = ["*.env"]\n')
+        self.write("src/a.py", "x = 1\n")
+        cwd = str(self.repo)
+        self.assertEqual(decide(Event("read", path="src/a.py", cwd=cwd)).action, "allow")
+        self.assertEqual(decide(Event("bash", command="echo x > out.txt", cwd=cwd)).action, "allow")
+        self.assertEqual(decide(Event("bash", command="cat a.env", cwd=cwd)).action, "deny")
+
+    def test_wrapped_shell_writes_checked(self):
+        cwd = str(self.repo)
+        for command in ('bash -c "echo x > CLAUDE.md"', 'sudo sh -c "echo x >CLAUDE.md"', "F=CLAUDE.md; sudo rm $F",
+                        'F=CLAUDE.md; bash -c "rm $F"', "export F=CLAUDE.md G=1; rm $F"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
+
+    def test_ignored_file_skips_limits(self):
+        self.write(".gitignore", "build/\n")
+        self.write("build/gen.py", "x = 1\n")
+        self.assertEqual(self.edit("build/gen.py", "x = 1", "x = 1\nbreakpoint()").action, "allow")
 
     def test_symlink_cannot_bypass_firewall(self):
         self.write(".agents/guard.toml", 'firewall = ["data/sealed"]\n')
@@ -268,6 +338,29 @@ class GuardTest(RepoCase):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
         self.assertEqual(decide(Event("bash", command="cp x.txt CLAUDE.md", cwd=cwd)).action, "force_ask")
 
+    def test_allow_and_deny_rules(self):
+        self.write(".agents/guard.toml", 'allow = ["git status *", "echo *"]\ndeny = ["cat /dev/null *"]\n')
+        cwd = str(self.repo)
+        cases = {"git status -s": "approve", "echo hi && git status": "approve", "echo hi && rm x": "allow",
+                 "echo $(rm x)": "allow", "echo x > CLAUDE.md": "force_ask", "cat /dev/null > a.txt": "deny",
+                 "git status; cat /dev/null": "deny"}
+        found = {c: decide(Event("bash", command=c, cwd=cwd)).action for c in cases}
+        self.assertEqual(found, cases)
+
+    def test_global_config_applies_outside_home_chain(self):
+        home = self.repo.parent / "home"
+        self.write("../home/.agents/guard.toml", 'deny = ["shred *"]\n')
+        with mock.patch("pathlib.Path.home", return_value=home):
+            self.assertEqual(decide(Event("bash", command="shred x", cwd=str(self.repo))).action, "deny")
+
+    def test_in_place_script_is_not_a_target(self):
+        cwd = str(self.repo)
+        for command in ("sed -i 's/x/y/ CLAUDE.md' notes.txt", "sed --in-place --expression='s/CLAUDE.md/x/' notes.txt",
+                        "sed -i -e 's/a/b/' -e 's/CLAUDE.md/c/' notes.txt"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+        for command in ("sed -i 's/a/b/' CLAUDE.md", "sed -n -i -f x.sed CLAUDE.md", "perl -i.bak -pe 's/a/b/' CLAUDE.md"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
+
     def test_guard_config_files_protected(self):
         self.write(".agents/guard.toml", 'leak_patterns_file = "leaks.txt"\n')
         for rel in ("leaks.txt", "plugins/x/hooks/hooks.json"):
@@ -284,13 +377,14 @@ class GuardTest(RepoCase):
             self.assertEqual(self.write_event(rel, "x\n").action, "allow", rel)
 
     def test_home_claude_files_protected(self):
-        home = os.path.expanduser("~")
+        home = str(HOME_FILES[0].parent)
         for path in (".claude.json", ".claude/scripts/conso-beep/beep.py"):
             event = Event("write", path=os.path.join(home, path), content="x\n", cwd=str(self.repo))
             self.assertEqual(decide(event).action, "force_ask", path)
-        for var in ("$HOME", "${HOME}", "%USERPROFILE%", "$env:USERPROFILE"):
-            command = f"echo x > {var}/.claude.json"
-            self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "force_ask", command)
+        with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
+            for var in ("$HOME", "${HOME}", "%USERPROFILE%", "$env:USERPROFILE"):
+                command = f"echo x > {var}/.claude.json"
+                self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "force_ask", command)
 
     def test_parallel_edits_apply_to_original(self):
         path = self.write("a.py", "a = 1\nb = 2\nb = 2\n")
@@ -309,6 +403,9 @@ class GuardTest(RepoCase):
         regexes = leak.patterns(load(None), {"user": "bob"})
         self.assertEqual(leak.scan("bob_count = bob2 + x_bob", regexes), [])
         self.assertEqual(leak.scan("by bob.", regexes), ["bob"])
+        regexes = leak.patterns(load(None), {"home": "/Users/me"})
+        self.assertEqual(leak.scan("open /Users/media/a", regexes), [])
+        self.assertEqual(leak.scan("open /Users/me/a", regexes), ["Users/me"])
 
     def test_shell_redirect_in_guard_root_allowed(self):
         decision = decide(Event("bash", command="git status 2>/dev/null", cwd=str(GUARD_ROOT)))
@@ -345,11 +442,13 @@ class GuardTest(RepoCase):
         self.assertNotEqual(action(gate), "approve")
 
     def test_draft_file_is_writable(self):
-        self.assertEqual(decide(Event("write", path=str(DRAFT), cwd=str(self.repo), content="x")).action, "allow")
-        with mock.patch("agent_guard.core.rules.STATE_DIR", DRAFT.parent):
-            self.assertEqual(decide(Event("write", path=str(DRAFT), cwd=str(self.repo), content="x")).action, "allow")
-            other = decide(Event("write", path=str(DRAFT.parent / "x.json"), cwd=str(self.repo), content="x"))
-            self.assertNotEqual(other.action, "allow")
+        self.assertEqual(decide(Event("write", path=str(draft()), cwd=str(self.repo), content="x")).action, "allow")
+        other = decide(Event("write", path=str(self.state / "x.json"), cwd=str(self.repo), content="x"))
+        self.assertNotEqual(other.action, "allow")
+
+    def test_state_dir_falls_back_per_user(self):
+        with mock.patch.dict(os.environ, {"TMPDIR": "", "TEMP": "", "TMP": ""}):
+            self.assertEqual(state_dir().name, f"agent-guard-{getpass.getuser()}")
 
     def test_ask_runners_and_custom_rules(self):
         cwd = str(self.repo)
@@ -394,3 +493,9 @@ class GuardTest(RepoCase):
         self.write(".agents/guard.toml", 'disable = ["ask"]\n')
         self.assertEqual(bash("python other.py"), "allow")
         self.assertEqual(bash("node a.js"), "allow")
+
+
+class IdentityTest(unittest.TestCase):
+    def test_gate_identity_reads_email_each_time(self):
+        with mock.patch.object(leak, "git_email", side_effect=["a@x.invalid", "b@x.invalid"]):
+            self.assertEqual([leak.identity(".")["email"] for _ in range(2)], ["a@x.invalid", "b@x.invalid"])

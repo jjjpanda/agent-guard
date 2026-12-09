@@ -7,17 +7,17 @@ import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from .config import STATE_DIR
+from .config import state_dir
 
 
 def session_file(session_id: str, kind: str) -> Path:
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", session_id or "default")
-    return STATE_DIR / kind / f"{safe}.json"
+    return state_dir() / kind / f"{safe}.json"
 
 
 def pass_file(root) -> Path:
     digest = hashlib.sha1(os.path.normcase(os.path.realpath(root)).encode()).hexdigest()[:16]
-    return STATE_DIR / "passed" / digest
+    return state_dir() / "passed" / digest
 
 
 def load(path: Path, default):

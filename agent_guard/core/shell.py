@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 
 from .. import scanners
 from . import seed
@@ -13,11 +14,16 @@ PATH_FLAGS = {"-path", "-filepath", "-literalpath", "-lp", "-pspath"}
 VALUE_FLAGS = {"-value", "-inputobject", "-encoding", "-width", "-stream", "-filter", "-include", "-exclude"}
 DOTNET_WRITER = re.compile(r"\b(?:writealltext|appendalltext|writealllines|appendalllines|writeallbytes)\b", re.I)
 IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compile(r"^-[A-Za-z]*i")}
+SCRIPT_FLAG = re.compile(r"^(?:--expression|--file|-[A-Za-z]*[eEf])")
 REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?<![-=<])\d?>[>|]?(?!&)\s*(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
 MUTATORS = {"new-item", "copy-item", "move-item", "rename-item", "remove-item", "cp", "mv", "rm", "rmdir", "del", "erase",
-            "copy", "move", "ren", "touch", "ni", "cpi", "mi", "rni", "ri"}
-COPIERS = {"cp", "copy", "copy-item", "cpi"}
+            "copy", "move", "ren", "touch", "ni", "cpi", "mi", "rni", "ri", "truncate", "patch"}
+COPIERS = {"cp", "copy", "copy-item", "cpi", "install", "rsync", "ln"}
+COPY_FLAGS = {"install": {"-m", "-o", "-g"}, "rsync": {"-e", "-f"}}
+COPY_LONG = {"--mode", "--owner", "--group", "--suffix", "--exclude", "--include", "--filter", "--rsh",
+             "--exclude-from", "--include-from", "--files-from"}
+TARGET_T = {"cp", "install", "ln"}
 MOVERS = {"mv", "move", "move-item", "mi", "ren", "rename-item", "rni"}
 CREATORS = {"new-item", "ni", "touch"}
 RENAMERS = {"ren", "rename-item", "rni"}
@@ -26,12 +32,71 @@ GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
 CHDIR = {"cd", "chdir", "set-location", "sl", "pushd", "push-location"}
 TOKEN = re.compile(r'"([^"]+)"|\'([^\']+)\'|([^\s"\'<>|;&(),]+)')
 SEGMENTS = re.compile(r";|&&|\|\||\n")
+PIPE = re.compile(r"\|")
+VARIABLE = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
+ASSIGNED = re.compile(r"^\s*(?:export\s+|set\s+|\$)?([A-Za-z_]\w*)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;|&]*)\s*$", re.I)
+DECLARERS = {"export", "declare", "local", "readonly", "typeset"}
+REDIRECT_WORD = re.compile(r"^\d?>")
+DQUOTE_BAD = set("$`\r\n")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 LISTING = {"ls", "dir", "gci", "get-childitem", "test-path", "wc", "measure", "measure-object"}
 
 
+def quote_end(command: str, start: int) -> int | None:
+    if start > 0 and (command[start - 1] == "\\" or command[start - 1 : start + 1] == "$'"):
+        return None
+    end = command.find(command[start], start + 1)
+    if end < 0:
+        return None
+    inner = command[start + 1 : end]
+    if command[start] == '"' and (inner.endswith("\\") or any(ch in DQUOTE_BAD for ch in inner)):
+        return None
+    return end
+
+
+def masked(command: str) -> str | None:
+    out, i = [], 0
+    while i < len(command):
+        if command[i] == "#" and (i == 0 or command[i - 1] in " \t\n;&|("):
+            end = command.find("\n", i)
+            end = len(command) if end < 0 else end
+            out.append("x" * (end - i))
+            i = end
+        elif command[i] in "'\"":
+            end = quote_end(command, i)
+            if end is None:
+                return None
+            out.append(command[i] + "x" * (end - i - 1) + command[end])
+            i = end + 1
+        else:
+            out.append(command[i])
+            i += 1
+    return "".join(out)
+
+
+def split_outside(pattern: re.Pattern, text: str) -> list[str]:
+    mask = masked(text)
+    if mask is None:
+        return pattern.split(text)
+    cuts = [0] + [p for m in pattern.finditer(mask) for p in (m.start(), m.end())] + [len(text)]
+    return [text[cuts[i]:cuts[i + 1]] for i in range(0, len(cuts), 2)]
+
+
+def pipes(segment: str) -> list[str]:
+    return split_outside(PIPE, segment)
+
+
 def tokens(text: str) -> list[str]:
     return [next(g for g in groups if g) for groups in TOKEN.findall(text)]
+
+
+def lex_words(text: str) -> list[str] | None:
+    lex = shlex.shlex(text, posix=True, punctuation_chars="()")
+    lex.whitespace_split, lex.commenters, lex.escape = True, "", "\\" if '\\"' in text else ""
+    try:
+        return list(lex)
+    except ValueError:
+        return None
 
 
 def command(stage: str) -> tuple[str, list[str]]:
@@ -51,21 +116,55 @@ def positional(args: list[str], skip: set[str]) -> list[str]:
     return [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1].lower() not in skip)]
 
 
-def copy_paths(args: list[str]) -> tuple[list[str], str | None]:
-    files = positional(args, VALUE_FLAGS | {"-destination"})
-    if (target := flag_value(args, {"-destination"})) is not None:
+def targets_dir(name: str, flag: str) -> bool:
+    return flag.lower() == "-destination" or flag == "--target-directory" or (flag == "-t" and name in TARGET_T)
+
+
+def copy_paths(name: str, args: list[str]) -> tuple[list[str], str | None]:
+    files, target, skip = [], None, COPY_FLAGS.get(name, set()) | COPY_LONG
+    for i, arg in enumerate(args):
+        prev = args[i - 1] if i else ""
+        if targets_dir(name, prev):
+            target = arg
+        elif arg.startswith("--target-directory="):
+            target = arg.split("=", 1)[1]
+        elif not arg.startswith("-") and prev.lower() not in VALUE_FLAGS and prev not in skip:
+            files.append(arg)
+    if target is not None:
         return files, target
     return files[:-1], files[-1] if files else None
 
 
+def dd_targets(stage: str) -> list[str]:
+    return [w[3:] for w in lex_words(stage) or tokens(stage) if w.startswith("of=")]
+
+
 def write_targets(stage: str) -> list[str]:
     name, args = command(stage)
+    if name == "dd":
+        return dd_targets(stage)
+    return named_targets(name, args, stage)
+
+
+def edited_in_place(args: list[str]) -> list[str]:
+    files, skip, scripted = [], False, False
+    for arg in args:
+        if skip:
+            skip = False
+        elif found := SCRIPT_FLAG.match(arg):
+            skip, scripted = found.end() == len(arg), True
+        elif not arg.startswith("-"):
+            files.append(arg)
+    return files if scripted else files[1:]
+
+
+def named_targets(name: str, args: list[str], stage: str) -> list[str]:
     if name in COPIERS:
-        return [t for t in copy_paths(args)[1:] if t is not None]
+        return [t for t in copy_paths(name, args)[1:] if t is not None]
     if name in WRITERS or name in MUTATORS or DOTNET_WRITER.search(stage):
         return args
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
-        return args
+        return edited_in_place(args)
     if name == "git" and args[:1] and args[0].lower() in GIT_MUTATORS:
         return args[1:]
     return []
@@ -98,15 +197,17 @@ def new_item(args: list[str], leaf: str, cwd: str) -> list[str]:
     return [resolve(os.path.join(folder, leaf), cwd)]
 
 
-def copied(args: list[str], cwd: str) -> list[str]:
-    sources, target = copy_paths(args)
+def copied(name: str, args: list[str], cwd: str) -> list[str]:
+    sources, target = copy_paths(name, args)
     return destination(sources, target, cwd) if sources and target is not None else []
 
 
 def written(name: str, args: list[str], stage: str) -> list[str]:
     files = operands(args)
+    if name == "dd":
+        return dd_targets(stage)
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
-        return files[-1:]
+        return edited_in_place(args)
     if name in WRITERS and name not in TEE:
         return path_argument(args)
     if name in WRITERS or name in CREATORS or DOTNET_WRITER.search(stage):
@@ -121,7 +222,7 @@ def created(stage: str, cwd: str) -> list[str]:
     if name in {"new-item", "ni"} and (leaf := flag_value(args, {"-name"})) is not None:
         return new_item(args, leaf, cwd)
     if name in COPIERS or name in MOVERS:
-        return copied(args, cwd)
+        return copied(name, args, cwd)
     return [resolve(a, cwd) for a in written(name, args, stage)]
 
 
@@ -135,7 +236,7 @@ def path_argument(args: list[str]) -> list[str]:
 
 
 def listing_only(segment: str) -> bool:
-    return all(command(stage)[0] in LISTING for stage in segment.split("|"))
+    return all(command(stage)[0] in LISTING for stage in pipes(segment))
 
 
 def is_code(path: str) -> bool:
@@ -158,7 +259,7 @@ class Configs(dict):
 def write_sets(segment: str, cwd: str) -> tuple[set[str], set[str]]:
     targets = {resolve(t, cwd) for t in REDIRECT.findall(segment) if t and t.strip("\"'").lower() not in NULL_TARGETS}
     creates = set(targets)
-    for stage in segment.split("|"):
+    for stage in pipes(segment):
         targets |= {resolve(t, cwd) for t in write_targets(stage)}
         creates |= set(created(stage, cwd))
     return targets, creates
@@ -181,7 +282,7 @@ def written_path(path: str, cfg: dict) -> Decision | None:
 
 
 def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
-    for token in tokens(segment):
+    for token in [*tokens(segment), *sorted(targets)]:
         path = resolve(token, cwd)
         if token.startswith("-") and path not in targets:
             continue
@@ -210,7 +311,7 @@ def placed(creates: set[str], configs: Configs):
 
 
 def check_segment(segment: str, cwd: str):
-    if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in segment.split("|")):
+    if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in pipes(segment)):
         yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.")
     targets, creates = write_sets(segment, cwd)
     configs = Configs()
@@ -218,9 +319,46 @@ def check_segment(segment: str, cwd: str):
     yield from placed(creates, configs)
 
 
+def expand(segment: str, values: dict[str, str]) -> str:
+    return VARIABLE.sub(lambda m: values.get(m.group(1), m.group(0)), segment)
+
+
+def assigned(segment: str) -> dict[str, str]:
+    if found := ASSIGNED.match(segment):
+        return {found.group(1): found.group(2).strip("\"'")}
+    words = lex_words(segment) or tokens(segment)
+    if words[:1] and words[0].lower() in DECLARERS:
+        words = operands(words[1:])
+    pairs = [w.split("=", 1) for w in words if ASSIGNMENT.match(w)]
+    return dict(pairs) if words and len(pairs) == len(words) else {}
+
+
+def expanded(command_line: str) -> str:
+    mask = masked(command_line) or command_line
+    cuts = [m.span() for m in SEGMENTS.finditer(mask)] + [(len(command_line), len(command_line))]
+    values, out, last = {}, [], 0
+    for start, end in cuts:
+        segment = expand(command_line[last:start], values)
+        values |= {k: v for k, v in assigned(segment).items() if not set(v) & set("'\"")}
+        out.append(segment + command_line[start:end])
+        last = end
+    return "".join(out)
+
+
+def joined_word(word: str) -> str:
+    if not (found := REDIRECT_WORD.match(word)):
+        return shlex.quote(word)
+    rest = word[found.end():]
+    return found.group() + (shlex.quote(rest) if rest else "")
+
+
+def joined(words: list[str]) -> str:
+    return " ".join(joined_word(w) for w in words)
+
+
 def check(command_line: str, cwd: str):
     decisions = []
-    for segment in SEGMENTS.split(command_line or ""):
+    for segment in split_outside(SEGMENTS, expanded(command_line or "")):
         decisions += check_segment(segment, cwd)
         name, args = command(segment)
         dirs = [a for a in operands(args) if a.lower() != "/d"]

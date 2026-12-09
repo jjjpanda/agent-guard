@@ -1,8 +1,10 @@
 import re
 
-from .lexer import Span, brace_blocks, find_end
+from .lexer import Span, brace_blocks, brace_scores, find_end
 
 EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
+BRANCH = re.compile(r"\b(?:if|for|while|case|catch)\b|&&|\|\||\?\?")
+CONTROL = re.compile(r"(?:if|else|for|while|do|switch|try|catch|finally)\b")
 WORD = re.compile(r"[A-Za-z0-9_$]+")
 REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^") | {"", "return", "typeof", "case", "do", "else", "in", "of", "new",
                                               "delete", "void", "throw", "yield", "await", "instanceof"}
@@ -95,6 +97,12 @@ def tag(text: str, i: int, stack: list, found: list) -> tuple[int, str | None]:
     if text.startswith("/>", i):
         stack.pop()
         return i + 2, None if stack and stack[-1][0] == "children" else ")"
+    if c == "<":
+        stack[-1][1] += 1
+        return i + 1, None
+    if c == ">" and stack[-1][1]:
+        stack[-1][1] -= 1
+        return i + 1, None
     if c == ">":
         stack.pop()
         if stack and stack[-1][0] == "children":
@@ -173,3 +181,7 @@ def spans(text: str, ext: str) -> list[Span]:
 
 def long_blocks(text: str, ext: str, limit: int) -> list[tuple[int, int]]:
     return brace_blocks(text, spans(text, ext), limit)
+
+
+def complexity(text: str, ext: str) -> list[tuple[str, int, int, int, int]]:
+    return brace_scores(text, spans(text, ext), BRANCH, CONTROL)

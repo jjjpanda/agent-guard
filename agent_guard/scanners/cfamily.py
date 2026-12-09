@@ -1,6 +1,6 @@
 import re
 
-from .lexer import Span, brace_blocks, find_end, scan
+from .lexer import Span, brace_blocks, brace_scores, find_end, scan
 
 EXTENSIONS = {
     ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".ino",
@@ -10,8 +10,12 @@ EXTENSIONS = {
 }
 CPP_RAW = re.compile(r'(?:u8|[uUL])?R"([^()\\\s]{0,16})\(')
 RUST_RAW = re.compile(r'b?r(#*)"')
+BRANCH = re.compile(r"\b(?:if|for|foreach|while|case|catch|when|guard)\b|&&|\|\|")
+CONTROL = re.compile(r"(?:if|else|for|foreach|while|do|switch|try|catch|finally|loop|match|select|when|guard|defer)\b|unsafe\s*$")
 CHAR = re.compile(r"'(?:\\.[^'\n]{0,10}|[^\\'\n])'")
 STRINGS = (('"', '"', "\\", True),)
+DART_STRINGS = (("r'''", "'''", None, False), ('r"""', '"""', None, False), ("r'", "'", None, True), ('r"', '"', None, True),
+                ("'''", "'''", "\\", False), ("'", "'", "\\", True), *STRINGS)
 
 
 def identifier_before(text: str, i: int) -> bool:
@@ -49,7 +53,7 @@ def special_for(ext: str):
         c = text[i]
         if text.startswith('"""', i):
             return Span("string", i, find_end(text, '"""', i + 3))
-        if c == "'":
+        if c == "'" and ext != ".dart":
             m = CHAR.match(text, i)
             return Span("string", i, m.end()) if m else Span("code", i, i + 1)
         if c == "`" and ext == ".go":
@@ -72,8 +76,13 @@ def special_for(ext: str):
 
 
 def spans(text: str, ext: str) -> list[Span]:
-    return scan(text, line=("//",), blocks=(("/*", "*/"),), strings=STRINGS, special=special_for(ext))
+    strings = DART_STRINGS if ext == ".dart" else STRINGS
+    return scan(text, line=("//",), blocks=(("/*", "*/"),), strings=strings, special=special_for(ext))
 
 
 def long_blocks(text: str, ext: str, limit: int) -> list[tuple[int, int]]:
     return brace_blocks(text, spans(text, ext), limit)
+
+
+def complexity(text: str, ext: str) -> list[tuple[str, int, int, int, int]]:
+    return brace_scores(text, spans(text, ext), BRANCH, CONTROL)

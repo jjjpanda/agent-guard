@@ -2,7 +2,7 @@ import fnmatch
 import os
 from pathlib import Path
 
-from .config import DRAFT, GUARD_ROOT, STATE_DIR, matches, same, under
+from .config import GUARD_ROOT, draft, matches, same, state_dir, under
 
 RULE_FILES = {"agents.md", "claude.md", "gemini.md"}
 CONFIG = {
@@ -48,7 +48,7 @@ def guard_file(path: str, cfg: dict) -> bool:
         bool(cfg["leak_patterns_file"] and same(path, cfg["leak_patterns_file"]))
         or any(same(path, p) for p in cfg["plugins"] if p.endswith(".py"))
         or under(path, GUARD_ROOT)
-        or (under(path, STATE_DIR) and not same(path, DRAFT))
+        or (under(path, state_dir()) and not same(path, draft()))
     )
 
 

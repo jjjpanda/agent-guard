@@ -5,7 +5,6 @@ from pathlib import Path
 from ..core import brevity, guard, loop
 from ..core.config import resolve
 from ..core.event import Decision, Event
-from ..core.rules import MANUAL_ONLY
 from ..gate.install import ensure_global
 
 TOOLS = {
@@ -52,7 +51,10 @@ def last_reply(path: str) -> str:
 
 
 def tool_name(payload: dict) -> str:
-    return payload["toolCall"]["name"] if payload.get("hookEventName") in ("PreToolUse", "PostToolUse") else ""
+    if payload.get("hookEventName") not in ("PreToolUse", "PostToolUse"):
+        return ""
+    name, args = payload["toolCall"]["name"], payload["toolCall"].get("args") or {}
+    return f"mcp_{args.get('ServerName', '')}_{args.get('ToolName', '')}" if name == "call_mcp_tool" else name
 
 
 def search_patterns(data: dict) -> list[str]:
@@ -64,16 +66,15 @@ def stop_reply(payload: dict) -> str:
     return last_reply(payload.get("transcriptPath", "")) if payload.get("hookEventName") == "Stop" else ""
 
 
-def to_event(payload: dict) -> Event | None:
+def to_event(payload: dict) -> Event:
     name = tool_name(payload)
     data = (payload.get("toolCall") or {}).get("args") or {}
-    tool = TOOLS.get(name)
-    if tool is None and name:
-        return None
+    tool = TOOLS.get(name, "tool" if name else "")
     cwd = data.get("Cwd") or payload.get("cwd", "")
     path = next((data[k] for k in PATH_KEYS if data.get(k)), "")
     return Event(
-        tool=tool or "",
+        tool=tool,
+        name=name,
         path=path,
         edits=edits(data) if tool == "edit" else [],
         parallel="TargetContent" not in data,
@@ -103,12 +104,8 @@ def pre_invocation(payload: dict) -> dict:
     return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}
 
 
-def pre_tool(event: Event | None) -> dict:
-    if event is None:
-        return NEUTRAL
+def pre_tool(event: Event) -> dict:
     decision = guard.decide(event)
-    if decision.action == "force_ask" and event.tool in ("edit", "write"):
-        decision = Decision("deny", f"{MANUAL_ONLY} {decision.reason}", decision.warnings)
     loop.queue_warnings(event.session_id, decision.warnings)
     return pre_output(decision)
 
@@ -121,7 +118,7 @@ def handle(payload: dict) -> dict:
     if event_name == "PreToolUse":
         return pre_tool(event)
     if event_name == "PostToolUse":
-        if event and not payload.get("error"):
+        if not payload.get("error"):
             loop.record_edit(event)
         return {}
     if event_name == "Stop" and payload.get("terminationReason") in STOP_REASONS:

@@ -20,15 +20,14 @@ def edits(name: str, data: dict) -> list[dict]:
     return [{"old": e.get("old_string", ""), "new": e.get("new_string", ""), "replace_all": bool(e.get("replace_all"))} for e in items]
 
 
-def to_event(payload: dict) -> Event | None:
+def to_event(payload: dict) -> Event:
     name = payload["tool_name"] if payload.get("hook_event_name") in ("PreToolUse", "PostToolUse") else ""
     data = payload.get("tool_input") or {}
-    tool = TOOLS.get(name)
-    if tool is None and name:
-        return None
+    tool = TOOLS.get(name, "tool" if name else "")
     pattern = data.get(PATTERN_KEY.get(name, ""))
     return Event(
-        tool=tool or "",
+        tool=tool,
+        name=name,
         path=next((data[k] for k in PATH_KEYS if data.get(k)), ""),
         edits=edits(name, data),
         content=data.get("content", "") if name == "Write" else None,
@@ -66,15 +65,12 @@ def handle(payload: dict) -> dict:
     event_name = payload["hook_event_name"]
     event = to_event(payload)
     if event_name == "PreToolUse":
-        if event is None:
-            return {}
         decision = guard.decide(event)
         if decision.action == "force_ask" and payload.get("permission_mode", "default") != "default":
             decision = Decision("deny", f"{MANUAL_ONLY} {decision.reason}", decision.warnings)
         return pre_output(decision)
     if event_name == "PostToolUse":
-        if event:
-            loop.record_edit(event)
+        loop.record_edit(event)
         return {}
     if event_name in ("UserPromptSubmit", "SessionStart"):
         return context(event_name, payload.get("cwd", ""))
@@ -85,12 +81,16 @@ def handle(payload: dict) -> dict:
 
 
 def main() -> int:
+    return run(handle)
+
+
+def run(handler, crash: str = "ask") -> int:
     payload = None
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
         if not isinstance(payload, dict):
             raise ValueError("payload is not an object")
-        out = handle(payload)
+        out = handler(payload)
     except Exception as error:
         reason = f"agent-guard: hook failed ({type(error).__name__}: {error}); manual review required."
         fields = payload if isinstance(payload, dict) else {}
@@ -98,6 +98,6 @@ def main() -> int:
         if event_name == "Stop":
             out = {} if fields.get("stop_hook_active") else {"decision": "block", "reason": reason}
         else:
-            out = {} if event_name in ("PostToolUse", "UserPromptSubmit", "SessionStart") else pre_output(Decision("ask", reason))
+            out = {} if event_name in ("PostToolUse", "UserPromptSubmit", "SessionStart") else pre_output(Decision(crash, reason))
     sys.stdout.write(json.dumps(out) if out else "")
     return 0

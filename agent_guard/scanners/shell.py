@@ -1,6 +1,6 @@
 import re
 
-from .lexer import Span, find_end, scan
+from .lexer import Span, brace_scores, find_end, keyword_depth, scan
 
 EXTENSIONS = {
     ".sh", ".bash", ".zsh", ".ksh",
@@ -15,6 +15,14 @@ TOML_STRINGS = (('"""', '"""', "\\", False), ("'''", "'''", None, False), ('"', 
 YAML_STRINGS = (('"', '"', "\\", True), ("'", "'", None, True))
 CMAKE_STRINGS = (('"', '"', "\\", False), ("[[", "]]", None, False))
 CMAKE_BRACKET = re.compile(r"#\[(=*)\[")
+SH = {".sh", ".bash", ".zsh", ".ksh"}
+POWERSHELL = {".ps1", ".psm1", ".psd1"}
+SH_BRANCH = re.compile(r"(?<![\w-])(?:if|elif|for|while|until|case)(?![\w=-])|&&|\|\|")
+SH_OPEN = re.compile(r"(?<![\w-])(?:if|for|while|until|case|select)(?![\w=-])")
+SH_CLOSE = re.compile(r"(?<![\w-])(?:fi|done|esac)(?![\w=-])")
+PS_BRANCH = re.compile(r"\b(?:if|elseif|for|foreach|while|until|catch|trap)\b|-and\b|-or\b|&&|\|\|", re.I)
+PS_CONTROL = re.compile(r"(?:if|elseif|else|for|foreach|while|do|switch|try|catch|finally)\b", re.I)
+NEVER = re.compile(r"(?!)")
 BLOCK_SCALAR = re.compile(r"[|>][0-9+-]{0,2}[ \t]*(?:#[^\r\n]*)?(?=\r?\n|$)")
 
 
@@ -56,7 +64,7 @@ def cmake_bracket(text: str, i: int) -> Span | None:
 
 
 def spans(text: str, ext: str) -> list[Span]:
-    if ext in (".ps1", ".psm1", ".psd1"):
+    if ext in POWERSHELL:
         return scan(text, line=("#",), blocks=(("<#", "#>"),), strings=PS_STRINGS, breaks=" \t\n;|&({")
     if ext == ".toml":
         return scan(text, line=("#",), strings=TOML_STRINGS)
@@ -65,3 +73,11 @@ def spans(text: str, ext: str) -> list[Span]:
     if ext in (".cmake", "cmakelists.txt"):
         return scan(text, line=("#",), strings=CMAKE_STRINGS, special=cmake_bracket)
     return scan(text, line=("#",), strings=SH_STRINGS, breaks=" \t\n;|&", special=heredoc)
+
+
+def complexity(text: str, ext: str) -> list[tuple[str, int, int, int, int]]:
+    if ext in POWERSHELL:
+        return brace_scores(text, spans(text, ext), PS_BRANCH, PS_CONTROL)
+    if ext in SH:
+        return brace_scores(text, spans(text, ext), SH_BRANCH, NEVER, lambda body: keyword_depth(body, SH_OPEN, SH_CLOSE))
+    return []

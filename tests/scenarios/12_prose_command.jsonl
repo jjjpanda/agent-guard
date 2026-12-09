@@ -20,5 +20,6 @@
 {"step":"fs","write":"app.py","content":"x = 2\n"}
 {"step":"post","tool":"edit","path":"app.py"}
 {"step":"stop","retry":false,"reply":"bad reply","expect":"block","lists":["."]}
+{"step":"stop","retry":true,"reply":"bad reply","expect":"block","lists":["."]}
 {"step":"stop","retry":true,"reply":"bad reply","expect":"block","mentions":"sentence 1 (9/6)"}
 {"step":"stop","retry":true,"reply":"bad reply","expect":"allow"}

@@ -3,9 +3,10 @@ import io
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 from agent_guard.adapters import claude
-from agent_guard.core import loop, state
+from agent_guard.core import config, loop, state
 from agent_guard.gate import main
 
 from .helpers import RepoCase
@@ -61,9 +62,14 @@ class StopLoopTest(RepoCase):
         self.post("a.py")
         self.assertEqual(self.stop()["decision"], "block")
 
-    def test_stop_retry_respected(self):
+    def test_stop_retries_block_up_to_limit(self):
         self.post("a.py")
+        self.assertEqual(self.stop()["decision"], "block")
+        self.assertEqual(self.stop(active=True)["decision"], "block")
         self.assertEqual(self.stop(active=True), {})
+        self.assertEqual(self.stop()["decision"], "block")
+        with mock.patch.dict(config.DEFAULTS, {"stop_retries": 1}):
+            self.assertEqual(self.stop(active=True), {})
 
     def test_ignored_files_do_not_dirty(self):
         self.write(".gitignore", "build/\n")

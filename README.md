@@ -1,6 +1,6 @@
 # agent-guard
 
-Guardrails for Claude Code and Antigravity. Python 3.11+, stdlib only.
+Guardrails for Claude Code, Antigravity, Codex and opencode. Python 3.11+, stdlib only.
 
 ## Principles
 
@@ -41,6 +41,7 @@ Before replying, cut anything that could confuse or overwhelm.
 8. No "done" without proof. 
 
 After editing a repo, the agent cannot stop until linters and existing tests pass.
+The Stop hook blocks up to `stop_retries` stops in a row before it lets one through.
 Tests must finish within the edit time or `test_timeout`, whichever is longer.
 Creating any of a repo's first `seed_tests` test files requires manual approval.
 
@@ -64,6 +65,8 @@ def load(path: Path) -> list[dict]:
 
 - **Claude Code:** merge [hooks.sample.json](hooks.sample.json) into `~/.claude/settings.json`.
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
+- **Codex:** merge [hooks.codex.sample.json](hooks.codex.sample.json) into `~/.codex/hooks.json`, then trust it in `/hooks`. Codex cannot ask, so every ask is a deny.
+- **opencode:** a plugin pipes tool calls, context, and idle stops to `guard.py opencode` as JSON (`event`: pre, post, context, stop).
 - **Per-repo config (optional):** copy [guard.sample.toml](guard.sample.toml) to `.agents/guard.toml`.
 - **Git hooks:** run `guard.py gate --install-hooks`.
   - It adds pre-commit and pre-push hooks to the repo and its child repos; both run the tests.
@@ -86,10 +89,14 @@ python -I -S -m unittest discover -s tests -t .
 
 ## Allowed commands
 
+- agent-guard holds the allowlist for both harnesses; leave their own permission lists empty.
+- `allow`, `ask` and `deny` in `.agents/guard.toml` take command patterns such as `git status *`.
+  - A command runs unprompted only if every part of it matches `allow`.
+  - `~/.agents/guard.toml` applies to every repo.
+- MCP tools ask unless they match a glob in `allow_tools`. Opt out with `disable = ["allow_tools"]`.
 - The exact commands agent-guard hands to agents skip the permission prompt in both harnesses:
   - the Stop hook's verify command for that session
   - the prose check on the draft file, with or without `--detail`
-- The match is exact text; anything else goes to the harness as usual. Allow your own commands in the harness's settings.
 - A command that another check asks about or denies is never approved.
 - Script runners (`python`, `py`, `node`, `npx`, `deno`, `bun`, `bunx`, `tsx`, `ts-node`, `ruby`, `perl`, `php`, `lua`, and `uv run`, `poetry run`, `npm exec`) and `ask = [...]` rules prompt first.
 - Opt out with `disable = ["allow"]` or `disable = ["ask"]`.

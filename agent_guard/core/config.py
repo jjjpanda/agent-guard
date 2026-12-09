@@ -1,28 +1,32 @@
 import fnmatch
+import getpass
 import os
 import re
 import tomllib
 from pathlib import Path
 
 GUARD_ROOT = Path(__file__).resolve().parents[2]
-STATE_DIR = Path(os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp") / "agent-guard"
 CONFIG = Path(".agents") / "guard.toml"
 STRATA = GUARD_ROOT / "strata" / ".venv" / ("Scripts/strata.exe" if os.name == "nt" else "bin/strata")
 PREFS = GUARD_ROOT / "prose.json"
 ENTRY = (GUARD_ROOT / "guard.py").as_posix()
-DRAFT = STATE_DIR / "draft.md"
 HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
+GLOB = re.compile(r"[*?\[]")
 DEFAULTS = {
     "disable": [],
     "protected": [],
     "firewall": [],
     "ask": [],
+    "allow": [],
+    "deny": [],
+    "allow_tools": [],
     "leak_patterns": [],
     "leak_patterns_file": "",
     "test_command": "",
     "test_timeout": 150,
     "seed_tests": 3,
+    "stop_retries": 2,
     "plugins": [],
     "placement": {},
     "max_file_lines": 800,
@@ -31,9 +35,25 @@ DEFAULTS = {
     "max_nesting": 4,
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
 }
-MERGED = ("protected", "firewall", "ask")
+MERGED = ("protected", "firewall", "ask", "allow", "deny", "allow_tools")
 OUTSIDE = "outside:"
 PLACEMENT = "agent-guard: {path} is outside the folders .agents/guard.toml allows for this file type (placement)."
+
+
+def user() -> str:
+    try:
+        return getpass.getuser()
+    except (OSError, KeyError):
+        return str(os.getuid())
+
+
+def state_dir() -> Path:
+    base = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP")
+    return Path(os.path.realpath(Path(base) / "agent-guard" if base else Path("/tmp") / f"agent-guard-{user()}"))
+
+
+def draft() -> Path:
+    return state_dir() / "draft.md"
 
 
 def resolve(path: str, cwd: str) -> str:
@@ -62,14 +82,29 @@ def local_plugin(base: Path, name: str) -> str:
     return path if under(path, base) else OUTSIDE + name
 
 
+def merge(cfg: dict, data: dict, base: Path) -> None:
+    off = {*data.get("disable", cfg["disable"])}
+    for key in MERGED:
+        data[key] = cfg[key] + ([] if {key, "all"} & off else [(base, pattern) for pattern in data.get(key, [])])
+    data["inherited"] = [key for key in MERGED if cfg[key]]
+
+
+def bases(root: Path | None) -> list[Path]:
+    home, chain = Path.home(), []
+    for folder in (root, *root.parents) if root else ():
+        if folder == home:
+            break
+        chain.append(folder)
+    return [home, *reversed(chain)]
+
+
 def load(root: Path | None) -> dict:
     cfg = dict(DEFAULTS, root=root)
-    for base in reversed((root, *root.parents) if root else ()):
+    for base in bases(root):
         if not (base / CONFIG).is_file():
             continue
         data = tomllib.loads((base / CONFIG).read_text(encoding="utf-8"))
-        for key in MERGED:
-            data[key] = cfg[key] + [(base, pattern) for pattern in data.get(key, [])]
+        merge(cfg, data, base)
         if data.get("placement"):
             data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
         if "plugins" in data:
@@ -90,7 +125,7 @@ def misplaced(path: str, cfg: dict) -> bool:
 
 
 def enabled(cfg: dict, check: str) -> bool:
-    return not {check, "all"} & set(cfg["disable"])
+    return check in cfg.get("inherited", ()) or not {check, "all"} & set(cfg["disable"])
 
 
 def relative(path: str, root: Path | None) -> str | None:
@@ -104,7 +139,15 @@ def relative(path: str, root: Path | None) -> str | None:
 
 def sealed_below(path: str, patterns: list[tuple[Path, str]]) -> list[str]:
     found = (os.path.normpath(os.path.join(base, pattern.strip("/\\"))) for base, pattern in patterns)
-    return [entry for entry in found if under(entry, path)]
+    return [entry for entry in found if reaches(path, entry)]
+
+
+def reaches(path: str, entry: str) -> bool:
+    glob = GLOB.search(entry)
+    if glob is None:
+        return under(entry, path)
+    fixed = os.path.dirname(entry[:glob.start()])
+    return under(fixed, path) or (os.path.isdir(path) and under(path, fixed))
 
 
 def matches(path: str, patterns: list[tuple[Path, str]]) -> bool:

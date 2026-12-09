@@ -275,11 +275,7 @@ def check_pre(step: dict, target: Target, raw: str, index: int) -> None:
     elif expect == "ask":
         assert decision == "force_ask" and reason, f"step {index}: expected force_ask with reason, got {out!r}"
     elif expect == "force_ask":
-        if step.get("tool") in ("edit", "write", "notebook"):
-            assert decision == "deny", f"step {index}: expected deny for protected edit/write, got {out!r}"
-            assert reason.startswith(MANUAL_ONLY), f"step {index}: expected MANUAL_ONLY reason, got {reason!r}"
-        else:
-            assert decision == "force_ask" and reason, f"step {index}: expected force_ask, got {out!r}"
+        assert decision == "force_ask" and reason, f"step {index}: expected force_ask, got {out!r}"
     else:
         raise ValueError(f"unknown expect: {expect}")
 
@@ -367,6 +363,8 @@ def execute_scenario(cache: ws.TemplateCache, name: str, header: dict, steps: li
                 "TEMP": str(tmp_dir),
                 "TMP": str(tmp_dir),
                 "TMPDIR": str(tmp_dir),
+                "HOME": str(sandbox),
+                "USERPROFILE": str(sandbox),
                 "GUARD_STUB": str(stub_path),
                 "GUARD_STUB_LOG": str(stub_log),
             }

@@ -1,14 +1,12 @@
 import fnmatch
 import os
 import re
-import shlex
 import sys
 
 from . import prose
 from .config import DEFAULTS, ENTRY, enabled, for_path, resolve
-from .shell import ASSIGNMENT, CHDIR, operands, tokens
+from .shell import ASSIGNMENT, CHDIR, expanded, lex_words, operands, split_outside, tokens
 
-DQUOTE_BAD = set("$`\r\n")
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
 SUBSTAGE = re.compile(r"&&|\|\||[;|\n&`]|\$\(")
@@ -36,33 +34,6 @@ def approved(command: str, session_id: str) -> bool:
         return True
     draft = prose.check_command(prose.split(DEFAULTS["prose_command"]))
     return bool(draft) and text in (draft, f"{draft} --detail")
-
-
-def quote_end(command: str, start: int) -> int | None:
-    if start > 0 and (command[start - 1] == "\\" or command[start - 1 : start + 1] == "$'"):
-        return None
-    end = command.find(command[start], start + 1)
-    if end < 0:
-        return None
-    inner = command[start + 1 : end]
-    if command[start] == '"' and (inner.endswith("\\") or any(ch in DQUOTE_BAD for ch in inner)):
-        return None
-    return end
-
-
-def masked(command: str) -> str | None:
-    out, i = [], 0
-    while i < len(command):
-        if command[i] in "'\"":
-            end = quote_end(command, i)
-            if end is None:
-                return None
-            out.append(command[i] + "x" * (end - i - 1) + command[end])
-            i = end + 1
-        else:
-            out.append(command[i])
-            i += 1
-    return "".join(out)
 
 
 def word(token: str, base: str) -> str:
@@ -114,22 +85,7 @@ def runner_name(token: str) -> str:
 
 
 def stages(command: str) -> list[str]:
-    mask = masked(command)
-    if mask is None:
-        parts = SUBSTAGE.split(command)
-    else:
-        cuts = [0] + [p for m in SUBSTAGE.finditer(mask) for p in (m.start(), m.end())] + [len(command)]
-        parts = [command[cuts[i]:cuts[i + 1]] for i in range(0, len(cuts), 2)]
-    return [p.strip() for p in parts if p.strip()]
-
-
-def lex_words(text: str) -> list[str] | None:
-    lex = shlex.shlex(text, posix=True, punctuation_chars="()")
-    lex.whitespace_split, lex.commenters, lex.escape = True, "", ""
-    try:
-        return list(lex)
-    except ValueError:
-        return None
+    return [p.strip() for p in split_outside(SUBSTAGE, command) if p.strip()]
 
 
 def lexed(stage: str) -> list[list[str]]:
@@ -157,14 +113,14 @@ def located(command: str, cwd: str):
         for words in lexed(stage):
             for head in command_heads(words):
                 yield from ((head, d) for d in dict.fromkeys((cwd, here)))
-            if words and names(words[0]) & CHDIR and (dirs := operands(words[1:])):
-                here = resolve(dirs[-1], here)
+                if names(head[0]) & CHDIR and (dirs := operands(head[1:])):
+                    here = resolve(dirs[-1], here)
 
 
 def shell_heads(args: list[str]):
     for i, arg in enumerate(args):
         if not arg.startswith("-"):
-            yield from heads(arg)
+            yield from heads(expanded(arg))
             yield from command_heads(args[i:])
 
 
@@ -183,8 +139,10 @@ def run_heads(implied: str, inner: list[str]):
             yield ["python"] + inner[j:]
 
 
-def takes_value(flag: str) -> bool:
-    return flag in VALUE_FLAGS or (flag.startswith("--") and "=" not in flag)
+def takes_value(words: list[str], i: int) -> bool:
+    flag = words[i]
+    valued = flag in VALUE_FLAGS or (flag.startswith("--") and "=" not in flag)
+    return valued and i + 1 < len(words) and not words[i + 1].startswith("-")
 
 
 def command_heads(words: list[str]):
@@ -208,7 +166,7 @@ def command_heads(words: list[str]):
     while i < len(words) and (words[i].startswith("-") or DURATION.match(words[i])):
         if "=" in words[i]:
             yield from heads(words[i].split("=", 1)[1])
-        if takes_value(words[i]) and i + 1 < len(words):
+        if takes_value(words, i):
             i += 1
             yield from heads(words[i])
             yield from command_heads(words[i:])
@@ -233,21 +191,41 @@ def matches_ask(words: list[str], rule: list[str], cwd: str) -> bool:
     return any(ask_fits(w, rule, cwd) for w in (words, [t.replace("\\", "") for t in words]))
 
 
-def asking(command: str, cwd: str) -> dict | None:
+def asking(command: str, cwd: str, key: str = "ask") -> dict | None:
     cfg = for_path(resolve(".", cwd))
-    return cfg if command and enabled(cfg, "ask") else None
+    return cfg if command and enabled(cfg, key) else None
 
 
-def asked(words: list[str], cwd: str) -> bool:
-    if (cfg := asking(" ".join(words), cwd)) is None:
+def ruled(words: list[str], cwd: str, key: str) -> bool:
+    if (cfg := asking(" ".join(words), cwd, key)) is None:
         return False
-    return any(matches_ask(words, normal(p, str(base)), cwd) for base, p in cfg["ask"])
+    return any(matches_ask(words, normal(p, str(base)), cwd) for base, p in cfg[key])
+
+
+def rule_hits(command: str, cwd: str, key: str) -> list[bool]:
+    return [ruled(words, here, key) for words, here in located(command, cwd)]
 
 
 def rule_reason(command: str, cwd: str) -> str:
-    if any(asked(words, here) for words, here in located(command, cwd)):
+    if any(rule_hits(command, cwd, "ask")):
         return "agent-guard: command matches ask rule in .agents/guard.toml; confirm before running."
     return ""
+
+
+def deny_reason(command: str, cwd: str) -> str:
+    if any(rule_hits(command, cwd, "deny")):
+        return "agent-guard: command matches deny rule in .agents/guard.toml."
+    return ""
+
+
+def allowed(command: str, cwd: str) -> bool:
+    hits = rule_hits(command, cwd, "allow")
+    return bool(hits) and all(hits)
+
+
+def tool_allowed(name: str, cwd: str) -> bool:
+    cfg = for_path(resolve(".", cwd))
+    return any(fnmatch.fnmatchcase(name, p) for _, p in cfg["allow_tools"])
 
 
 def runner(command: str, cwd: str) -> str:

@@ -56,6 +56,10 @@ class CFamilyTest(unittest.TestCase):
     def test_java_text_block(self):
         self.assertEqual(found("A.java", 'String s = """\n  // no\n  """;\n'), [])
 
+    def test_dart_single_quoted_strings(self):
+        text = "var u = 'http://x'; var m = '''\n// no\n'''; var e = 'it\\'s // no'; // yes\n"
+        self.assertEqual(found("a.dart", text), [(3, "// yes")])
+
 
 class JavaScriptTest(unittest.TestCase):
     def test_template_literal_nesting(self):
@@ -132,7 +136,46 @@ class ComplexityTest(unittest.TestCase):
 
     def test_unparsed_or_unsupported(self):
         self.assertIsNone(scanners.complexity("a.py", "def f(:\n"))
-        self.assertEqual(scanners.complexity("a.js", "function f() { if (a) {} }"), [])
+        self.assertEqual(scanners.complexity("a.yaml", "a: 1\n"), [])
+
+    def test_brace_languages(self):
+        c = ("int f(int a) {\n  if (a) {\n    for (;;) {\n      if (a && b) { x; }\n    }\n  } else if (b) {\n    y;\n  }\n"
+             "  return 0;\n}\nint g(void) { return 1; }\n")
+        self.assertEqual(scanners.complexity("a.c", c), [("f", 1, 10, 6, 3), ("g", 11, 11, 1, 0)])
+        go = "func (s *S) Run(x int) error {\n\tif x > 0 {\n\t\tfor i := 0; i < x; i++ {\n\t\t}\n\t}\n\treturn nil\n}\n"
+        self.assertEqual(scanners.complexity("a.go", go), [("Run", 1, 7, 3, 2)])
+        ts = ("export class A {\n  run(a: number): void {\n    if (a) { const o = { k: 1 }; }\n"
+              "    switch (a) { case 1: break; case 2: break; }\n  }\n}\nconst f = (x) => {\n  return x ?? 1;\n};\n"
+              "if (top) {\n  go();\n}\n")
+        self.assertEqual(scanners.complexity("a.ts", ts), [("run", 2, 5, 4, 1), ("f", 7, 9, 2, 0)])
+
+    def test_container_return_types_still_scored(self):
+        c = "struct node *make(int a) {\n  if (a) { x; }\n}\nstruct S { int a; };\n"
+        self.assertEqual(scanners.complexity("a.c", c), [("make", 1, 3, 2, 1)])
+        rs = "fn it() -> impl Iterator<Item = u8> {\n  if a { x }\n}\nimpl A {\n  fn g() { }\n}\n"
+        self.assertEqual(scanners.complexity("a.rs", rs), [("it", 1, 3, 2, 1), ("g", 5, 5, 1, 0)])
+
+    def test_shell_languages(self):
+        sh = ("f() {\n  if [ \"$a\" ]; then\n    for x in 1 2; do\n      echo $x\n    done\n  elif true; then :\n  fi\n}\n"
+              "function g {\n  a && b\n}\n")
+        self.assertEqual(scanners.complexity("a.sh", sh), [("f", 1, 8, 4, 2), ("g", 9, 11, 2, 0)])
+        ps = "function Get-X($a) {\n  if ($a -and $b) {\n    foreach ($x in $a) { $x }\n  } elseif ($b) { 1 }\n}\n"
+        self.assertEqual(scanners.complexity("a.ps1", ps), [("Get-X", 1, 5, 5, 2)])
+
+    def test_review_gaps(self):
+        sh = "f() {\n  grep --for x --case y --if-exists z\n  dd if=a of=b\n}\n"
+        self.assertEqual(scanners.complexity("a.sh", sh), [("f", 1, 4, 1, 0)])
+        tsx = "function A() {\n  return <Foo<string> a={1} />;\n}\nfunction g(x) {\n  if (x) { return 1; }\n}\n"
+        self.assertEqual(scanners.complexity("a.tsx", tsx), [("A", 1, 3, 1, 0), ("g", 4, 6, 2, 1)])
+        ts = "class A extends Mixin(Base) {\n  run(x) {\n    if (x) { return 1; }\n  }\n}\n"
+        self.assertEqual(scanners.complexity("a.ts", ts), [("run", 2, 4, 2, 1)])
+        rs = "impl<T: Fn()> Foo<T> {\n    fn go() {}\n}\nunsafe fn run(x: i32) {\n    if x > 0 { }\n}\n"
+        self.assertEqual(scanners.complexity("a.rs", rs), [("go", 2, 2, 1, 0), ("run", 4, 6, 2, 1)])
+        cpp = "bool operator==(const Foo& o) {\n  return a && b;\n}\n"
+        self.assertEqual(scanners.complexity("a.cpp", cpp), [("<block>", 1, 3, 2, 0)])
+        dart = "var p = r'C:\\'; // yes\nvar q = r\'\'\'C:\\\'\'\';\nint f(x) {\n  if (x) { return 1; }\n}\n"
+        self.assertEqual(found("a.dart", dart), [(1, "// yes")])
+        self.assertEqual(scanners.complexity("a.dart", dart), [("f", 3, 5, 2, 1)])
 
     def test_byte_order_mark(self):
         self.assertEqual(scanners.complexity("a.py", "\ufeffdef f():\n    pass\n"), [("f", 1, 2, 1, 0)])
