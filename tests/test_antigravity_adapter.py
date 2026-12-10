@@ -171,7 +171,7 @@ class AdapterTest(RepoCase):
         self.assertEqual(stop(bad)["decision"], "continue")
         self.assertEqual(stop(bad, active=True), {})
         self.assertEqual(stop(good), {})
-        self.assertEqual(stop(bad), {})
+        self.assertEqual(stop(bad)["decision"], "continue")
 
     def test_edit_file_edits_apply_to_original(self):
         path = self.write("a.py", "x = 1\ny = 1\ny = 1\n")

@@ -54,3 +54,5 @@ class FunctionTest(unittest.TestCase):
         cu = "__global__ void k(int x) {\n  if (x) { return; }\n}\n"
         [k] = scanners.functions("k.cu", cu)
         self.assertEqual((k["name"], k["ccn"]), ("k", "2"))
+        [c] = scanners.functions("c.py", "def caf\u00e9(x):\n    return x\n")
+        self.assertEqual(c["name"], "caf\u00e9")

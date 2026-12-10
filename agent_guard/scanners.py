@@ -51,7 +51,8 @@ def exempt(path: str) -> bool:
 
 def run(args: list[str], text: str = "") -> str | None:
     try:
-        out = subprocess.run(args, input=text, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        out = subprocess.run(args, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             env={**os.environ, "PYTHONUTF8": "1"}, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout if out.returncode == 0 else None

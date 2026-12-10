@@ -42,7 +42,7 @@ DEFAULTS = {
     },
 }
 LISTS = ("protected", "firewall", "ask", "deny", "allow")
-LOCKED = ("protected", "firewall")
+LOCKED = ("protected", "firewall", "ask", "deny")
 USER_ONLY_SYNTAX = ("runner",)
 SYNTAX_RANK = {"yes": 0, "ask": 1, "no": 2}
 OUTSIDE = "outside:"
@@ -53,7 +53,7 @@ def user() -> str:
     try:
         return getpass.getuser()
     except (OSError, KeyError):
-        return str(os.getuid())
+        return str(os.getuid()) if hasattr(os, "getuid") else "user"
 
 
 def state_dir() -> Path:

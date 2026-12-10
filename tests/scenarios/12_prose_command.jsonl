@@ -1,4 +1,4 @@
-{"layout":"single","description":"Stop pipes the reply to global prose_command; warns non-blocking on 1st miss, blocks once on consecutive misses, resets on pass"}
+{"layout":"single","description":"Stop pipes the reply to global prose_command; warns non-blocking on 1st miss, blocks at the strike limit, scores the retry, and each pass earns back one strike"}
 {"step":"fs","write":"check.py","content":"import json, sys\ntext = sys.stdin.read()\nprint('[1]' if 'list' in text else json.dumps({'passed': 'bad' not in text, 'report': 'sentence 1 (9/6)'}))\n"}
 {"step":"fs","home_write":".agents/guard.toml","content":"prose_command = \"python check.py score - --ask\"\n"}
 {"step":"fs","write":".agents/guard.toml","content":"disable = [\"prose\"]\n"}
@@ -10,10 +10,11 @@
 {"step":"stop","retry":false,"reply":"bad reply","expect":"block","mentions":"draft.md --detail"}
 {"step":"stop","retry":true,"reply":"bad reply","expect":"allow"}
 {"step":"stop","retry":false,"reply":"good reply","expect":"allow"}
-{"step":"stop","retry":false,"reply":"bad reply","expect":"allow"}
+{"step":"stop","retry":false,"reply":"bad reply","expect":"block"}
 {"step":"fs","home_write":".agents/guard.toml","content":"prose_command = \"\\\"python\\\" check.py score -\"\n"}
 {"step":"stop","retry":false,"reply":"bad reply","expect":"block","mentions":"sentence 1 (9/6)"}
 {"step":"stop","retry":true,"reply":"bad reply","expect":"allow"}
+{"step":"stop","retry":false,"reply":"good reply","expect":"allow"}
 {"step":"stop","retry":false,"reply":"good reply","expect":"allow"}
 {"step":"fs","home_write":".agents/guard.toml","content":"prose_command = \"python check.py\"\n"}
 {"step":"stop","retry":false,"reply":"bad reply","expect":"allow"}

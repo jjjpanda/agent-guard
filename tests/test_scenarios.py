@@ -349,6 +349,17 @@ def load_scenarios() -> list[tuple[str, dict, list[dict]]]:
     return items
 
 
+def run_malformed_step(step, target, env, cwd_dir, workspace, session_id, index) -> None:
+    stdin = malformed_stdin(step, target, cwd_dir, session_id)
+    res = run_guard([target.harness], stdin, env, cwd_dir)
+    assert res.returncode == 0, f"step {index}: hook exit {res.returncode}: {res.stderr.decode()}"
+    raw = res.stdout.decode("utf-8")
+    if step["kind"].startswith("stop"):
+        check_stop(step, target, raw, workspace, session_id, index)
+    else:
+        check_pre(step, target, raw, index)
+
+
 def execute_scenario(cache: ws.TemplateCache, name: str, header: dict, steps: list[dict], target: Target) -> str | None:
     sandbox = Path(tempfile.mkdtemp(prefix="ag-sim-run-")).resolve()
     try:
@@ -383,14 +394,7 @@ def execute_scenario(cache: ws.TemplateCache, name: str, header: dict, steps: li
                 continue
             cwd_dir = (workspace / step.get("cwd", ".")).resolve()
             if kind == "malformed":
-                stdin = malformed_stdin(step, target, cwd_dir, session_id)
-                res = run_guard([target.harness], stdin, env, cwd_dir)
-                assert res.returncode == 0, f"step {index}: hook exit {res.returncode}: {res.stderr.decode()}"
-                raw = res.stdout.decode("utf-8")
-                if step["kind"].startswith("stop"):
-                    check_stop(step, target, raw, workspace, session_id, index)
-                else:
-                    check_pre(step, target, raw, index)
+                run_malformed_step(step, target, env, cwd_dir, workspace, session_id, index)
                 continue
             step = expand_command(step, session_id)
             if target.harness == "claude":
