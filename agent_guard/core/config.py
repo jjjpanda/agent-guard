@@ -100,7 +100,8 @@ def merge(cfg: dict, data: dict, base: Path, trusted: bool) -> None:
             data[key] = cfg[key] + ([] if {key, "all"} & off else [(base, pattern) for pattern in data.get(key, [])])
         else:
             data[key] = cfg[key]
-    data["inherited"] = [key for key in TIGHTENING + GLOBAL_ONLY if cfg[key]]
+    locked = [] if trusted or not enabled(cfg, "syntax") else ["syntax"]
+    data["inherited"] = [key for key in TIGHTENING if cfg[key]] + locked
 
 
 def merge_syntax(current: dict, incoming: dict, trusted: bool) -> dict:

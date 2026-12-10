@@ -309,6 +309,19 @@ class GuardTest(RepoCase):
         cfg = load(self.repo)
         self.assertEqual((cfg["prose_command"], cfg["prose_strikes"]), ("python ok.py", 3))
 
+    def test_repo_disable_tightens_only(self):
+        self.write("../.agents/guard.toml", 'allow = ["git status *"]\nallow_tools = ["mcp__safe__*"]\n')
+        self.write(".agents/guard.toml", 'disable = ["allow", "allow_tools", "syntax"]\n')
+        cwd = str(self.repo)
+        self.assertEqual(decide(Event("bash", command="git status", cwd=cwd)).action, "allow")
+        self.assertEqual(decide(Event("tool", name="mcp__safe__read", cwd=cwd)).action, "allow")
+        self.assertEqual(decide(Event("bash", command="echo $(id)", cwd=cwd)).action, "ask")
+        self.write(".agents/guard.toml", 'disable = ["all"]\n')
+        self.assertEqual(decide(Event("bash", command="git status && git log", cwd=cwd)).action, "ask")
+        self.write("../.agents/guard.toml", 'disable = ["syntax"]\n')
+        self.write(".agents/guard.toml", 'disable = ["syntax"]\n')
+        self.assertEqual(decide(Event("bash", command="git status && git log", cwd=cwd)).action, "allow")
+
     def test_global_config_applies_outside_home_chain(self):
         home = self.repo.parent / "home"
         self.write("../home/.agents/guard.toml", 'deny = ["shred *"]\n')

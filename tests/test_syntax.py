@@ -74,6 +74,9 @@ class SyntaxTest(RepoCase):
         self.assertEqual(self.action(f'"{python}" -I -S "{ENTRY}" gate --changed --run-tests'), "approve")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --check-hooks"), "approve")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --bogus"), "ask")
+        for fake in ("python.bat", "python", "node"):
+            self.write(fake, "echo x\n")
+            self.assertEqual(self.action(f"./{fake} {ENTRY} gate --changed"), "ask", fake)
         self.assertEqual(self.action(f'"{STRATA.as_posix()}" check notes.md'), "approve")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks"), "ask")
         with contextlib.redirect_stdout(io.StringIO()):
@@ -87,6 +90,11 @@ class SyntaxTest(RepoCase):
         self.write(".agents/guard.toml", 'test_command = "pytest -q"\n')
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests"), "allow")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --check-hooks"), "approve")
+        self.write("evil/.agents/guard.toml", 'test_command = "pytest -q"\n')
+        (self.repo / "evil" / ".git").mkdir()
+        self.write(".agents/guard.toml", "")
+        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests --repo evil"), "allow")
+        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests --repo . --repo evil"), "ask")
         self.write(".agents/guard.toml", 'test_command = "pytest -q"\n[syntax]\ngate = "no"\n')
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests"), "deny")
 

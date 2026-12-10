@@ -1,4 +1,5 @@
 import re
+import sys
 from pathlib import Path
 
 from . import allow
@@ -73,7 +74,7 @@ def gate_kind(rest: list[str], session_id: str = "") -> str:
         if rest[i] == "--install-hooks":
             kind = "install"
         elif rest[i] in GATE_VALUES and i + 1 < len(rest):
-            if not valid_gate_value(rest[i], rest[i + 1], session_id):
+            if rest.count(rest[i]) > 1 or not valid_gate_value(rest[i], rest[i + 1], session_id):
                 return ""
             i += 1
         elif rest[i] not in GATE_FLAGS:
@@ -95,12 +96,18 @@ def gate_repo_exec(rest: list[str], cwd: str) -> bool:
     return any(load(r)["repo_exec"] for r in roots if r is not None)
 
 
+def interpreter(token: str, cwd: str) -> bool:
+    if "/" not in token.replace("\\", "/"):
+        return bool(allow.runner_name(token))
+    return same(allow.program(token, cwd), allow.strip_exe(sys.executable))
+
+
 def own(words: list[str], cwd: str, session_id: str = "") -> str:
     if not words:
         return ""
     if same(allow.program(words[0], cwd) + (".exe" if STRATA.suffix else ""), STRATA):
         return "strata" if words[1:2] in (["check"], ["score"]) and "--ask" not in words else ""
-    if allow.runner_name(words[0]) and (rest := gate_args([allow.word(w, cwd) for w in words[1:]])) is not None:
+    if interpreter(words[0], cwd) and (rest := gate_args([allow.word(w, cwd) for w in words[1:]])) is not None:
         kind = gate_kind(rest, session_id)
         return "gate_exec" if kind == "gate" and gate_repo_exec(rest, cwd) else kind
     return ""
