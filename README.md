@@ -70,6 +70,9 @@ def load(path: Path) -> list[dict]:
   - Keys and defaults live in `DEFAULTS` in `agent_guard/core/config.py`.
 - **Tools:** `uv tool install pygments lizard ruff`.
 - **Git hooks:** `python -I -S guard.py gate --install-hooks`.
+  - Install and every session start write a global commit-msg hook to `~/.gitconfig`.
+  - It blocks commits in every repo unless author and committer use a GitHub noreply email, and blocks agent attribution lines.
+  - Opt a repo out with `disable = ["commit"]`.
 
 ## Allowed commands
 

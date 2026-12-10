@@ -121,12 +121,18 @@ def sealed_reach(command: str, cwd: str) -> str:
     return ""
 
 
+def shortcut(cfg: dict, event: Event) -> bool:
+    if enabled(cfg, "syntax") and syntax.refused(event.command, event.cwd, cfg["syntax"], event.session_id):
+        return False
+    return allow.approved(event.command, event.session_id, event.cwd)
+
+
 def approve(decision: Decision, event: Event) -> Decision:
     if decision.action == "deny":
         return decision
     cfg = for_path(resolve(".", event.cwd))
     allow_on = enabled(cfg, "allow")
-    if decision.action == "allow" and allow_on and allow.approved(event.command, event.session_id, event.cwd):
+    if decision.action == "allow" and allow_on and shortcut(cfg, event):
         return Decision("approve", decision.reason, decision.warnings)
     if enabled(cfg, "syntax"):
         found = syntax.decide(event.command, event.cwd, cfg["syntax"], allow_on, event.session_id) or decision

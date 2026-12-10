@@ -13,7 +13,7 @@ PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
 SUBSTAGE = re.compile(r"&&|\|\||[;|\n`]|(?<![<>])&|&(?!(?:\d+|-)(?:[\s;|&<>()`]|$))|[$<>]\(")
 EXTS = (".exe", ".cmd", ".bat")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "parallel", "iex",
-          "invoke-expression", "trap", "su", "runuser", "script", "flock", "taskset", "chrt"}
+          "invoke-expression", "trap", "su", "runuser", "script", "flock", "taskset", "chrt", "source", "."}
 EXEC_FLAGS = {"-exec", "-execdir", "-ok", "-okdir"}
 WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup", "time", "command", "builtin", "exec",
             "ionice", "watch", "coproc", "setsid", "unbuffer", "if", "then", "else", "elif", "do", "while", "until",
@@ -22,7 +22,7 @@ FRONTENDS = {"uv": ("run", ""), "poetry": ("run", ""), "npm": ("exec", "npx")}
 LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox", "nox", "npm", "pnpm", "yarn", "cargo",
              "go", "gradle", "gradlew", "mvn", "mvnw", "ant", "dotnet", "cmake", "ctest", "ninja", "meson", "bazel",
              "jest", "vitest", "mocha", "bundle", "rails", "composer", "mix", "sbt", "swift", "stack", "cabal", "uv",
-             "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke"}
+             "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke", "pip", "pip3", "pipx"}
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
 
 

@@ -66,7 +66,7 @@ def lexer(ext: str) -> str | None:
 
 def tokens(path: str, text: str) -> list[tuple[str, int, str]] | None:
     name, exe = lexer(kind(path)), shutil.which("pygmentize")
-    raw = run([exe, "-f", "raw", "-l", name, "-O", "stripnl=False,ensurenl=False"], text) if name and exe else None
+    raw = run([exe, "-f", "raw", "-l", name, "-O", "stripnl=False,ensurenl=False,inencoding=utf-8,outencoding=utf-8"], text) if name and exe else None
     if raw is None:
         return None
     found, offset = [], 0

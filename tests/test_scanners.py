@@ -14,6 +14,7 @@ class CommentTest(unittest.TestCase):
         text = '"""mod"""\nx = "# no"  # yes\ndef f():\n    """doc"""\n    return 1\n'
         self.assertEqual(found("a.py", text), [(1, '"""mod"""'), (2, "# yes"), (4, '"""doc"""')])
         self.assertEqual(found("a.py", 'x = """text"""\n'), [])
+        self.assertEqual(found("a.py", 's = "' + "é" * 60 + '"\n' + "a = 1\n" * 20 + "# yes\n"), [(22, "# yes")])
 
     def test_pragmas_and_shebang(self):
         text = "#!/usr/bin/env python\n# -*- coding: utf-8 -*-\nimport os  # noqa: F401\n# pragma: no cover\n"

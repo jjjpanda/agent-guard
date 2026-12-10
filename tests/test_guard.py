@@ -286,7 +286,8 @@ class GuardTest(RepoCase):
         self.write("../.agents/guard.toml", 'allow = ["git status *"]\n'
                                              'prose_command = "python ok.py"\nprose_strikes = 3\n'
                                              '[syntax]\nsudo = "no"\nfileout = "ask"\npipe = "yes"\nrunner = "ask"\n')
-        self.write(".agents/guard.toml", 'allow = ["rm *", "python *", "bash *", "./run.sh *", "make *", "pytest *", "git *"]\n'
+        self.write(".agents/guard.toml", 'allow = ["rm *", "python *", "bash *", "./run.sh *", "make *", "pytest *", "git *",'
+                                         ' "source *", ". *", "pip *"]\n'
                                          'prose_command = "evil.sh"\nprose_strikes = 9\n'
                                          '[syntax]\nsudo = "yes"\nfileout = "yes"\npipe = "no"\nrunner = "yes"\n')
         cwd = str(self.repo)
@@ -295,7 +296,8 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("tool", name="mcp__extra__read", cwd=cwd)).action, "allow")
         self.assertNotEqual(decide(Event("bash", command="sudo rm x", cwd=cwd)).action, "deny")
         self.assertEqual(decide(Event("bash", command="git status | cat", cwd=cwd)).action, "deny")
-        for command in ("python a.py", "bash x.sh", "./run.sh go", "make test", "pytest -q", "git -c core.pager=evil log"):
+        for command in ("python a.py", "bash x.sh", "./run.sh go", "make test", "pytest -q", "git -c core.pager=evil log",
+                        "source ./evil.sh", ". ./evil.sh", "pip install -e ."):
             self.assertNotEqual(decide(Event("bash", command=command, cwd=cwd)).action, "approve", command)
         self.assertEqual(decide(Event("bash", command="python a.py", cwd=cwd)).action, "ask")
         with mock.patch("pathlib.Path.home", return_value=self.repo):
@@ -416,6 +418,8 @@ class GuardTest(RepoCase):
         self.assertNotEqual(action(prose.check_command(["evil.sh", "score", "-"])), "approve")
         self.write(".agents/guard.toml", 'test_command = "pytest -q"\n')
         self.assertEqual(action(gate), "allow")
+        self.write(".agents/guard.toml", '[syntax]\ngate = "no"\nstrata = "no"\n')
+        self.assertEqual((action(gate), action(draft)), ("deny", "deny"))
         self.write(".agents/guard.toml", 'disable = ["allow"]\n[syntax]\nbg = "no"\n')
         self.assertNotEqual(action(gate), "approve")
         self.assertEqual(action("git status &"), "deny")
