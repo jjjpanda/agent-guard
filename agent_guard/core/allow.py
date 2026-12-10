@@ -19,6 +19,11 @@ WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup"
             "ionice", "watch", "coproc", "setsid", "unbuffer", "if", "then", "else", "elif", "do", "while", "until",
             "!", "{"}
 FRONTENDS = {"uv": ("run", ""), "poetry": ("run", ""), "npm": ("exec", "npx")}
+LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox", "nox", "npm", "pnpm", "yarn", "cargo",
+             "go", "gradle", "gradlew", "mvn", "mvnw", "ant", "dotnet", "cmake", "ctest", "ninja", "meson", "bazel",
+             "jest", "vitest", "mocha", "bundle", "rails", "composer", "mix", "sbt", "swift", "stack", "cabal", "uv",
+             "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke"}
+GIT_CONFIG = ("-c", "--config-env", "--exec-path")
 
 
 def verify_command(session_id: str) -> str:
@@ -206,9 +211,15 @@ def asking(command: str, cwd: str, key: str = "ask") -> dict | None:
     return cfg if command and enabled(cfg, key) else None
 
 
+def git_config(words: list[str]) -> bool:
+    return "git" in names(words[0]) and any(w.startswith(GIT_CONFIG) for w in words[1:])
+
+
 def script(words: list[str]) -> bool:
     head = words[0] if words else ""
-    return bool(runner_name(head)) or bool(names(head) & SHELLS) or "/" in head.replace("\\", "/")
+    found = names(head)
+    return (bool(runner_name(head)) or bool(found & (SHELLS | LAUNCHERS)) or "/" in head.replace("\\", "/")
+            or (bool(words) and git_config(words)))
 
 
 def trusted(base, key: str, words: list[str]) -> bool:

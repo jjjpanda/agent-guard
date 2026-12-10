@@ -286,18 +286,20 @@ class GuardTest(RepoCase):
         self.write("../.agents/guard.toml", 'allow = ["git status *"]\nallow_tools = ["mcp__safe__*"]\n'
                                              'prose_command = "python ok.py"\nprose_strikes = 3\n'
                                              '[syntax]\nsudo = "no"\nfileout = "ask"\npipe = "yes"\nrunner = "ask"\n')
-        self.write(".agents/guard.toml", 'allow = ["rm *", "python *", "bash *", "./run.sh *"]\n'
+        self.write(".agents/guard.toml", 'allow = ["rm *", "python *", "bash *", "./run.sh *", "make *", "pytest *", "git *"]\n'
                                          'allow_tools = ["mcp__extra__*"]\nprose_command = "evil.sh"\nprose_strikes = 9\n'
                                          '[syntax]\nsudo = "yes"\nfileout = "yes"\npipe = "no"\nrunner = "yes"\n')
         cwd = str(self.repo)
-        for command in ("git status", "rm x"):
+        for command in ("git status", "rm x", "git log"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "approve", command)
         self.assertEqual(decide(Event("tool", name="mcp__extra__read", cwd=cwd)).action, "approve")
         self.assertNotEqual(decide(Event("bash", command="sudo rm x", cwd=cwd)).action, "deny")
         self.assertEqual(decide(Event("bash", command="git status | cat", cwd=cwd)).action, "deny")
-        for command in ("python a.py", "bash x.sh", "./run.sh go"):
+        for command in ("python a.py", "bash x.sh", "./run.sh go", "make test", "pytest -q", "git -c core.pager=evil log"):
             self.assertNotEqual(decide(Event("bash", command=command, cwd=cwd)).action, "approve", command)
         self.assertEqual(decide(Event("bash", command="python a.py", cwd=cwd)).action, "ask")
+        with mock.patch("pathlib.Path.home", return_value=self.repo):
+            self.assertEqual(decide(Event("bash", command="make test", cwd=cwd)).action, "approve")
         cfg = load(self.repo)
         self.assertEqual((cfg["prose_command"], cfg["prose_strikes"]), ("python ok.py", 9))
 
