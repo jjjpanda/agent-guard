@@ -64,7 +64,8 @@ def load(path: Path) -> list[dict]:
 - **Claude Code:** merge [hooks.sample.json](hooks.sample.json) into `~/.claude/settings.json`.
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
 - **Codex:** merge [hooks.codex.sample.json](hooks.codex.sample.json) into `~/.codex/hooks.json`. Codex cannot ask, so asks become denies.
-- **opencode:** a plugin pipes events to `guard.py opencode`.
+- **opencode:** copy [opencode.sample.js](opencode.sample.js) into `~/.config/opencode/plugins/` and set its guard path.
+  - Set opencode to ask for `edit` and `bash`; the plugin then allows, asks or denies each call.
 - **Config:** copy [guard.sample.toml](guard.sample.toml) to `~/.agents/guard.toml`.
   - A repo's `.agents/guard.toml` can override it, but cannot unseal paths or run scripts.
   - Keys and defaults live in `DEFAULTS` in `agent_guard/core/config.py`.
