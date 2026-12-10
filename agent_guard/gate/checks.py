@@ -1,20 +1,15 @@
 from .. import scanners
-from ..core import complexity, leak
+from ..core import leak
 from ..core.config import enabled
-from ..core.ratchet import length, picked, ratchet
+from ..core.ratchet import complex_blocks, length, picked, ratchet
 
 
 def comments(rel: str, text: str, lines) -> list[str]:
     return [
         f"{rel}:{c.start}: comment is banned: {c.text.strip().splitlines()[0][:60]}"
-        for c in scanners.comments(rel, text)
+        for c in scanners.comments(rel, text) or ()
         if picked(lines, c.start, c.end)
     ]
-
-
-def complex_blocks(rel: str, text: str, lines, cfg: dict) -> list[str]:
-    hits = (s for s in complexity.over(rel, text, cfg) if picked(lines, s.start, s.end))
-    return [f"{rel}:{s.start}: {complexity.describe(s)}" for s in hits]
 
 
 def leaks(rel: str, text: str, lines, regexes) -> list[str]:
@@ -32,10 +27,12 @@ def run(rel: str, text: str, lines, cfg: dict, regexes, before: int = 0) -> list
             errors += comments(rel, text, lines)
         if enabled(cfg, "ratchet"):
             errors += ratchet(rel, text, lines)
+        wanted = enabled(cfg, "length") or enabled(cfg, "complexity")
+        found = scanners.functions(rel, text) if wanted and (lines is None or lines) else None
         if enabled(cfg, "length"):
-            errors += length(rel, text, lines, cfg, before)
+            errors += length(rel, text, lines, cfg, before, found)
         if enabled(cfg, "complexity"):
-            errors += complex_blocks(rel, text, lines, cfg)
+            errors += complex_blocks(rel, lines, cfg, found)
     if enabled(cfg, "leak"):
         errors += leaks(rel, text, lines, regexes)
     return errors

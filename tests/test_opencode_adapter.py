@@ -28,7 +28,8 @@ class AdapterTest(RepoCase):
         self.write("a.py", "x = 1\ny = 2\n")
         self.write("CLAUDE.md", "rules\n")
         body = ["*** Update File: a.py", "@@", " x = 1", "-y = 2", "+y = 3", "*** Add File: b.py", "+z = 1"]
-        wrap = lambda lines: "\n".join(["*** Begin Patch", *lines, "*** End Patch"])
+        def wrap(lines):
+            return "\n".join(["*** Begin Patch", *lines, "*** End Patch"])
         clean = wrap(body)
         leaked = clean.replace("+y = 3", f"+y = '{IDENTITY['email']}'")
         protected = wrap(body + ["*** Delete File: CLAUDE.md"])
@@ -53,14 +54,12 @@ class AdapterTest(RepoCase):
         found = {k: self.call("pre", k[0], json.loads(k[1]))["decision"] for k in cases}
         self.assertEqual(found, cases)
 
-    def test_read_and_fetch_args_map(self):
+    def test_read_args_map(self):
         cases = {"read": ({"filePath": "a.py"}, "read", []), "glob": ({"path": "src", "pattern": "*.py"}, "read", ["*.py"]),
-                 "grep": ({"path": "src", "include": "*.ts"}, "read", ["*.ts"]),
-                 "webfetch": ({"url": "https://x.y"}, "fetch", [])}
+                 "grep": ({"path": "src", "include": "*.ts"}, "read", ["*.ts"])}
         for name, (args, tool, patterns) in cases.items():
             event = opencode.to_event({"event": "pre", "tool": name, "cwd": "/w", "args": args})
             self.assertEqual((event.tool, event.patterns), (tool, patterns), name)
-        self.assertEqual(opencode.to_event({"tool": "webfetch", "args": {"url": "https://x.y"}}).url, "https://x.y")
         event = opencode.to_event({"tool": "bash", "cwd": "/w", "args": {"command": "ls", "workdir": "/w/sub"}})
         self.assertEqual(event.cwd, "/w/sub")
         event = opencode.to_event({"event": "stop", "retry": True, "reply": "done"})

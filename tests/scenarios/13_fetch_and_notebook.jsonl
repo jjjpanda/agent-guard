@@ -1,9 +1,0 @@
-{"layout":"single","description":"Fetch denies GitHub pages and allows others on both harnesses; notebook edits on both harnesses honour firewall and protected paths"}
-{"step":"pre","tool":"fetch","url":"https://github.com/o/r/pull/1","expect":"deny"}
-{"step":"pre","tool":"fetch","url":"https://raw.githubusercontent.com/o/r/main/a.py","expect":"deny"}
-{"step":"pre","tool":"fetch","url":"https://docs.github.com/en","expect":"allow"}
-{"step":"pre","tool":"fetch","url":"https://example.com","expect":"allow"}
-{"step":"fs","write":".agents/guard.toml","content":"firewall = [\"sealed\"]\nprotected = [\"lab/rules.ipynb\"]\n"}
-{"step":"pre","tool":"notebook","path":"sealed/a.ipynb","content":"x = 1","path_style":"abs","expect":"deny"}
-{"step":"pre","tool":"notebook","path":"lab/rules.ipynb","content":"x = 1","path_style":"abs","expect":"force_ask"}
-{"step":"pre","tool":"notebook","path":"lab/free.ipynb","content":"x = 1","path_style":"abs","expect":"allow"}

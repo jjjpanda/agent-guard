@@ -42,8 +42,9 @@ DEFAULTS = {
         "unlisted": "yes", "runner": "ask", "gate": "yes", "install": "ask", "strata": "yes",
     },
 }
-GLOBAL_ONLY = ("allow", "allow_tools")
-TIGHTENING = ("protected", "firewall", "ask", "deny")
+LISTS = ("protected", "firewall", "ask", "deny", "allow", "allow_tools")
+LOCKED = ("protected", "firewall")
+USER_ONLY_SYNTAX = ("runner",)
 SYNTAX_RANK = {"yes": 0, "ask": 1, "no": 2}
 OUTSIDE = "outside:"
 PLACEMENT = "agent-guard: {path} is outside the folders .agents/guard.toml allows for this file type (placement)."
@@ -91,24 +92,18 @@ def local_plugin(base: Path, name: str) -> str:
     return path if under(path, base) else OUTSIDE + name
 
 
-def merge(cfg: dict, data: dict, base: Path, trusted: bool) -> None:
+def merge(cfg: dict, data: dict, base: Path) -> None:
     off = {*data.get("disable", cfg["disable"])}
-    for key in TIGHTENING:
+    for key in LISTS:
         data[key] = cfg[key] + ([] if {key, "all"} & off else [(base, pattern) for pattern in data.get(key, [])])
-    for key in GLOBAL_ONLY:
-        if trusted:
-            data[key] = cfg[key] + ([] if {key, "all"} & off else [(base, pattern) for pattern in data.get(key, [])])
-        else:
-            data[key] = cfg[key]
-    locked = [] if trusted or not enabled(cfg, "syntax") else ["syntax"]
-    data["inherited"] = [key for key in TIGHTENING if cfg[key]] + locked
+    data["inherited"] = [key for key in LOCKED if cfg[key]]
 
 
 def merge_syntax(current: dict, incoming: dict, trusted: bool) -> dict:
     out = dict(current)
     for key, raw in incoming.items():
         val = raw if raw in SYNTAX_RANK else "ask"
-        if trusted or SYNTAX_RANK[val] >= SYNTAX_RANK[out.get(key, "ask")]:
+        if trusted or key not in USER_ONLY_SYNTAX or SYNTAX_RANK[val] >= SYNTAX_RANK[out.get(key, "ask")]:
             out[key] = val
     return out
 
@@ -129,10 +124,9 @@ def load(root: Path | None) -> dict:
             continue
         trusted = same(base, Path.home())
         data = tomllib.loads((base / CONFIG).read_text(encoding="utf-8"))
-        merge(cfg, data, base, trusted)
+        merge(cfg, data, base)
         if not trusted:
             data.pop("prose_command", None)
-            data.pop("prose_strikes", None)
             data.pop("repo_exec", None)
             if data.get("test_command") or data.get("plugins"):
                 data["repo_exec"] = True

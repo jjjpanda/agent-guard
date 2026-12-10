@@ -10,7 +10,11 @@ class SeedTest(RepoCase):
     def test_first_tests_force_ask(self):
         decision = seed.check(str(self.repo / "tests" / "test_a.py"), self.cfg())
         self.assertEqual(decision.action, "force_ask")
-        self.assertIn("test file 1 of this repo's first 3", decision.reason)
+        self.assertIn("first 3 test files (it has 0)", decision.reason)
+
+    def test_setup_file_asks_until_seeded(self):
+        for name in ("conftest.py", "pytest.ini", "web/jest.config.ts", ".mocharc.json"):
+            self.assertEqual(seed.check(str(self.repo / name), self.cfg()).action, "force_ask", name)
 
     def test_allowed_once_seeded(self):
         for name in ("test_a.py", "b_test.go", "c.spec.ts"):

@@ -1,3 +1,4 @@
+import itertools
 import os
 import re
 import shlex
@@ -8,28 +9,14 @@ from .config import PLACEMENT, enabled, for_path, matches, misplaced, resolve, s
 from .event import Decision
 from .rules import protected
 
-WRITERS = {"set-content", "add-content", "out-file", "tee-object", "tee", "sc", "ac"}
-TEE = {"tee", "tee-object"}
-PATH_FLAGS = {"-path", "-filepath", "-literalpath", "-lp", "-pspath"}
-VALUE_FLAGS = {"-value", "-inputobject", "-encoding", "-width", "-stream", "-filter", "-include", "-exclude"}
+WRITERS = {"set-content", "add-content", "out-file", "tee-object", "tee", "sc", "ac", "new-item", "copy-item", "move-item",
+           "rename-item", "remove-item", "cp", "mv", "rm", "rmdir", "del", "erase", "copy", "move", "ren", "touch", "ni",
+           "cpi", "mi", "rni", "ri", "truncate", "patch", "install", "rsync", "ln"}
 DOTNET_WRITER = re.compile(r"\b(?:writealltext|appendalltext|writealllines|appendalllines|writeallbytes)\b", re.I)
 IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compile(r"^-[A-Za-z]*i")}
-SCRIPT_FLAG = re.compile(r"^(?:--expression|--file|-[A-Za-z]*[eEf])")
 REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:\d?<>|(?<![-=<])\d?>(?:[>|]|&(?!\s*(?:\d+|-)(?:[\s;|&<>()`]|$)))?)\s*"
                       r"(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
-MUTATORS = {"new-item", "copy-item", "move-item", "rename-item", "remove-item", "cp", "mv", "rm", "rmdir", "del", "erase",
-            "copy", "move", "ren", "touch", "ni", "cpi", "mi", "rni", "ri", "truncate", "patch"}
-COPIERS = {"cp", "copy", "copy-item", "cpi", "install", "rsync", "ln"}
-COPY_FLAGS = {"install": {"-m", "-o", "-g"}, "rsync": {"-e", "-f"}}
-COPY_LONG = {"--mode", "--owner", "--group", "--suffix", "--exclude", "--include", "--filter", "--rsh",
-             "--exclude-from", "--include-from", "--files-from"}
-TARGET_T = {"cp", "install", "ln"}
-SHORT_VALUE = {"install": "mogS"}
-MOVERS = {"mv", "move", "move-item", "mi", "ren", "rename-item", "rni"}
-CREATORS = {"new-item", "ni", "touch"}
-RENAMERS = {"ren", "rename-item", "rni"}
-NEW_ITEM_FLAGS = PATH_FLAGS | {"-name", "-itemtype", "-type", "-value"}
 GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
 CHDIR = {"cd", "chdir", "set-location", "sl", "pushd", "push-location"}
 TOKEN = re.compile(r'"([^"]+)"|\'([^\']+)\'|([^\s"\'<>|;&(),]+)')
@@ -42,7 +29,6 @@ REDIRECT_WORD = re.compile(r"^\d?>")
 DQUOTE_BAD = set("$`\r\n")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC = re.compile(r"<<-?\s*[\\'\"]?[A-Za-z_]")
-LISTING = {"ls", "dir", "gci", "get-childitem", "test-path", "wc", "measure", "measure-object"}
 
 
 def quote_end(command: str, start: int) -> int | None:
@@ -137,40 +123,16 @@ def operands(args: list[str]) -> list[str]:
     return [a for a in args if not a.startswith("-")]
 
 
-def positional(args: list[str], skip: set[str]) -> list[str]:
-    return [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1].lower() not in skip)]
-
-
-def short_target(name: str, flag: str) -> str | None:
-    if name not in TARGET_T or flag.startswith("--") or not flag.startswith("-"):
-        return None
-    for i, letter in enumerate(flag[1:], 1):
-        if letter == "t":
-            return flag[i + 1:]
-        if letter in SHORT_VALUE.get(name, "S"):
-            return None
-    return None
-
-
-def targets_dir(name: str, flag: str) -> bool:
-    return flag.lower() == "-destination" or flag == "--target-directory" or short_target(name, flag) == ""
-
-
-def copy_paths(name: str, args: list[str]) -> tuple[list[str], str | None]:
-    files, target, skip = [], None, COPY_FLAGS.get(name, set()) | COPY_LONG
-    for i, arg in enumerate(args):
-        prev = args[i - 1] if i else ""
-        if targets_dir(name, prev):
-            target = arg
-        elif arg.startswith("--target-directory="):
-            target = arg.split("=", 1)[1]
-        elif short_target(name, arg):
-            target = short_target(name, arg)
-        elif not arg.startswith("-") and prev.lower() not in VALUE_FLAGS and prev not in skip:
-            files.append(arg)
-    if target is not None:
-        return files, target
-    return files[:-1], files[-1] if files else None
+def candidates(args: list[str]) -> list[str]:
+    found = []
+    for arg in args:
+        if not arg.startswith("-"):
+            found.append(arg)
+        elif "=" in arg:
+            found.append(arg.split("=", 1)[1])
+        elif not arg.startswith("--"):
+            found += [arg[k:] for k in range(2, len(arg))]
+    return found
 
 
 def dd_targets(stage: str) -> list[str]:
@@ -181,104 +143,15 @@ def write_targets(stage: str) -> list[str]:
     name, args = command(stage)
     if name == "dd":
         return dd_targets(stage)
-    return named_targets(name, args, stage)
-
-
-def edited_in_place(args: list[str]) -> list[str]:
-    files, skip, scripted = [], False, False
-    for arg in args:
-        if skip:
-            skip = False
-        elif found := SCRIPT_FLAG.match(arg):
-            skip, scripted = found.end() == len(arg), True
-        elif not arg.startswith("-"):
-            files.append(arg)
-    return files if scripted else files[1:]
-
-
-def named_targets(name: str, args: list[str], stage: str) -> list[str]:
-    if name in COPIERS:
-        return [t for t in copy_paths(name, args)[1:] if t is not None]
-    if name in WRITERS or name in MUTATORS or DOTNET_WRITER.search(stage):
-        return args
-    if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
-        return edited_in_place(args)
+    if name in WRITERS or DOTNET_WRITER.search(stage) or (name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args)):
+        return candidates(args)
     if name == "git" and args[:1] and args[0].lower() in GIT_MUTATORS:
-        return args[1:]
+        return candidates(args[1:])
     return []
-
-
-def destination(sources: list[str], target: str, cwd: str) -> list[str]:
-    path = resolve(target, cwd)
-    found = []
-    for source in sources:
-        top = os.path.join(path, os.path.basename(source)) if os.path.isdir(path) else path
-        found.append(top)
-        source = resolve(source, cwd)
-        for folder, _, names in os.walk(source) if os.path.isdir(source) else ():
-            found += [os.path.join(top, os.path.relpath(os.path.join(folder, n), source)) for n in names]
-    return found or [path]
-
-
-def moved(name: str, args: list[str]) -> tuple[str, list[str]]:
-    if name == "git" and args[:1] and args[0].lower() == "mv":
-        return "mv", args[1:]
-    return name, args
-
-
-def renamed(files: list[str], cwd: str) -> list[str]:
-    return [os.path.join(os.path.dirname(resolve(files[0], cwd)), files[-1])] if len(files) > 1 else []
-
-
-def new_item(args: list[str], leaf: str, cwd: str) -> list[str]:
-    folder = flag_value(args, PATH_FLAGS) or next(iter(positional(args, NEW_ITEM_FLAGS)), ".")
-    return [resolve(os.path.join(folder, leaf), cwd)]
-
-
-def copied(name: str, args: list[str], cwd: str) -> list[str]:
-    sources, target = copy_paths(name, args)
-    return destination(sources, target, cwd) if sources and target is not None else []
-
-
-def written(name: str, args: list[str], stage: str) -> list[str]:
-    files = operands(args)
-    if name == "dd":
-        return dd_targets(stage)
-    if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
-        return edited_in_place(args)
-    if name in WRITERS and name not in TEE:
-        return path_argument(args)
-    if name in WRITERS or name in CREATORS or DOTNET_WRITER.search(stage):
-        return files
-    return []
-
-
-def created(stage: str, cwd: str) -> list[str]:
-    name, args = moved(*command(stage))
-    if name in RENAMERS:
-        return renamed(operands(args), cwd)
-    if name in {"new-item", "ni"} and (leaf := flag_value(args, {"-name"})) is not None:
-        return new_item(args, leaf, cwd)
-    if name in COPIERS or name in MOVERS:
-        return copied(name, args, cwd)
-    return [resolve(a, cwd) for a in written(name, args, stage)]
-
-
-def flag_value(args: list[str], flags: set[str]) -> str | None:
-    return next((value for flag, value in zip(args, args[1:]) if flag.lower() in flags), None)
-
-
-def path_argument(args: list[str]) -> list[str]:
-    found = flag_value(args, PATH_FLAGS)
-    return [found] if found is not None else positional(args, VALUE_FLAGS)[:1]
-
-
-def listing_only(segment: str) -> bool:
-    return all(command(stage)[0] in LISTING for stage in pipes(segment))
 
 
 def is_code(path: str) -> bool:
-    return scanners.scanner(path) is not None
+    return scanners.scanner(path)
 
 
 def git_help(stage: str) -> bool:
@@ -294,19 +167,9 @@ class Configs(dict):
         return self[directory]
 
 
-def write_sets(segment: str, cwd: str) -> tuple[set[str], set[str]]:
+def write_set(segment: str, cwd: str) -> set[str]:
     targets = {resolve(t, cwd) for t in REDIRECT.findall(segment) if t and t.strip("\"'").lower() not in NULL_TARGETS}
-    creates = set(targets)
-    for stage in pipes(segment):
-        targets |= {resolve(t, cwd) for t in write_targets(stage)}
-        creates |= set(created(stage, cwd))
-    return targets, creates
-
-
-def firewalled(path: str, segment: str, targets: set[str]) -> Decision:
-    if listing_only(segment) and not targets:
-        return Decision("ask", f"agent-guard: shell listing of firewalled path {path}; confirm it only lists.")
-    return Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
+    return targets | {resolve(t, cwd) for stage in pipes(segment) for t in write_targets(stage)}
 
 
 def written_path(path: str, cfg: dict) -> Decision | None:
@@ -326,35 +189,41 @@ def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
             continue
         cfg = configs.of(path)
         if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
-            yield firewalled(path, segment, targets)
+            yield Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
         elif path in targets and (decision := written_path(path, cfg)):
             yield decision
 
 
-def new_test(path: str, cfg: dict, seeded: set) -> bool:
-    return (enabled(cfg, "seed_tests") and cfg["root"] not in seeded and not os.path.exists(path)
-            and bool(seed.TEST_FILE.search(path.replace("\\", "/"))))
+def files_in(folder: str, limit: int = 2000) -> list[str]:
+    found = (os.path.relpath(os.path.join(top, name), folder) for top, _, names in os.walk(folder) for name in names)
+    return list(itertools.islice(found, limit))
 
 
-def placed(creates: set[str], configs: Configs):
+def landed(targets: set[str], configs: Configs) -> set[str]:
+    folders = [t for t in targets if os.path.isdir(t)]
+    found = {os.path.join(folder, os.path.basename(t)) for folder in folders for t in targets if t != folder}
+    fresh = [t for t in targets if not os.path.exists(t)]
+    moved = (src for src in folders if configs.of(src)["placement"])
+    return found | {os.path.join(t, rel) for src in moved for rel in files_in(src) for t in fresh}
+
+
+def placed(targets: set[str], configs: Configs):
     seeded = set()
-    for path in creates:
+    for path in sorted(targets | landed(targets, configs)):
         cfg = configs.of(path)
         if misplaced(path, cfg):
-            yield Decision("deny", PLACEMENT.format(path=path))
-        elif new_test(path, cfg, seeded):
+            yield Decision("ask", PLACEMENT.format(path=path))
+        elif enabled(cfg, "seed_tests") and cfg["root"] not in seeded and (first := seed.check(path, cfg)).action != "allow":
             seeded.add(cfg["root"])
-            if (costly := seed.check(path, cfg)).action != "allow":
-                yield costly
+            yield first
 
 
 def check_segment(segment: str, cwd: str):
     if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in pipes(segment)):
         yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.")
-    targets, creates = write_sets(segment, cwd)
-    configs = Configs()
+    targets, configs = write_set(segment, cwd), Configs()
     yield from touched(segment, cwd, targets, configs)
-    yield from placed(creates, configs)
+    yield from placed(targets, configs)
 
 
 def expand(segment: str, values: dict[str, str]) -> str:

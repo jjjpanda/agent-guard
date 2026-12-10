@@ -77,12 +77,10 @@ def run_guard(args: list[str], stdin: bytes, env: dict[str, str], cwd: Path) -> 
 
 CLAUDE_TOOLS = {
     "bash": lambda step, path: ("Bash", {"command": step["command"]}),
-    "fetch": lambda step, path: ("WebFetch", {"url": step["url"], "prompt": "summarize"}),
     "notebook": lambda step, path: ("NotebookEdit", {"notebook_path": path, "new_source": step.get("content", "")}),
 }
 ANTIGRAVITY_TOOLS = {
     "bash": lambda step, path, cwd_dir: ("run_command", {"CommandLine": step["command"], "Cwd": str(cwd_dir)}),
-    "fetch": lambda step, path, cwd_dir: ("read_url_content", {"Url": step["url"]}),
     "notebook": lambda step, path, cwd_dir: ("notebook_edit", {"NotebookPath": path, "Action": "edit"}),
 }
 

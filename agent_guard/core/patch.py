@@ -26,13 +26,13 @@ def hunks(lines: list[str]) -> list[dict]:
             groups.append([])
         elif line[:1] in (" ", "-", "+") and line:
             groups[-1].append(line)
-    pairs = [([l[1:] for l in g if l[0] in " -"], [l[1:] for l in g if l[0] in " +"]) for g in groups if g]
+    pairs = [([row[1:] for row in g if row[0] in " -"], [row[1:] for row in g if row[0] in " +"]) for g in groups if g]
     return [{"old": "\n".join(old), "new": "\n".join(new), "replace_all": False} for old, new in pairs]
 
 
 def event(kind: str, path: str, lines: list[str], base: Event) -> Event:
     if kind == "Add":
-        return replace(base, tool="write", path=path, content="\n".join(l[1:] for l in lines if l.startswith("+")))
+        return replace(base, tool="write", path=path, content="\n".join(row[1:] for row in lines if row.startswith("+")))
     if kind == "Delete":
         return replace(base, tool="write", path=path, content="")
     return replace(base, tool="edit", path=path, edits=hunks(lines))

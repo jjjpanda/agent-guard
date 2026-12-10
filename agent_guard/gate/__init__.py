@@ -1,5 +1,6 @@
 import argparse
 import importlib
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -43,9 +44,18 @@ def file_checks(root: Path, changed: dict, cfg: dict, staged: bool) -> tuple[lis
         if text is None:
             continue
         errors += checks.run(rel, text, lines, cfg, regexes, files.head_lines(root, rel, staged) if lines else 0)
-        if scanners.scanner(rel) is None and not scanners.exempt(rel) and (lines is None or lines):
-            warnings.append(f"no comment scanner for {scanners.kind(rel) or Path(rel).name}, not checked")
-    return errors, warnings
+        if lines is None or lines:
+            warnings += unchecked(rel)
+    return errors, list(dict.fromkeys(warnings))
+
+
+def unchecked(rel: str) -> list[str]:
+    if not scanners.scanner(rel):
+        return [] if scanners.exempt(rel) else [f"no comment scanner for {scanners.kind(rel) or Path(rel).name}, not checked"]
+    return [f"{name} not found; {what} skipped (install: uv tool install {package})"
+            for name, package, what in (("pygmentize", "pygments", "comment and debug checks"),
+                                        ("lizard", "lizard", "complexity and block checks"))
+            if shutil.which(name) is None]
 
 
 def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:

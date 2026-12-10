@@ -7,7 +7,6 @@ from unittest import mock
 
 from agent_guard.adapters import claude
 from agent_guard.core import brevity, loop
-from agent_guard.core.config import GUARD_ROOT
 from agent_guard.core.rules import MANUAL_ONLY
 
 from .helpers import IDENTITY, RepoCase
@@ -98,15 +97,6 @@ class AdapterTest(RepoCase):
             out = claude.handle(pre({"tool_name": name, "cwd": str(self.repo), "tool_input": {}}))
             verdict[name] = out.get("hookSpecificOutput", {}).get("permissionDecision")
         self.assertEqual(verdict, {"mcp__safe__read": "allow", "mcp__other__write": None})
-
-    def test_webfetch_github_denied(self):
-        cases = (("https://github.com/o/r/pull/1", "deny"), ("https://user@github.com/a", "deny"),
-                 ("https://docs.github.com/en", None), ("https://example.com", None), (None, None))
-        for url, expected in cases:
-            out = claude.handle(pre({"tool_name": "WebFetch", "cwd": str(self.repo), "tool_input": {"url": url}}))
-            self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, url)
-        post = {"hook_event_name": "PostToolUse", "tool_name": "WebFetch", "cwd": str(self.repo), "tool_input": {"url": "x"}}
-        self.assertNotIn("permissionDecision", claude.handle(post).get("hookSpecificOutput", {}))
 
     def test_brevity_context(self):
         payload = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)}

@@ -12,7 +12,6 @@ TOOLS = {
     "write_file": "write", "write_to_file": "write",
     "run_command": "bash",
     "read_file": "read", "view_file": "read", "list_dir": "read", "grep_search": "read", "find_by_name": "read",
-    "read_url_content": "fetch",
     "notebook_edit": "edit", "edit_notebook": "edit", "read_notebook": "read", "execute_notebook": "read",
 }
 PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath", "SearchDirectory", "NotebookPath")
@@ -80,7 +79,6 @@ def to_event(payload: dict) -> Event:
         parallel="TargetContent" not in data,
         content=content(data, path, cwd) if tool == "write" else None,
         command=data.get("CommandLine", ""),
-        url=data.get("Url") or "",
         patterns=search_patterns(data),
         cwd=cwd,
         session_id=payload.get("conversationId", ""),

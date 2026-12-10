@@ -2,9 +2,10 @@ import fnmatch
 import os
 import re
 import sys
+from pathlib import Path
 
 from . import prose
-from .config import DEFAULTS, ENTRY, enabled, for_path, resolve
+from .config import DEFAULTS, ENTRY, enabled, for_path, resolve, same
 from .shell import ASSIGNMENT, CHDIR, NULL_TARGETS, REDIRECT, expanded, lex_words, operands, split_outside, tokens
 
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
@@ -17,10 +18,7 @@ EXEC_FLAGS = {"-exec", "-execdir", "-ok", "-okdir"}
 WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup", "time", "command", "builtin", "exec",
             "ionice", "watch", "coproc", "setsid", "unbuffer", "if", "then", "else", "elif", "do", "while", "until",
             "!", "{"}
-VALUE_FLAGS = {"-a", "-c", "-C", "-d", "-D", "-e", "-E", "-g", "-h", "-i", "-I", "-k", "-l", "-L", "-n", "-o", "-p", "-P",
-               "-r", "-s", "-S", "-t", "-u", "-U"}
 FRONTENDS = {"uv": ("run", ""), "poetry": ("run", ""), "npm": ("exec", "npx")}
-DURATION = re.compile(r"^[\d.]+[smhd]?$")
 
 
 def verify_command(session_id: str) -> str:
@@ -158,12 +156,6 @@ def named_heads(found: set[str], rest: list[str]):
         yield from command_heads(rest[1:])
 
 
-def takes_value(words: list[str], i: int) -> bool:
-    flag = words[i]
-    valued = flag in VALUE_FLAGS or (flag.startswith("--") and "=" not in flag)
-    return valued and i + 1 < len(words) and not words[i + 1].startswith("-")
-
-
 def command_heads(words: list[str]):
     i = 0
     while i < len(words) and ASSIGNMENT.match(words[i]):
@@ -182,16 +174,12 @@ def command_heads(words: list[str]):
     yield from named_heads(found, words[i + 1:])
     if not found & WRAPPERS:
         return
-    i += 1
-    while i < len(words) and (words[i].startswith("-") or DURATION.match(words[i])):
-        if "=" in words[i]:
-            yield from heads(words[i].split("=", 1)[1])
-        if takes_value(words, i):
-            i += 1
-            yield from heads(words[i])
-            yield from command_heads(words[i:])
-        i += 1
-    yield from command_heads(words[i:])
+    for j in range(i + 1, len(words)):
+        if words[j].startswith("-") and "=" in words[j]:
+            yield from heads(words[j].split("=", 1)[1])
+        elif not words[j].startswith("-"):
+            yield from heads(words[j])
+            yield from command_heads(words[j:])
 
 
 def skips(rest: list[str]):
@@ -218,10 +206,20 @@ def asking(command: str, cwd: str, key: str = "ask") -> dict | None:
     return cfg if command and enabled(cfg, key) else None
 
 
+def script(words: list[str]) -> bool:
+    head = words[0] if words else ""
+    return bool(runner_name(head)) or bool(names(head) & SHELLS) or "/" in head.replace("\\", "/")
+
+
+def trusted(base, key: str, words: list[str]) -> bool:
+    return key != "allow" or same(base, Path.home()) or not script(words)
+
+
 def ruled(words: list[str], cwd: str, key: str) -> bool:
     if (cfg := asking(" ".join(words), cwd, key)) is None:
         return False
-    return any(matches_ask(words, normal(p, str(base)), cwd, key == "allow") for base, p in cfg[key])
+    return any(matches_ask(words, normal(p, str(base)), cwd, key == "allow") for base, p in cfg[key]
+               if trusted(base, key, words))
 
 
 def rule_hits(command: str, cwd: str, key: str) -> list[bool]:

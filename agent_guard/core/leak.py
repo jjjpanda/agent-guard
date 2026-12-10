@@ -3,6 +3,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from .config import enabled
 from .state import load, session_file, update
 
 
@@ -29,12 +30,12 @@ def identity(cwd, session_id: str = "") -> dict[str, str]:
 def patterns(cfg: dict, ident: dict[str, str]) -> list[re.Pattern]:
     found = []
     tail = Path(ident.get("home", "")).parts[1:]
-    if tail:
+    if tail and enabled(cfg, "leak_home"):
         joined = r"[\\/]+".join(map(re.escape, tail))
         found.append(re.compile(rf"{joined}(?![A-Za-z0-9_])", re.I))
-    if len(ident.get("user", "")) >= 3:
+    if len(ident.get("user", "")) >= 3 and enabled(cfg, "leak_user"):
         found.append(re.compile(rf"(?<![A-Za-z0-9_]){re.escape(ident['user'])}(?![A-Za-z0-9_])", re.I))
-    if ident.get("email"):
+    if ident.get("email") and enabled(cfg, "leak_email"):
         found.append(re.compile(re.escape(ident["email"]), re.I))
     extra = list(cfg["leak_patterns"])
     root, extra_file = cfg.get("root"), cfg["leak_patterns_file"]

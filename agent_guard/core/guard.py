@@ -3,8 +3,8 @@ import os
 import re
 import subprocess
 
-from . import allow, github, leak, seed, shell, syntax
-from .config import GLOB, PLACEMENT, enabled, for_path, matches, misplaced, relative, repo_root, resolve, sealed_below
+from . import allow, leak, seed, shell, syntax
+from .config import GLOB, PLACEMENT, enabled, for_path, matches, misplaced, repo_root, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
 
@@ -110,96 +110,10 @@ def operand_paths(token: str, here: str) -> list[str]:
     return [resolve(token, base) for base in bases]
 
 
-SEARCHERS = {"rg", "ag", "ack", "fd", "fdfind", "find"}
-PATTERN_FIRST = {"rg", "ag", "ack", "fd", "fdfind", "grep", "egrep", "fgrep"}
-PATTERN_FLAGS = re.compile(r"^(?:-[a-zA-Z]*[ef]|--regexp|--file)(?:=|$)")
-
-
-def recursive(words: list[str]) -> tuple[str, list[str]]:
-    found = allow.names(words[0])
-    if "git" in found and words[1:2] == ["grep"]:
-        return "grep", words[2:]
-    name = next((n for n in found if n in SEARCHERS | PATTERN_FIRST), "")
-    flagged = any(re.match(r"^-[a-zA-Z]*[rR]", t) or t in ("--recursive", "--dereference-recursive") for t in words[1:])
-    return (name, words[1:]) if name in SEARCHERS or (name and flagged) else ("", [])
-
-
-GREP_VALUES = ("efmABCdD", {"--regexp", "--file", "--max-count", "--after-context", "--before-context", "--context",
-                            "--include", "--exclude", "--exclude-dir", "--exclude-from", "--devices", "--directories",
-                            "--label", "--binary-files", "--max-depth", "--threads"})
-VALUE_FLAGS = {
-    "grep": GREP_VALUES, "egrep": GREP_VALUES, "fgrep": GREP_VALUES,
-    "rg": ("ABCdefgjmMrtTE", {"--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--type-add",
-                              "--type-clear", "--max-count", "--max-columns", "--max-depth", "--maxdepth", "--replace",
-                              "--threads", "--encoding", "--pre", "--pre-glob", "--sort", "--sortr", "--context-separator",
-                              "--field-match-separator", "--field-context-separator", "--path-separator",
-                              "--max-filesize", "--dfa-size-limit", "--regex-size-limit", "--ignore-file",
-                              "--after-context", "--before-context", "--context", "--colors", "--color", "--engine",
-                              "--hostname-bin", "--hyperlink-format"}),
-    "ag": ("ABCGgmpW", {"--after", "--before", "--context", "--file-search-regex", "--ignore", "--ignore-dir",
-                        "--max-count", "--path-to-ignore", "--depth", "--pager", "--width", "--color-line-number",
-                        "--color-match", "--color-path"}),
-    "ack": ("ABCm", {"--after-context", "--before-context", "--context", "--max-count", "--type", "--ignore-dir",
-                     "--noignore-dir", "--ignore-file", "--output", "--match", "--type-set", "--type-add", "--type-del",
-                     "--files-from", "--pager", "--color-filename", "--color-match", "--color-lineno", "--ackrc"}),
-    "fd": ("etEdcjSo", {"--extension", "--type", "--exclude", "--max-depth", "--min-depth", "--exact-depth", "--color",
-                        "--threads", "--size", "--changed-within", "--changed-before", "--change-newer-than",
-                        "--change-older-than", "--newer", "--older", "--owner", "--max-results", "--max-buffer-time",
-                        "--path-separator", "--base-directory", "--search-path", "--ignore-file", "--format",
-                        "--batch-size", "--and"}),
-}
-VALUE_FLAGS["fdfind"] = VALUE_FLAGS["fd"]
-EXEC_FLAGS = {"-x", "-X", "--exec", "--exec-batch"}
-
-
-def find_roots(args: list[str]) -> list[str]:
-    i = 0
-    while i < len(args) and (args[i] in ("-H", "-L", "-P", "-D") or args[i].startswith("-O")):
-        i += 2 if args[i] == "-D" else 1
-    roots = []
-    for t in args[i:]:
-        if t.startswith("-") or t in ("(", "!", ","):
-            break
-        roots.append(t)
-    return roots
-
-
-def operands(name: str, args: list[str]) -> list[str]:
-    if name == "find":
-        return find_roots(args)
-    short, long = VALUE_FLAGS.get(name, ("", set()))
-    out, skip = [], False
-    for k, t in enumerate(args):
-        if skip:
-            skip = False
-        elif t == "--":
-            return out + args[k + 1:]
-        elif name in ("fd", "fdfind") and t in EXEC_FLAGS:
-            break
-        elif t.startswith("--"):
-            skip = "=" not in t and t in long
-        elif t.startswith("-") and len(t) > 1:
-            hit = next((j for j, ch in enumerate(t[1:]) if ch in short), None)
-            skip = hit == len(t) - 2
-        elif t != "-":
-            out.append(t)
-    return out
-
-
-def implicit_here(words: list[str], here: str) -> bool:
-    name, args = recursive(words)
-    if not name:
-        return False
-    positional = operands(name, args)
-    if name in PATTERN_FIRST and not any(PATTERN_FLAGS.match(t) for t in args):
-        positional = positional[1:]
-    return not any(os.path.exists(resolve(t, here)) for t in positional)
-
-
 def sealed_reach(command: str, cwd: str) -> str:
     for words, here in allow.located(command, cwd):
         paths = [p for token in words[1:] for p in operand_paths(token, here)]
-        paths += [resolve(".", here)] if words and implicit_here(words, here) else []
+        paths.append(resolve(".", here))
         for path in paths:
             for cfg in (for_path(path), for_path(resolve(".", here))):
                 if enabled(cfg, "firewall") and (matches(path, cfg["firewall"]) or sealed_below(path, cfg["firewall"])):
@@ -251,21 +165,16 @@ def denied(command: str, cwd: str) -> list[Decision]:
 
 
 def screen(event: Event) -> Decision:
-    gh = enabled(for_path(resolve(".", event.cwd)), "gh")
-    found = check_shell(event.command, event.cwd) + denied(event.command, event.cwd)
-    return strongest(found + (github.check(event.command) if gh else []))
+    return strongest(check_shell(event.command, event.cwd) + denied(event.command, event.cwd))
 
 
 def decide(event: Event) -> Decision:
-    gh = event.tool == "fetch" and enabled(for_path(resolve(".", event.cwd)), "gh")
     if event.tool == "bash":
         return approve(screen(event), event)
     if event.tool == "tool":
         return check_tool(event)
     if event.tool == "unparsed":
         return Decision("ask", f"agent-guard: could not parse {event.name or 'tool input'}; confirm before running.")
-    if event.tool == "fetch":
-        return github.check_url(event.url) if gh else Decision()
     if event.tool in ("edit", "write"):
         return check_file(event)
     if event.tool == "read":

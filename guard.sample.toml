@@ -1,4 +1,5 @@
-disable = ["self"]
+disable = ["leak_user"]
+allow = ["make test"]
 protected = ["docs/spec.md"]
 firewall = ["data/sealed"]
 ask = ["git push *"]

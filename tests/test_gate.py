@@ -81,7 +81,7 @@ class GateTest(RepoCase):
 
     def test_complexity_ratchet_forces_split_on_touch(self):
         self.write(".agents/guard.toml", "max_complexity = 2\nmax_nesting = 1\n")
-        legacy = "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n\n\nx = 1\n"
+        legacy = "def f(a):\n    if a:\n        for b in a:\n            return b\n    return 2\n\n\nx = 1\n"
         self.write("a.py", legacy)
         self.commit()
         self.write("a.py", legacy.replace("x = 1", "x = 2"))

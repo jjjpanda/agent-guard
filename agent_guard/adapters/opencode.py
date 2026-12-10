@@ -5,8 +5,7 @@ from ..core import brevity, guard, loop, patch
 from ..core.event import Decision, Event, strongest
 from ..gate.install import ensure_global
 
-TOOLS = {"edit": "edit", "write": "write", "bash": "bash", "read": "read", "glob": "read", "grep": "read",
-         "webfetch": "fetch"}
+TOOLS = {"edit": "edit", "write": "write", "bash": "bash", "read": "read", "glob": "read", "grep": "read"}
 VERDICT = {"approve": "approve", "deny": "deny", "ask": "ask", "force_ask": "force_ask"}
 PATTERN_KEY = {"glob": "pattern", "grep": "include"}
 
@@ -28,7 +27,6 @@ def to_event(payload: dict) -> Event:
         edits=edits(name, data),
         content=data.get("content", "") if name == "write" else None,
         command=data.get("command", ""),
-        url=data.get("url") or "",
         patterns=[pattern] if isinstance(pattern, str) else [],
         cwd=data.get("workdir") or payload.get("cwd", ""),
         session_id=payload.get("session", ""),

@@ -124,12 +124,6 @@ class AdapterTest(RepoCase):
                            ("edit_notebook", {"NotebookPath": "secret/a.ipynb"})):
             self.assertEqual(antigravity.handle(self.pre(name, args))["decision"], "deny", name)
 
-    def test_github_fetch_denied(self):
-        out = antigravity.handle(self.pre("read_url_content", {"Url": "https://github.com/a/b"}))
-        self.assertEqual(out["decision"], "deny")
-        out = antigravity.handle(self.pre("read_url_content", {"Url": "https://docs.github.com/en"}))
-        self.assertEqual(out, antigravity.NEUTRAL)
-
     def test_unknown_tool_defers_unless_allowed(self):
         self.write("../.agents/guard.toml", 'allow_tools = ["mcp_*safe_*"]\n')
         self.assertEqual(antigravity.handle(self.pre("mcp_plug_safe_read", {}))["decision"], "allow")
@@ -172,9 +166,10 @@ class AdapterTest(RepoCase):
         self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 2\n')
         bad = self.write("bad.jsonl", json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "bad"}) + "\n")
         good = self.write("good.jsonl", json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "good"}) + "\n")
-        stop = lambda path, active=False: antigravity.handle({
-            "hookEventName": "Stop", "conversationId": "c1", "cwd": str(self.repo),
-            "transcriptPath": str(path), "continuationActive": active, "terminationReason": "NO_TOOL_CALL"})
+        def stop(path, active=False):
+            return antigravity.handle({
+                    "hookEventName": "Stop", "conversationId": "c1", "cwd": str(self.repo),
+                    "transcriptPath": str(path), "continuationActive": active, "terminationReason": "NO_TOOL_CALL"})
         self.assertEqual(stop(bad), {})
         inv = antigravity.handle({"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo), "invocationNum": 0})
         self.assertIn("too dense", inv["injectSteps"][0]["systemMessage"]["systemMessage"])
@@ -215,7 +210,7 @@ class WiringTest(unittest.TestCase):
         def matcher(*kinds: str) -> str:
             return "^(" + "|".join(name for name, kind in antigravity.TOOLS.items() if kind in kinds) + ")$"
 
-        self.assertEqual(spec["PreToolUse"][0]["matcher"], matcher("edit", "write", "bash", "read", "fetch").replace(")$", "|call_mcp_tool|mcp_.*)$"))
+        self.assertEqual(spec["PreToolUse"][0]["matcher"], matcher("edit", "write", "bash", "read").replace(")$", "|call_mcp_tool|mcp_.*)$"))
         self.assertEqual(spec["PostToolUse"][0]["matcher"], matcher("edit", "write"))
         self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "Stop", "PreInvocation"})
 

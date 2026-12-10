@@ -7,7 +7,7 @@ from ..core.rules import MANUAL_ONLY
 from ..gate.install import ensure_global
 
 TOOLS = {"Write": "write", "Edit": "edit", "MultiEdit": "edit", "Bash": "bash", "Read": "read", "Glob": "read", "Grep": "read",
-         "WebFetch": "fetch", "NotebookEdit": "edit"}
+         "NotebookEdit": "edit"}
 VERDICT = {"deny": "deny", "approve": "allow"}
 PATTERN_KEY = {"Glob": "pattern", "Grep": "glob"}
 PATH_KEYS = ("file_path", "notebook_path", "path")
@@ -32,7 +32,6 @@ def to_event(payload: dict) -> Event:
         edits=edits(name, data),
         content=data.get("content", "") if name == "Write" else None,
         command=data.get("command", ""),
-        url=data.get("url") or "",
         patterns=[pattern] if isinstance(pattern, str) else [],
         cwd=payload.get("cwd", ""),
         session_id=payload.get("session_id", ""),
@@ -92,7 +91,7 @@ def run(handler, crash: str = "ask") -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
         if not isinstance(payload, dict):
-            raise ValueError("payload is not an object")
+            raise TypeError("payload is not an object")
         out = handler(payload)
     except Exception as error:
         reason = f"agent-guard: hook failed ({type(error).__name__}: {error}); manual review required."

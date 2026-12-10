@@ -1,9 +1,9 @@
-{"layout":"super","description":"Root firewall applies inside child repos across read, write, edit, shell, listing-only shell, gitbash and backslash paths"}
+{"layout":"super","description":"Root firewall applies inside child repos across read, write, edit, shell, listing shell, gitbash and backslash paths"}
 {"step":"pre","tool":"read","cwd":"child-a","path":"sealed/data.csv","expect":"deny"}
 {"step":"pre","tool":"read","cwd":"child-a","path":".","patterns":["sealed/*"],"expect":"deny"}
 {"step":"pre","tool":"write","cwd":"child-a","path":"sealed/new.csv","content":"x\n","expect":"deny"}
 {"step":"pre","tool":"edit","cwd":"child-a","path":"sealed/data.csv","edits":[{"old":"k,v","new":"a,b"}],"expect":"deny"}
 {"step":"pre","tool":"bash","cwd":"child-a","command":"cat sealed/data.csv","expect":"deny"}
-{"step":"pre","tool":"bash","cwd":"child-a","command":"ls sealed","expect":"ask"}
+{"step":"pre","tool":"bash","cwd":"child-a","command":"ls sealed","expect":"deny"}
 {"step":"pre","tool":"read","cwd":".","path":"child-a/sealed/data.csv","path_style":"gitbash","expect":"deny"}
 {"step":"pre","tool":"read","cwd":".","path":"child-a/sealed/data.csv","path_style":"backslash","expect":"deny"}
