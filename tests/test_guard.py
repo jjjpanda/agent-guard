@@ -25,92 +25,21 @@ class GuardTest(RepoCase):
         self.write(".agents/guard.toml", 'disable = ["seed_tests"]\n')
         self.assertEqual(self.write_event("tests/test_a.py", "x = 1\n").action, "allow")
 
-    def test_new_comment_denied(self):
-        self.write("a.py", "x = 1\n")
-        self.assertEqual(self.edit("a.py", "x = 1", "x = 2  # why").action, "deny")
-
-    def test_edit_limits_checked_on_the_spot(self):
-        self.write(".agents/guard.toml", 'max_file_lines = 3\nmax_block_lines = 2\ndisable = ["seed_tests"]\n')
-        self.write("a.py", "x = 1\nbreakpoint()\n")
-        self.assertEqual(self.edit("a.py", "x = 1", "x = 2").action, "allow")
-        self.assertEqual(self.edit("a.py", "x = 1", "x = 1\nbreakpoint()").action, "deny")
-        self.assertEqual(self.edit("a.py", "x = 1", "x = 1\ny = 2\nz = 3").action, "deny")
-        self.assertEqual(self.write_event("tests/test_a.py", "a = 1\nb = 2\nc = 3\nd = 4\n").action, "allow")
-        self.write(".agents/guard.toml", 'max_file_lines = 3\ndisable = ["ratchet", "length"]\n')
-        self.assertEqual(self.edit("a.py", "x = 1", "x = 1\nbreakpoint()\ny = 2").action, "allow")
-
-    def test_legacy_comment_outside_region_allowed(self):
-        self.write("a.py", "# legacy\nx = 1\ny = 2\n")
-        self.assertEqual(self.edit("a.py", "y = 2", "y = 3").action, "allow")
-
-    def test_complexity_denied_only_when_worse(self):
-        self.write(".agents/guard.toml", "max_complexity = 2\nmax_nesting = 1\n")
+    def test_pre_allows_comments_complexity_and_length(self):
+        self.write(".agents/guard.toml", 'max_file_lines = 3\nmax_block_lines = 2\nmax_complexity = 2\nmax_nesting = 1\n'
+                                         'disable = ["seed_tests"]\n')
         self.write("a.py", "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n")
-        self.assertEqual(self.edit("a.py", "return 2", "return 3").action, "allow")
-        decision = self.edit("a.py", "return 2", "return 3 if a else 4")
-        self.assertEqual(decision.action, "deny")
-        self.assertIn("f has complexity 4 (max 2)", decision.reason)
-        self.write(".agents/guard.toml", 'max_complexity = 2\ndisable = ["complexity"]\n')
-        self.assertEqual(self.edit("a.py", "return 2", "return 3 if a else 4").action, "allow")
-
-    def test_complexity_same_method_name_in_two_classes(self):
-        self.write(".agents/guard.toml", "max_complexity = 2\n")
-        body = "    def run(self, a):\n        if a:\n            if a:\n                return 1\n        return {}\n"
-        self.write("a.py", "x = 1\n\n\nclass A:\n" + body.format(2) + "\n\nclass B:\n" + body.format(5))
-        self.assertEqual(self.edit("a.py", "x = 1", "x = 2").action, "allow")
-        decision = self.edit("a.py", "return 5", "return 6 if a else 7")
-        self.assertEqual(decision.action, "deny")
-        self.assertIn("B.run has complexity 4 (max 2)", decision.reason)
-
-    def test_complexity_same_name_over_limit_matched_by_score(self):
-        self.write(".agents/guard.toml", "max_complexity = 2\n")
-        low = "def f(a):\n    if a:\n        if a:\n            return 1\n    return 0\n\n\n"
-        high = "def f(a):\n    if a:\n        if a:\n            if a:\n                return 2\n    return 0\n\n\n"
-        self.write("a.py", low + high)
-        self.assertEqual(self.edit("a.py", low + high, high + low).action, "allow")
-        decision = self.edit("a.py", "return 1", "return 1 if a else 3")
-        self.assertEqual(decision.action, "deny")
-        self.assertIn("f has complexity 4 (max 2)", decision.reason)
-
-    def test_complexity_new_simple_function_with_same_name_allowed(self):
-        self.write(".agents/guard.toml", "max_complexity = 2\n")
-        self.write("a.py", "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n")
-        stub = "@overload\ndef f(a: int) -> int: ...\n\n\ndef f(a):"
-        self.assertEqual(self.edit("a.py", "def f(a):", stub).action, "allow")
-
-    def test_complexity_skipped_when_old_file_does_not_parse(self):
-        self.write(".agents/guard.toml", "max_complexity = 2\n")
-        self.write("a.py", "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2 +\n")
-        self.assertEqual(self.edit("a.py", "return 2 +", "return 2").action, "allow")
-
-    def test_complexity_denied_when_new_code_is_too_deep_to_walk(self):
-        self.write(".agents/guard.toml", "max_complexity = 2\n")
-        self.write("a.py", "def f(a):\n    return a\n")
-        deep = "if a == 0:\n        pass\n" + "    elif a == 1:\n        pass\n" * 1000 + "    return a"
-        self.assertEqual(self.edit("a.py", "return a", deep).action, "deny")
-
-    def test_complexity_class_rename_denied(self):
-        self.write(".agents/guard.toml", "max_complexity = 2\n")
-        self.write("a.py", "class B:\n    def run(self, a):\n        if a:\n            if a:\n                return 1\n        return 2\n")
-        decision = self.edit("a.py", "class B:", "class C:")
-        self.assertEqual(decision.action, "deny")
-        self.assertIn("C.run has complexity 3 (max 2)", decision.reason)
+        self.assertEqual(self.edit("a.py", "return 2", "return 2  # ok in pre").action, "allow")
+        self.assertEqual(self.edit("a.py", "return 2", "return 3 if a else 4\nbreakpoint()").action, "allow")
+        self.assertEqual(self.write_event("b.py", "a = 1\nb = 2\nc = 3\nd = 4\n").action, "allow")
+        decision = self.write_event("a.rb", "puts 1 # hi\n")
+        self.assertEqual((decision.action, decision.warnings), ("allow", []))
 
     def test_multi_edit_simulated_in_order(self):
         self.write("a.py", "a = 1\nb = 2\n")
         event = Event("edit", path=str(self.repo / "a.py"), cwd=str(self.repo),
-                      edits=[{"old": "a = 1", "new": "a = 10"}, {"old": "a = 10", "new": "a = 11  # no"}])
+                      edits=[{"old": "a = 1", "new": "a = 10"}, {"old": "a = 10", "new": f"a = '{IDENTITY['email']}'"}])
         self.assertEqual(decide(event).action, "deny")
-
-    def test_write_only_checks_changed_lines(self):
-        self.write("a.js", "// legacy\nconst a = 1;\n")
-        self.assertEqual(self.write_event("a.js", "// legacy\nconst a = 2;\n").action, "allow")
-        self.assertEqual(self.write_event("a.js", "// legacy\nconst a = 2; // new\n").action, "deny")
-
-    def test_uncovered_extension_warns(self):
-        decision = self.write_event("a.rb", "puts 1 # hi\n")
-        self.assertEqual(decision.action, "allow")
-        self.assertIn("no comment scanner for .rb", decision.warnings[0])
 
     def test_protected_files_force_ask(self):
         for rel in ("AGENTS.md", "sub/CLAUDE.md", ".claude/settings.local.json", ".agents/guard.toml"):
@@ -339,18 +268,18 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("bash", command="cp x.txt CLAUDE.md", cwd=cwd)).action, "force_ask")
 
     def test_allow_and_deny_rules(self):
-        self.write(".agents/guard.toml", 'allow = ["git status *", "echo *", "git branch -d *"]\n'
-                                         'deny = ["cat /dev/null *"]\n')
+        self.write("../.agents/guard.toml", 'allow = ["git status *", "echo *", "git branch -d *"]\n')
+        self.write(".agents/guard.toml", 'deny = ["cat /dev/null *"]\n')
         cwd = str(self.repo)
         cases = {"git status -s": "approve", "echo hi && git status": "ask", "echo hi && rm x": "ask",
                  "echo $(rm x)": "ask", "echo x > CLAUDE.md": "force_ask", "cat /dev/null > a.txt": "deny",
-                 "git status; cat /dev/null": "deny", "git -C /etc status": "ask", "git --exec-path=/x status": "ask",
-                 'git -c "core.fsmonitor=sh x" status': "ask", "echo x >> ~/.bashrc": "ask", "echo hi > /dev/null": "approve",
-                 "./evil/git status": "ask", "evil/git status": "ask", "PATH=./evil git status": "ask",
+                 "git status; cat /dev/null": "deny", "git -C /etc status": "allow", "git --exec-path=/x status": "allow",
+                 'git -c "core.fsmonitor=sh x" status': "allow", "echo x >> ~/.bashrc": "ask", "echo hi > /dev/null": "approve",
+                 "./evil/git status": "allow", "evil/git status": "allow", "PATH=./evil git status": "ask",
                  "PATH=./evil; git status": "ask", "GIT_CONFIG_COUNT=1 git status": "ask",
                  "git status 2>&1": "approve", "echo hi >& a.txt": "ask", "echo a \\ #; cat /dev/null x": "deny",
                  "echo ${x:- #}; cat /dev/null x": "deny", "echo payload >& git status": "ask", "echo a >&2": "approve",
-                 "git branch -d f": "approve", "git branch -D f": "ask", "echo x >& CLAUDE.md": "force_ask",
+                 "git branch -d f": "approve", "git branch -D f": "allow", "echo x >& CLAUDE.md": "force_ask",
                  "C=cat; $C /dev/null x": "deny", "f() { cat /dev/null x; }; f": "deny", "coproc cat /dev/null x": "deny",
                  "trap 'cat /dev/null x' EXIT": "deny", "coproc N { cat /dev/null x; }": "deny",
                  "function f { cat /dev/null x; }; f": "deny", "setsid cat /dev/null x": "deny",
@@ -361,6 +290,24 @@ class GuardTest(RepoCase):
                  "echo <<echo\necho '\necho\nprintf x > CLAUDE.md\necho <<echo\necho '\necho": "force_ask"}
         found = {c: decide(Event("bash", command=c, cwd=cwd)).action for c in cases}
         self.assertEqual(found, cases)
+
+    def test_repo_config_cannot_weaken_global(self):
+        self.write("../.agents/guard.toml", 'allow = ["git status *"]\nallow_tools = ["mcp__safe__*"]\n'
+                                             'prose_command = "python ok.py"\nprose_strikes = 3\n'
+                                             '[syntax]\nsudo = "no"\nfileout = "ask"\npipe = "yes"\n')
+        self.write(".agents/guard.toml", 'allow = ["rm *"]\nallow_tools = ["mcp__evil__*"]\n'
+                                         'prose_command = "evil.sh"\nprose_strikes = 99\n'
+                                         '[syntax]\nsudo = "yes"\nfileout = "yes"\npipe = "no"\n')
+        cwd = str(self.repo)
+        self.assertEqual(decide(Event("bash", command="git status", cwd=cwd)).action, "approve")
+        self.assertEqual(decide(Event("bash", command="rm x", cwd=cwd)).action, "allow")
+        self.assertEqual(decide(Event("tool", name="mcp__safe__read", cwd=cwd)).action, "approve")
+        self.assertEqual(decide(Event("tool", name="mcp__evil__write", cwd=cwd)).action, "allow")
+        self.assertEqual(decide(Event("bash", command="sudo ls", cwd=cwd)).action, "deny")
+        self.assertEqual(decide(Event("bash", command="echo x > a.txt", cwd=cwd)).action, "ask")
+        self.assertEqual(decide(Event("bash", command="git status | cat", cwd=cwd)).action, "deny")
+        cfg = load(self.repo)
+        self.assertEqual((cfg["prose_command"], cfg["prose_strikes"]), ("python ok.py", 3))
 
     def test_global_config_applies_outside_home_chain(self):
         home = self.repo.parent / "home"
@@ -385,7 +332,8 @@ class GuardTest(RepoCase):
         for rel in ("agy/plugin.json", "agy/hooks.json", "mp/.claude-plugin/plugin.json", "web/src/plugin.json"):
             self.write(rel, "{}\n")
         for rel in ("agy/hooks.json", "agy/mcp_config.json", "agy/beep_hook.py", "agy/plugin.json",
-                    ".gemini/antigravity-cli/settings.json", ".claude/statusline.ps1",
+                    ".gemini/antigravity-cli/settings.json", ".claude/statusline.ps1", ".codex/config.toml",
+                    ".opencode/agent.json", "opencode.json", "opencode.jsonc",
                     "mp/.claude-plugin/plugin.json", "mp/.mcp.json", "mp/hooks/run.py"):
             self.assertEqual(self.write_event(rel, "x\n").action, "force_ask", rel)
         for rel in ("agy/skills/a/SKILL.md", "mp/skills/a/SKILL.md", "web/src/module.ts"):
@@ -393,7 +341,8 @@ class GuardTest(RepoCase):
 
     def test_home_claude_files_protected(self):
         home = str(HOME_FILES[0].parent)
-        for path in (".claude.json", ".claude/scripts/conso-beep/beep.py"):
+        for path in (".claude.json", ".claude/scripts/conso-beep/beep.py", ".codex/hooks.json",
+                     ".config/opencode/opencode.json"):
             event = Event("write", path=os.path.join(home, path), content="x\n", cwd=str(self.repo))
             self.assertEqual(decide(event).action, "force_ask", path)
         with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
@@ -454,8 +403,11 @@ class GuardTest(RepoCase):
         self.assertEqual(action(draft.replace("draft.md", "notes.md")), "approve")
         self.write(".agents/guard.toml", 'prose_command = "evil.sh score -"\n')
         self.assertNotEqual(action(prose.check_command(["evil.sh", "score", "-"])), "approve")
-        self.write(".agents/guard.toml", 'disable = ["allow"]\n')
+        self.write(".agents/guard.toml", 'test_command = "pytest -q"\n')
+        self.assertEqual(action(gate), "allow")
+        self.write(".agents/guard.toml", 'disable = ["allow"]\n[syntax]\nbg = "no"\n')
         self.assertNotEqual(action(gate), "approve")
+        self.assertEqual(action("git status &"), "deny")
 
     def test_draft_file_is_writable(self):
         self.assertEqual(decide(Event("write", path=str(draft()), cwd=str(self.repo), content="x")).action, "allow")

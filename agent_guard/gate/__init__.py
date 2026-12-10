@@ -4,6 +4,7 @@ import sys
 import time
 from pathlib import Path
 
+from .. import scanners
 from ..core import leak, loop
 from ..core.config import OUTSIDE, enabled, load
 from . import checks, commit, files, local, tools
@@ -35,13 +36,16 @@ def plugin(name: str, root: Path, cfg: dict) -> tuple[list[str], list[str]]:
         return [f"unknown plugin: {name}"], []
 
 
-def file_errors(root: Path, changed: dict, cfg: dict, staged: bool) -> list[str]:
-    errors, regexes = [], leak.patterns(cfg, leak.identity(root))
+def file_checks(root: Path, changed: dict, cfg: dict, staged: bool) -> tuple[list[str], list[str]]:
+    errors, warnings, regexes = [], [], leak.patterns(cfg, leak.identity(root))
     for rel, lines in sorted(changed.items()):
         text = files.content(root, rel, staged)
-        if text is not None:
-            errors += checks.run(rel, text, lines, cfg, regexes, files.head_lines(root, rel, staged) if lines else 0)
-    return errors
+        if text is None:
+            continue
+        errors += checks.run(rel, text, lines, cfg, regexes, files.head_lines(root, rel, staged) if lines else 0)
+        if scanners.scanner(rel) is None and not scanners.exempt(rel) and (lines is None or lines):
+            warnings.append(f"no comment scanner for {scanners.kind(rel) or Path(rel).name}, not checked")
+    return errors, warnings
 
 
 def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
@@ -49,7 +53,7 @@ def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: floa
         changed = files.collect(root, mode)
     except files.GitError as error:
         return [str(error)], []
-    errors, warnings = file_errors(root, changed, cfg, mode == "staged"), []
+    errors, warnings = file_checks(root, changed, cfg, mode == "staged")
     if enabled(cfg, "tools"):
         found, warned = tools.run_tools(root, [r for r, lines in changed.items() if lines is None or lines])
         errors, warnings = errors + found, warnings + warned

@@ -3,8 +3,7 @@ import os
 import re
 import subprocess
 
-from .. import scanners
-from . import allow, complexity, github, leak, ratchet, seed, shell, syntax
+from . import allow, github, leak, seed, shell, syntax
 from .config import PLACEMENT, enabled, for_path, matches, misplaced, relative, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
@@ -54,39 +53,6 @@ def ignored(path: str, root) -> bool:
         return False
 
 
-def check_comments(path: str, after: str, lines: set[int]) -> Decision:
-    if scanners.scanner(path) is None:
-        if scanners.exempt(path) or not lines:
-            return Decision()
-        label = scanners.kind(path) or os.path.basename(path)
-        return Decision(warnings=[f"agent-guard: no comment scanner for {label}, edit not checked"])
-    hits = [c for c in scanners.comments(path, after) if lines & set(range(c.start, c.end + 1))]
-    if not hits:
-        return Decision()
-    shown = "; ".join(f"line {c.start}: {c.text.strip().splitlines()[0][:60]}" for c in hits[:5])
-    return Decision("deny", f"agent-guard: comments are banned in {path} ({shown}). Remove them; code must be self-explanatory.")
-
-
-def check_complexity(path: str, before: str, after: str, cfg: dict) -> Decision:
-    hits = complexity.worse(path, before, after, cfg)
-    if not hits:
-        return Decision()
-    shown = "; ".join(complexity.describe(s) for s in hits[:5])
-    return Decision("deny", f"agent-guard: this edit makes {path} too complex ({shown}). Split the function.")
-
-
-def check_limits(path: str, before: str, after: str, lines: set[int], cfg: dict) -> Decision:
-    if scanners.scanner(path) is None or cfg["root"] is None:
-        return Decision()
-    rel = relative(path, cfg["root"]) or os.path.basename(path)
-    errors = ratchet.ratchet(rel, after, lines) if enabled(cfg, "ratchet") else []
-    if enabled(cfg, "length"):
-        errors += ratchet.length(rel, after, lines, cfg, len(before.splitlines()))
-    if not errors or ignored(path, cfg["root"]):
-        return Decision()
-    return Decision("deny", f"agent-guard: this edit breaks repo limits ({'; '.join(errors[:5])}).")
-
-
 def check_leaks(path: str, after: str, lines: set[int], cfg: dict, event: Event) -> Decision:
     if cfg["root"] is None:
         return Decision()
@@ -108,16 +74,10 @@ def check_file(event: Event) -> Decision:
         return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
     if misplaced(path, cfg):
         return Decision("deny", PLACEMENT.format(path=path))
-    before, after = simulate(event, path)
-    lines = changed_lines(before, after)
     checks = [seed.check(path, cfg)] if enabled(cfg, "seed_tests") else []
-    if enabled(cfg, "comments"):
-        checks.append(check_comments(path, after, lines))
-    if enabled(cfg, "complexity"):
-        checks.append(check_complexity(path, before, after, cfg))
-    checks.append(check_limits(path, before, after, lines, cfg))
     if enabled(cfg, "leak"):
-        checks.append(check_leaks(path, after, lines, cfg, event))
+        before, after = simulate(event, path)
+        checks.append(check_leaks(path, after, changed_lines(before, after), cfg, event))
     return strongest(checks)
 
 
@@ -138,12 +98,14 @@ def approve(decision: Decision, event: Event) -> Decision:
     if decision.action == "deny":
         return decision
     cfg = for_path(resolve(".", event.cwd))
-    if not enabled(cfg, "allow"):
-        reason = "" if decision.action != "allow" else allow.rule_reason(event.command, event.cwd) or allow.runner_reason(event.command, event.cwd)
-        return Decision("ask", reason, decision.warnings) if reason else decision
-    if decision.action == "allow" and allow.approved(event.command, event.session_id):
+    allow_on = enabled(cfg, "allow")
+    if decision.action == "allow" and allow_on and allow.approved(event.command, event.session_id, event.cwd):
         return Decision("approve", decision.reason, decision.warnings)
-    found = syntax.decide(event.command, event.cwd, cfg["syntax"]) or decision
+    if enabled(cfg, "syntax"):
+        found = syntax.decide(event.command, event.cwd, cfg["syntax"], allow_on, event.session_id) or decision
+    else:
+        reason = "" if decision.action != "allow" else allow.runner_reason(event.command, event.cwd)
+        found = Decision("ask", reason, decision.warnings) if reason else decision
     if found.action == "deny":
         return Decision("deny", found.reason, decision.warnings)
     if decision.action != "allow":
@@ -162,11 +124,10 @@ def check_shell(command: str, cwd: str) -> list[Decision]:
 
 
 def check_tool(event: Event) -> Decision:
-    if not enabled(for_path(resolve(".", event.cwd)), "allow_tools"):
-        return Decision()
-    if allow.tool_allowed(event.name, event.cwd):
+    cfg = for_path(resolve(".", event.cwd))
+    if enabled(cfg, "allow_tools") and allow.tool_allowed(event.name, event.cwd):
         return Decision("approve")
-    return Decision("ask", f"agent-guard: {event.name} is not in allow_tools in .agents/guard.toml; confirm before running.")
+    return Decision()
 
 
 def denied(command: str, cwd: str) -> list[Decision]:
@@ -186,6 +147,8 @@ def decide(event: Event) -> Decision:
         return approve(screen(event), event)
     if event.tool == "tool":
         return check_tool(event)
+    if event.tool == "unparsed":
+        return Decision("ask", f"agent-guard: could not parse {event.name or 'tool input'}; confirm before running.")
     if event.tool == "fetch":
         return github.check_url(event.url) if gh else Decision()
     if event.tool in ("edit", "write"):

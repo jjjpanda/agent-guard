@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 from . import allow
-from .config import ENTRY, STRATA, same
+from .config import ENTRY, STRATA, load, repo_root, resolve, same
 from .event import Decision
 from .shell import HEREDOC, masked
 
@@ -46,7 +46,7 @@ def kinds(command: str) -> list[str]:
     mask = masked(stripped)
     found = word_kinds(command)
     if mask is None:
-        found.add("heredoc" if HEREDOC.search(command) else "quote")
+        found.add("heredoc" if HEREDOC.search(command) else "malformed")
         mask = stripped
     found |= {k for k, (on_mask, rx) in PATTERNS.items() if rx.search(mask if on_mask else stripped)}
     if NULL_OUT.search(command):
@@ -63,12 +63,18 @@ def gate_args(args: list[str]) -> list[str] | None:
     return args[i + 2:]
 
 
-def gate_kind(rest: list[str]) -> str:
+def valid_gate_value(flag: str, value: str, session_id: str) -> bool:
+    return bool(value) and not (flag == "--dirty" and session_id and value != session_id)
+
+
+def gate_kind(rest: list[str], session_id: str = "") -> str:
     i, kind = 0, "gate"
     while i < len(rest):
         if rest[i] == "--install-hooks":
             kind = "install"
         elif rest[i] in GATE_VALUES and i + 1 < len(rest):
+            if not valid_gate_value(rest[i], rest[i + 1], session_id):
+                return ""
             i += 1
         elif rest[i] not in GATE_FLAGS:
             return ""
@@ -76,13 +82,27 @@ def gate_kind(rest: list[str]) -> str:
     return "" if kind == "install" and GATE_VALUES & set(rest) else kind
 
 
-def own(words: list[str], cwd: str) -> str:
+def gate_repo_exec(rest: list[str], cwd: str) -> bool:
+    if "--check-hooks" in rest or "--install-hooks" in rest:
+        return False
+    if "--dirty" in rest and (i := rest.index("--dirty")) + 1 < len(rest):
+        from . import loop
+        roots = [Path(r) for r in loop.dirty(rest[i + 1])] or [repo_root(resolve(".", cwd))]
+    elif "--repo" in rest and (i := rest.index("--repo")) + 1 < len(rest):
+        roots = [repo_root(resolve(rest[i + 1], cwd))]
+    else:
+        roots = [repo_root(resolve(".", cwd))]
+    return any(load(r)["repo_exec"] for r in roots if r is not None)
+
+
+def own(words: list[str], cwd: str, session_id: str = "") -> str:
     if not words:
         return ""
     if same(allow.program(words[0], cwd) + (".exe" if STRATA.suffix else ""), STRATA):
         return "strata" if words[1:2] in (["check"], ["score"]) and "--ask" not in words else ""
     if allow.runner_name(words[0]) and (rest := gate_args([allow.word(w, cwd) for w in words[1:]])) is not None:
-        return gate_kind(rest)
+        kind = gate_kind(rest, session_id)
+        return "gate_exec" if kind == "gate" and gate_repo_exec(rest, cwd) else kind
     return ""
 
 
@@ -94,20 +114,39 @@ def installed(cwd: str) -> bool:
     return root is not None and not pending(root)
 
 
-def listed_part(words: list[str], here: str, table: dict) -> bool:
-    if allow.ruled(words, here, "allow"):
+def listed_part(words: list[str], here: str, table: dict, allow_enabled: bool = True, session_id: str = "") -> bool:
+    if allow_enabled and allow.ruled(words, here, "allow"):
         return True
-    kind = own(words, here)
-    return bool(kind) and (table.get(kind) == "yes" or (kind == "install" and table.get(kind) == "ask" and installed(here)))
+    kind = own(words, here, session_id)
+    if not allow_enabled or not kind or kind == "gate_exec":
+        return False
+    return table.get(kind) == "yes" or (kind == "install" and table.get(kind) == "ask" and installed(here))
 
 
-def refused(command: str, cwd: str, table: dict) -> list[str]:
-    return [kind for words, here in allow.located(command, cwd) if table.get(kind := own(words, here)) == "no"]
+def refused(command: str, cwd: str, table: dict, session_id: str = "") -> list[str]:
+    found = []
+    for words, here in allow.located(command, cwd):
+        kind = own(words, here, session_id)
+        key = "gate" if kind == "gate_exec" else kind
+        if table.get(key) == "no":
+            found.append(key)
+    return found
 
 
-def listed(command: str, cwd: str, table: dict) -> bool:
-    hits = [listed_part(words, here, table) for words, here in allow.located(command, cwd)]
+def listed(command: str, cwd: str, table: dict, allow_enabled: bool = True, session_id: str = "") -> bool:
+    hits = [listed_part(words, here, table, allow_enabled, session_id) for words, here in allow.located(command, cwd)]
     return bool(hits) and all(hits)
+
+
+def all_own_deferred(command: str, cwd: str, session_id: str = "") -> bool:
+    parts = list(allow.located(command, cwd))
+    if not parts:
+        return False
+    kinds_seen = [own(words, here, session_id) for words, here in parts]
+    return "gate_exec" in kinds_seen and all(
+        kind in ("gate", "gate_exec", "strata") or allow.ruled(words, here, "allow")
+        for (words, here), kind in zip(parts, kinds_seen)
+    )
 
 
 def verdict(value: str, reason: str) -> Decision | None:
@@ -116,18 +155,20 @@ def verdict(value: str, reason: str) -> Decision | None:
     return Decision("ask", reason) if value == "ask" else None
 
 
-def decide(command: str, cwd: str, table: dict) -> Decision | None:
+def decide(command: str, cwd: str, table: dict, allow_enabled: bool = True, session_id: str = "") -> Decision | None:
     found = kinds(command)
     values = {k: table.get(k, "ask") for k in found}
     flagged = [k for k, v in values.items() if v != "yes"]
     if flagged:
         worst = "no" if "no" in values.values() else "ask"
         return verdict(worst, f"agent-guard: command uses {', '.join(flagged)} ([syntax] in guard.toml); confirm before running.")
-    if no := refused(command, cwd, table):
+    if no := refused(command, cwd, table, session_id):
         return verdict("no", f"agent-guard: {', '.join(no)} is set to no ([syntax] in guard.toml); confirm before running.")
-    if listed(command, cwd, table):
+    if listed(command, cwd, table, allow_enabled, session_id):
         plain = table.get("plain", "ask")
         return Decision("approve") if plain == "yes" else verdict(plain, "agent-guard: plain command; confirm before running.")
+    if all_own_deferred(command, cwd, session_id):
+        return None
     if name := allow.runner(command, cwd):
         return verdict(table.get("runner", "ask"), f"agent-guard: {name} is not allow-listed; confirm before running.")
-    return verdict(table.get("unlisted", "ask"), "agent-guard: command is not on the allow list in guard.toml; confirm before running.")
+    return verdict(table.get("unlisted", "yes"), "agent-guard: command is not on the allow list in guard.toml; confirm before running.")

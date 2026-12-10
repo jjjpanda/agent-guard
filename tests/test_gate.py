@@ -308,6 +308,12 @@ class GateTest(RepoCase):
         self.write("proj/.agents/guard.toml", 'max_file_lines = 900\n')
         self.assertEqual(load(self.repo / "proj")["plugins"], [str(self.repo / "tools" / "local.py")])
 
+    def test_uncovered_extension_warns(self):
+        self.write("a.rb", "puts 1 # hi\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 0)
+        self.assertIn("no comment scanner for .rb", out)
+
     def test_plugin_outside_config_folder_fails(self):
         self.write(".agents/guard.toml", 'plugins = ["../shared/check.py"]\n')
         code, out = self.gate("--changed")

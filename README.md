@@ -15,6 +15,7 @@ Serve the user's goals with judgment guided from first-principles. Own your choi
 The agent's awareness is made of tokens, text, and information.
 A person's awareness holds text, but also a body, senses, time, and feeling.
 People are not only readers of text, so output must accommodate the whole person.
+Before replying, cut anything that could confuse or overwhelm.
 
 3. Human owns the boundaries.
 
@@ -33,12 +34,9 @@ Backwards compatibility is not a priority unless explicitly required.
 
 No new comments, docstrings, or debug/TODO leftovers on edited lines; keep functions and files small. 
 Minimize non-code text in the repo as a whole; keep the repo low in complexity.
+Enforced in `gate` (Stop and git hooks), not mid-edit.
 
-7. Say less. 
-
-Before replying, cut anything that could confuse or overwhelm.
-
-8. No "done" without proof. 
+7. No "done" without proof.
 
 After editing a repo, the agent cannot stop until linters and existing tests pass.
 The Stop hook blocks up to `stop_retries` stops in a row before it lets one through.
@@ -89,16 +87,16 @@ python -I -S -m unittest discover -s tests -t .
 
 ## Allowed commands
 
-- agent-guard holds the allowlist for every harness; leave their own permission lists empty.
-- `allow`, `ask` and `deny` in `.agents/guard.toml` take command patterns such as `git status *`.
-  - A command runs unprompted only if every part of it matches `allow`.
-  - Any other command asks.
-  - `~/.agents/guard.toml` applies to every repo.
-- `[syntax]` in `.agents/guard.toml` sets `yes`, `ask` or `no` per kind of shell syntax.
-  - Pipes and output thrown away are `yes`. Chains, quotes, variables, heredocs, wrappers and the rest ask.
+- `~/.agents/guard.toml` holds cross-harness `allow`, `allow_tools`, and `[syntax]` defaults; leave harness permission lists minimal for repo-specific overrides.
+- Repo `.agents/guard.toml` can only tighten: it can never expand `allow`/`allow_tools`, weaken `[syntax]`, or override `prose_command`.
+- `allow`, `ask` and `deny` take command patterns such as `git status *`.
+  - A command is auto-approved only if every part matches global `allow`.
+  - Unlisted plain commands and unlisted MCP tools defer neutrally to each harness's own permission config.
+- `[syntax]` in `guard.toml` sets `yes`, `ask` or `no` per kind of shell syntax.
+  - Plain quotes, pipes and output thrown away are `yes`. Malformed quotes, chains, variables, heredocs, wrappers and the rest ask.
   - See `syntax` in `agent_guard/core/config.py` for every key.
-- MCP tools ask unless they match a glob in `allow_tools`. Opt out with `disable = ["allow_tools"]`.
-- agent-guard's own commands skip the prompt:
+- MCP tools defer to the harness unless they match a glob in global `allow_tools`. Opt out with `disable = ["allow_tools"]`.
+- agent-guard's own commands skip the prompt unless a repo defines custom `test_command` or `plugins` (in which case `gate` defers to the harness):
   - the Stop hook's verify command and the prose check on the draft, exactly as printed
   - other `guard.py gate` checks and strata on any file
   - `gate --install-hooks` only when `gate --check-hooks` finds nothing to do
@@ -115,14 +113,14 @@ git submodule update --init strata
 cd strata && uv sync
 ```
 
-- The Stop hook pipes the reply to strata.
-- A failed reply blocks the stop once.
+- Guidance is injected once per user turn, and the agent can run `strata` freely on drafts.
+- The Stop hook pipes the reply to strata non-blocking, queues a warning for the next turn on misses, and escalates to blocking once after `prose_strikes` consecutive failures.
 - Any error allows the stop.
 - Sometimes a reply is on the cusp of good or bad.
   - A popup asks you to rate it, at most once an hour.
   - Your answers tune `prose.json` (git ignores it); the popup keeps the reply in `~/.agents/`.
 - Opt out in `.agents/guard.toml` with `disable = ["prose"]`.
-- Or set `prose_command` to a scorer that prints `passed` and `report` JSON.
+- Or set `prose_command` in `~/.agents/guard.toml` to a scorer that prints `passed` and `report` JSON.
 
 ## GitHub
 

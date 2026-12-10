@@ -308,7 +308,10 @@ def check_stop(step: dict, target: Target, raw: str, workspace: Path, session_id
         assert step["absent"] not in reason, f"step {index}: unexpected {step['absent']!r} in {reason!r}"
 
 
-def apply_fs(step: dict, workspace: Path) -> None:
+def apply_fs(step: dict, workspace: Path, home: Path | None = None) -> None:
+    if "home_write" in step:
+        ws.write_file(home or workspace, step["home_write"], expand_content(step))
+        return
     if "write" in step:
         ws.write_file(workspace, step["write"], expand_content(step))
         return
@@ -375,7 +378,7 @@ def execute_scenario(cache: ws.TemplateCache, name: str, header: dict, steps: li
                 continue
             kind = step["step"]
             if kind == "fs":
-                apply_fs(step, workspace)
+                apply_fs(step, workspace, sandbox)
                 continue
             if kind == "gate":
                 run_gate_step(step, workspace, env, stub_log, session_id, index)

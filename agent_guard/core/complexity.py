@@ -1,4 +1,3 @@
-from collections import defaultdict
 from typing import NamedTuple
 
 from .. import scanners
@@ -24,21 +23,5 @@ def over(path: str, text: str, cfg: dict) -> list[Score]:
     ]
 
 
-def ranked(path: str, text: str, cfg: dict):
-    groups = defaultdict(list)
-    for s in over(path, text, cfg):
-        groups[s.name, s.metric].append(s)
-    for key, group in groups.items():
-        for rank, s in enumerate(sorted(group, key=lambda s: -s.value)):
-            yield (rank, *key), s
-
-
 def describe(score: Score) -> str:
     return f"{score.name} has {score.metric} {score.value} (max {score.limit})"
-
-
-def worse(path: str, before: str, after: str, cfg: dict) -> list[Score]:
-    if scanners.complexity(path, before) is None:
-        return []
-    old = {k: s.value for k, s in ranked(path, before, cfg)}
-    return sorted((s for k, s in ranked(path, after, cfg) if s.value > old.get(k, 0)), key=lambda s: s.start)

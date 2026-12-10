@@ -74,15 +74,26 @@ def stop(event: Event) -> Decision:
 
 def prose(event: Event) -> Decision:
     blocked = session_file(event.session_id, "prose")
+    strikes_file = session_file(event.session_id, "prose_strikes")
     if event.stop_retry and load(blocked, False):
         save(blocked, False)
         return Decision()
     cfg = for_path(event.cwd or ".")
     command = cfg["prose_command"] if enabled(cfg, "prose") else ""
     decision, limits = check(event.reply, command, cfg["root"])
-    save(blocked, decision.action == "deny")
     if limits or not command:
         save(limits_file(cfg["root"]), limits)
+    if decision.action != "deny":
+        save(blocked, False)
+        save(strikes_file, 0)
+        return Decision()
+    strikes = load(strikes_file, 0) + 1
+    save(strikes_file, strikes)
+    if strikes < max(1, cfg["prose_strikes"]):
+        save(blocked, False)
+        queue_warnings(event.session_id, [decision.reason])
+        return Decision()
+    save(blocked, True)
     return decision
 
 

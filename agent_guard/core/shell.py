@@ -301,7 +301,7 @@ def written_path(path: str, cfg: dict) -> Decision | None:
     if enabled(cfg, "protected") and protected(path, cfg):
         return Decision("force_ask", f"agent-guard: shell write to protected file {path}; manual review required.")
     if is_code(path) and enabled(cfg, "shell_write"):
-        return Decision("ask", f"agent-guard: shell write to {path} skips the comment and leak checks; use the edit tool.")
+        return Decision("ask", f"agent-guard: shell write to {path} skips the edit and leak checks; use the edit tool.")
     return None
 
 

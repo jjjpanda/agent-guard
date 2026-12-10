@@ -55,8 +55,11 @@ def pre_output(decision: Decision) -> dict:
     return out
 
 
-def context(event_name: str, cwd: str) -> dict:
-    texts = [brevity.session_prompt(cwd), ensure_global()] if event_name == "SessionStart" else [brevity.prompt(cwd)]
+def context(event_name: str, cwd: str, session_id: str = "") -> dict:
+    if event_name == "SessionStart":
+        texts = [brevity.session_prompt(cwd), ensure_global()]
+    else:
+        texts = [*loop.take_warnings(session_id), brevity.prompt(cwd)]
     text = "\n".join(t for t in texts if t)
     return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}} if text else {}
 
@@ -73,7 +76,7 @@ def handle(payload: dict) -> dict:
         loop.record_edit(event)
         return {}
     if event_name in ("UserPromptSubmit", "SessionStart"):
-        return context(event_name, payload.get("cwd", ""))
+        return context(event_name, payload.get("cwd", ""), payload.get("session_id", ""))
     if event_name == "Stop":
         decision = loop.stop(event)
         return {"decision": "block", "reason": decision.reason} if decision.action != "allow" else {}

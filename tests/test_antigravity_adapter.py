@@ -7,14 +7,13 @@ from pathlib import Path
 from agent_guard.adapters import antigravity
 from agent_guard.core import brevity, guard, loop
 
-from .helpers import RepoCase
+from .helpers import IDENTITY, RepoCase
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "antigravity.jsonl"
 CAPTURED_CWD = "C:\\work\\agytest"
 SAMPLE = ENTRY.parent / "hooks.antigravity.sample.json"
 NEUTRAL = {"PreToolUse": antigravity.NEUTRAL}
-NOT_LISTED = "agent-guard: command is not on the allow list in guard.toml; confirm before running."
 
 
 def run_hook(stdin: bytes) -> dict:
@@ -59,26 +58,27 @@ class AdapterTest(RepoCase):
         outside.mkdir()
         for payload in fixtures(str(outside)):
             payload = payload | {"conversationId": "c1"}
-            shell = payload["hookEventName"] == "PreToolUse" and payload["toolCall"]["name"] == "run_command"
-            expected = {"decision": "force_ask", "reason": NOT_LISTED} if shell else NEUTRAL.get(payload["hookEventName"], {})
+            expected = NEUTRAL.get(payload["hookEventName"], {})
             self.assertEqual(antigravity.handle(payload), expected, payload["hookEventName"])
 
-    def test_edit_comment_denied(self):
+    def test_edit_leak_denied(self):
         self.write("a.py", "x = 1\n")
-        out = antigravity.handle(self.pre("edit_file", {"Path": "a.py", "Target": "x = 1", "Replacement": "x = 1  # c"}))
+        out = antigravity.handle(self.pre("edit_file", {"Path": "a.py", "Target": "x = 1",
+                                                        "Replacement": f"x = '{IDENTITY['email']}'"}))
         self.assertEqual(out["decision"], "deny")
         self.assertTrue(out["reason"])
 
     def test_multi_edit_denied(self):
         self.write("a.py", "x = 1\ny = 2\n")
-        edits = [{"Target": "x = 1", "Replacement": "x = 2"}, {"Target": "y = 2", "Replacement": '"""d"""\ny = 2'}]
+        edits = [{"Target": "x = 1", "Replacement": "x = 2"},
+                 {"Target": "y = 2", "Replacement": f"y = '{IDENTITY['email']}'"}]
         self.assertEqual(antigravity.handle(self.pre("edit_file", {"Path": "a.py", "Edits": edits}))["decision"], "deny")
 
     def test_legacy_tools(self):
         self.write("a.py", "x = 1\n")
-        args = {"TargetFile": "a.py", "TargetContent": "x = 1", "ReplacementContent": "x = 1  # c"}
+        args = {"TargetFile": "a.py", "TargetContent": "x = 1", "ReplacementContent": f"x = '{IDENTITY['email']}'"}
         self.assertEqual(antigravity.handle(self.pre("replace_file_content", args))["decision"], "deny")
-        args = {"TargetFile": "b.py", "CodeContent": "# c\n"}
+        args = {"TargetFile": "b.py", "CodeContent": f"x = '{IDENTITY['email']}'\n"}
         self.assertEqual(antigravity.handle(self.pre("write_to_file", args))["decision"], "deny")
 
     def test_append_checks_whole_file(self):
@@ -130,40 +130,58 @@ class AdapterTest(RepoCase):
         out = antigravity.handle(self.pre("read_url_content", {"Url": "https://docs.github.com/en"}))
         self.assertEqual(out, antigravity.NEUTRAL)
 
-    def test_unknown_tool_asks_unless_allowed(self):
-        self.write(".agents/guard.toml", 'allow_tools = ["mcp_*safe_*"]\n')
+    def test_unknown_tool_defers_unless_allowed(self):
+        self.write("../.agents/guard.toml", 'allow_tools = ["mcp_*safe_*"]\n')
         self.assertEqual(antigravity.handle(self.pre("mcp_plug_safe_read", {}))["decision"], "allow")
-        self.assertEqual(antigravity.handle(self.pre("mcp_plug_other_write", {}))["decision"], "force_ask")
+        self.assertEqual(antigravity.handle(self.pre("mcp_plug_other_write", {})), antigravity.NEUTRAL)
         lazy = {"ServerName": "plug_safe", "ToolName": "read", "Arguments": {}}
         self.assertEqual(antigravity.handle(self.pre("call_mcp_tool", lazy))["decision"], "allow")
-        self.assertEqual(antigravity.handle(self.pre("call_mcp_tool", lazy | {"ServerName": "plug_x"}))["decision"], "force_ask")
+        self.assertEqual(antigravity.handle(self.pre("call_mcp_tool", lazy | {"ServerName": "plug_x"})), antigravity.NEUTRAL)
 
     def test_warnings_delivered_once(self):
-        self.assertEqual(antigravity.handle(self.pre("write_file", {"Path": "a.rb", "Content": "x\n"})), antigravity.NEUTRAL)
-        invocation = {"hookEventName": "PreInvocation", "conversationId": "c1"}
+        loop.queue_warnings("c1", ["warn once"])
+        invocation = {"hookEventName": "PreInvocation", "conversationId": "c1", "invocationNum": 1}
         out = antigravity.handle(invocation)
-        self.assertIn(".rb", out["injectSteps"][0]["systemMessage"]["systemMessage"])
-        self.assertNotIn(".rb", str(antigravity.handle(invocation)))
+        self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], "warn once")
+        self.assertEqual(antigravity.handle(invocation), {})
 
-    def test_self_first_then_brevity(self):
+    def test_self_first_then_warnings_only(self):
         invocation = {"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo)}
         out = antigravity.handle(invocation | {"invocationNum": 0})
         self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], f"{brevity.SELF}\n{brevity.PROMPT}")
         loop.queue_warnings("c1", ["w1"])
         out = antigravity.handle(invocation | {"invocationNum": 2})
-        self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], f"w1\n{brevity.PROMPT}")
-        self.write(".agents/guard.toml", 'disable = ["brevity", "self"]\n')
+        self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], "w1")
         self.assertEqual(antigravity.handle(invocation | {"invocationNum": 3}), {})
+        self.write(".agents/guard.toml", 'disable = ["brevity", "self"]\n')
         self.assertEqual(antigravity.handle(invocation | {"invocationNum": 0}), {})
 
     def test_limits_from_stop_reach_prompt(self):
         self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
-        self.write(".agents/guard.toml", 'prose_command = "python check.py"\n')
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
         transcript = self.write("t.jsonl", json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "hi"}) + "\n")
         antigravity.handle({"hookEventName": "Stop", "conversationId": "c1", "cwd": str(self.repo),
                             "transcriptPath": str(transcript), "terminationReason": "NO_TOOL_CALL"})
-        invocation = {"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo), "invocationNum": 1}
-        self.assertIn("at most 4 clauses on one line", antigravity.handle(invocation)["injectSteps"][0]["systemMessage"]["systemMessage"])
+        first = {"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo), "invocationNum": 0}
+        self.assertIn("at most 4 clauses on one line", antigravity.handle(first)["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.assertEqual(antigravity.handle(first | {"invocationNum": 1}), {})
+
+    def test_prose_warns_then_blocks_on_repeats(self):
+        self.write("check.py", "import json, sys\ntext = sys.stdin.read()\n"
+                               "print(json.dumps({'passed': 'good' in text, 'report': 'too dense'}))\n")
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 2\n')
+        bad = self.write("bad.jsonl", json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "bad"}) + "\n")
+        good = self.write("good.jsonl", json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "good"}) + "\n")
+        stop = lambda path, active=False: antigravity.handle({
+            "hookEventName": "Stop", "conversationId": "c1", "cwd": str(self.repo),
+            "transcriptPath": str(path), "continuationActive": active, "terminationReason": "NO_TOOL_CALL"})
+        self.assertEqual(stop(bad), {})
+        inv = antigravity.handle({"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo), "invocationNum": 0})
+        self.assertIn("too dense", inv["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.assertEqual(stop(bad)["decision"], "continue")
+        self.assertEqual(stop(bad, active=True), {})
+        self.assertEqual(stop(good), {})
+        self.assertEqual(stop(bad), {})
 
     def test_edit_file_edits_apply_to_original(self):
         path = self.write("a.py", "x = 1\ny = 1\ny = 1\n")
@@ -218,6 +236,7 @@ class FailSafeTest(RepoCase):
         self.assertEqual(run_hook(json.dumps(payload | {"continuationActive": True}).encode()), {})
 
     def test_end_to_end_deny(self):
+        self.write(".agents/guard.toml", 'leak_patterns = ["\\\\bEND2END\\\\b"]\n')
         payload = {"hookEventName": "PreToolUse", "conversationId": "c1", "cwd": str(self.repo),
-                   "toolCall": {"name": "write_file", "args": {"Path": "a.c", "Content": "int a; // x\n"}}}
+                   "toolCall": {"name": "write_file", "args": {"Path": "a.c", "Content": "char *e = \"END2END\";\n"}}}
         self.assertEqual(run_hook(json.dumps(payload).encode())["decision"], "deny")

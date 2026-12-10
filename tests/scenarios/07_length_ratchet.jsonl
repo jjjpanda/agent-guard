@@ -1,10 +1,10 @@
-{"layout":"single","description":"G1 length ratchet: small edit in existing 900-line file passes gate; new 900-line file is denied at write and fails gate"}
+{"layout":"single","description":"G1 length ratchet: small edit in existing 900-line file passes gate; new 900-line file fails gate and blocks stop"}
 {"step":"pre","tool":"edit","path":"long_legacy.py","edits":[{"old":"v899 = 899","new":"v899 = 900"}],"expect":"allow"}
 {"step":"fs","path":"long_legacy.py","replace":["v899 = 899","v899 = 900"]}
 {"step":"post","tool":"edit","path":"long_legacy.py"}
 {"step":"gate","stub_exit":0,"expect_exit":0,"expect_calls":[{"repo":".","cmd":"single-tests"}]}
 {"step":"stop","expect":"allow"}
-{"step":"pre","tool":"write","path":"new_long.py","repeat":[900,"n{i} = {i}\n"],"expect":"deny"}
+{"step":"pre","tool":"write","path":"new_long.py","repeat":[900,"n{i} = {i}\n"],"expect":"allow"}
 {"step":"fs","write":"new_long.py","repeat":[900,"n{i} = {i}\n"]}
 {"step":"post","tool":"write","path":"new_long.py"}
 {"step":"gate","stub_exit":0,"expect_exit":1,"expect_calls":[],"expect_output":["new_long.py:","(max 800)"]}

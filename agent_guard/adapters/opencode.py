@@ -51,8 +51,9 @@ def pre_output(decision: Decision) -> dict:
 
 def context(payload: dict) -> dict:
     cwd = payload.get("cwd", "")
+    warnings = loop.take_warnings(payload.get("session", ""))
     texts = [brevity.session_prompt(cwd), ensure_global()] if payload.get("first") else []
-    return {"text": "\n".join(t for t in texts + [brevity.prompt(cwd)] if t)}
+    return {"text": "\n".join(t for t in [*warnings, *texts, brevity.prompt(cwd)] if t)}
 
 
 def handle(payload: dict) -> dict:

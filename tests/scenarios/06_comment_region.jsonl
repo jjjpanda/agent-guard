@@ -1,5 +1,7 @@
-{"layout":"single","description":"Comment ban checks only edited lines; legacy comments outside the edit are allowed"}
-{"step":"pre","tool":"edit","path":"legacy.py","edits":[{"old":"y = 2","new":"y = 3"}],"expect":"allow"}
-{"step":"pre","tool":"edit","path":"legacy.py","edits":[{"old":"y = 2","new":"y = 3  # new"}],"expect":"deny"}
-{"step":"pre","tool":"write","path":"legacy.py","content":"# legacy comment\nx = 1\ny = 3\n","expect":"allow"}
-{"step":"pre","tool":"write","path":"legacy.py","content":"# legacy comment\nx = 1\ny = 3  # added\n","expect":"deny"}
+{"layout":"single","description":"Comment ban runs in gate (not pre-edit) and checks only changed lines; legacy comments outside the edit pass"}
+{"step":"pre","tool":"edit","path":"legacy.py","edits":[{"old":"y = 2","new":"y = 3  # new"}],"expect":"allow"}
+{"step":"pre","tool":"write","path":"legacy.py","content":"# legacy comment\nx = 1\ny = 3  # added\n","expect":"allow"}
+{"step":"fs","write":"legacy.py","content":"# legacy comment\nx = 1\ny = 3\n"}
+{"step":"gate","args":["gate","--changed","--repo","."],"expect_exit":0}
+{"step":"fs","write":"legacy.py","content":"# legacy comment\nx = 1\ny = 3  # added\n"}
+{"step":"gate","args":["gate","--changed","--repo","."],"expect_exit":1,"expect_output":["comment is banned"]}

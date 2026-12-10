@@ -99,7 +99,7 @@ def pre_invocation(payload: dict) -> dict:
     messages = loop.take_warnings(payload.get("conversationId", ""))
     first = payload.get("invocationNum", 0) == 0
     cwd = payload.get("cwd", "")
-    texts = [brevity.session_prompt(cwd) if first else "", ensure_global() if first else "", brevity.prompt(cwd)]
+    texts = [brevity.session_prompt(cwd), ensure_global(), brevity.prompt(cwd)] if first else []
     messages += [text for text in texts if text]
     return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from agent_guard.adapters import codex
 
-from .helpers import RepoCase
+from .helpers import IDENTITY, RepoCase
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
 SAMPLE = ENTRY.parent / "hooks.codex.sample.json"
@@ -19,16 +19,17 @@ class AdapterTest(RepoCase):
 
     def test_decisions(self):
         self.write("a.py", "x = 1\n")
-        self.write(".agents/guard.toml", 'allow = ["git status *"]\nallow_tools = ["mcp__safe__*"]\n')
+        self.write("../.agents/guard.toml", 'allow = ["git status *"]\nallow_tools = ["mcp__safe__*"]\n')
         patch = "*** Begin Patch\n*** Update File: a.py\n@@\n-x = 1\n+x = 2\n*** End Patch"
         cases = {
             ("Bash", "git status"): "allow",
-            ("Bash", "ls"): "deny",
+            ("Bash", "ls"): None,
             ("Bash", "python x.py"): "deny",
             ("apply_patch", patch): None,
-            ("apply_patch", patch.replace("+x = 2", "+x = 2  # why")): "deny",
+            ("apply_patch", patch.replace("+x = 2", f"+x = '{IDENTITY['email']}'")): "deny",
+            ("apply_patch", "garbage"): "deny",
             ("mcp__safe__read", ""): "allow",
-            ("mcp__other__write", ""): "deny",
+            ("mcp__other__write", ""): None,
         }
         found = {k: self.pre(k[0], {"command": k[1]}) for k in cases}
         self.assertEqual(found, cases)

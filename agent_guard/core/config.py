@@ -27,6 +27,7 @@ DEFAULTS = {
     "test_timeout": 150,
     "seed_tests": 3,
     "stop_retries": 2,
+    "prose_strikes": 2,
     "plugins": [],
     "placement": {},
     "max_file_lines": 800,
@@ -35,13 +36,15 @@ DEFAULTS = {
     "max_nesting": 4,
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
     "syntax": {
-        "plain": "yes", "chain": "ask", "pipe": "yes", "group": "ask", "quote": "ask", "nullout": "yes",
+        "plain": "yes", "chain": "ask", "pipe": "yes", "group": "ask", "quote": "yes", "nullout": "yes",
         "fileout": "ask", "envpre": "ask", "argvar": "ask", "cmdvar": "ask", "subst": "ask", "heredoc": "ask",
-        "func": "ask", "wrap": "ask", "sudo": "ask", "bg": "ask", "comment": "ask", "unlisted": "ask",
-        "runner": "ask", "gate": "yes", "install": "ask", "strata": "yes",
+        "func": "ask", "wrap": "ask", "sudo": "ask", "bg": "ask", "comment": "ask", "malformed": "ask",
+        "unlisted": "yes", "runner": "ask", "gate": "yes", "install": "ask", "strata": "yes",
     },
 }
-MERGED = ("protected", "firewall", "ask", "allow", "deny", "allow_tools")
+GLOBAL_ONLY = ("allow", "allow_tools")
+TIGHTENING = ("protected", "firewall", "ask", "deny")
+SYNTAX_RANK = {"yes": 0, "ask": 1, "no": 2}
 OUTSIDE = "outside:"
 PLACEMENT = "agent-guard: {path} is outside the folders .agents/guard.toml allows for this file type (placement)."
 
@@ -88,11 +91,25 @@ def local_plugin(base: Path, name: str) -> str:
     return path if under(path, base) else OUTSIDE + name
 
 
-def merge(cfg: dict, data: dict, base: Path) -> None:
+def merge(cfg: dict, data: dict, base: Path, trusted: bool) -> None:
     off = {*data.get("disable", cfg["disable"])}
-    for key in MERGED:
+    for key in TIGHTENING:
         data[key] = cfg[key] + ([] if {key, "all"} & off else [(base, pattern) for pattern in data.get(key, [])])
-    data["inherited"] = [key for key in MERGED if cfg[key]]
+    for key in GLOBAL_ONLY:
+        if trusted:
+            data[key] = cfg[key] + ([] if {key, "all"} & off else [(base, pattern) for pattern in data.get(key, [])])
+        else:
+            data[key] = cfg[key]
+    data["inherited"] = [key for key in TIGHTENING + GLOBAL_ONLY if cfg[key]]
+
+
+def merge_syntax(current: dict, incoming: dict, trusted: bool) -> dict:
+    out = dict(current)
+    for key, raw in incoming.items():
+        val = raw if raw in SYNTAX_RANK else "ask"
+        if trusted or SYNTAX_RANK[val] >= SYNTAX_RANK[out.get(key, "ask")]:
+            out[key] = val
+    return out
 
 
 def bases(root: Path | None) -> list[Path]:
@@ -105,18 +122,25 @@ def bases(root: Path | None) -> list[Path]:
 
 
 def load(root: Path | None) -> dict:
-    cfg = dict(DEFAULTS, root=root)
+    cfg = dict(DEFAULTS, root=root, repo_exec=False)
     for base in bases(root):
         if not (base / CONFIG).is_file():
             continue
+        trusted = same(base, Path.home())
         data = tomllib.loads((base / CONFIG).read_text(encoding="utf-8"))
-        merge(cfg, data, base)
+        merge(cfg, data, base, trusted)
+        if not trusted:
+            data.pop("prose_command", None)
+            data.pop("prose_strikes", None)
+            data.pop("repo_exec", None)
+            if data.get("test_command") or data.get("plugins"):
+                data["repo_exec"] = True
         if data.get("placement"):
             data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
         if "plugins" in data:
             data["plugins"] = [local_plugin(base, p) if p.endswith(".py") else p for p in data["plugins"]]
         if "syntax" in data:
-            data["syntax"] = cfg["syntax"] | {k: v if v in ("yes", "ask", "no") else "ask" for k, v in data["syntax"].items()}
+            data["syntax"] = merge_syntax(cfg["syntax"], data["syntax"], trusted)
         if data.get("leak_patterns_file"):
             data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
         cfg.update(data)

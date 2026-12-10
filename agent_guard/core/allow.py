@@ -29,9 +29,18 @@ def verify_command(session_id: str) -> str:
     return f'{python} -I -S "{ENTRY}" gate --dirty "{session_id}" --changed --run-tests'
 
 
-def approved(command: str, session_id: str) -> bool:
+def repo_exec_for_session(session_id: str, cwd: str) -> bool:
+    from pathlib import Path
+    from . import loop
+    from .config import load, repo_root
+
+    roots = [Path(r) for r in loop.dirty(session_id)] or [repo_root(resolve(".", cwd))]
+    return any(load(r)["repo_exec"] for r in roots if r is not None)
+
+
+def approved(command: str, session_id: str, cwd: str = "") -> bool:
     text = command.strip()
-    if session_id and text == verify_command(session_id):
+    if session_id and text == verify_command(session_id) and not repo_exec_for_session(session_id, cwd):
         return True
     draft = prose.check_command(prose.split(DEFAULTS["prose_command"]))
     return bool(draft) and text in (draft, f"{draft} --detail")
@@ -241,13 +250,6 @@ def redirects(command: str) -> bool:
 
 def assigns(command: str) -> bool:
     return any(words and ASSIGNMENT.match(words[0]) for stage in stages(command) for words in lexed(stage))
-
-
-def allowed(command: str, cwd: str) -> bool:
-    if redirects(command) or assigns(command):
-        return False
-    hits = rule_hits(command, cwd, "allow")
-    return bool(hits) and all(hits)
 
 
 def tool_allowed(name: str, cwd: str) -> bool:

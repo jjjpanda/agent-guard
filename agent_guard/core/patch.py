@@ -40,4 +40,4 @@ def event(kind: str, path: str, lines: list[str], base: Event) -> Event:
 
 def events(text: str, base: Event) -> list[Event]:
     found = [event(kind, path, lines, base) for kind, path, lines in sections(text)]
-    return found or [replace(base, tool="tool", name="apply_patch")]
+    return found or [replace(base, tool="unparsed", name="apply_patch")]
