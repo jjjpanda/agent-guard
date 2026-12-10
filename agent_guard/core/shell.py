@@ -25,6 +25,7 @@ COPY_FLAGS = {"install": {"-m", "-o", "-g"}, "rsync": {"-e", "-f"}}
 COPY_LONG = {"--mode", "--owner", "--group", "--suffix", "--exclude", "--include", "--filter", "--rsh",
              "--exclude-from", "--include-from", "--files-from"}
 TARGET_T = {"cp", "install", "ln"}
+SHORT_VALUE = {"install": "mogS"}
 MOVERS = {"mv", "move", "move-item", "mi", "ren", "rename-item", "rni"}
 CREATORS = {"new-item", "ni", "touch"}
 RENAMERS = {"ren", "rename-item", "rni"}
@@ -140,8 +141,19 @@ def positional(args: list[str], skip: set[str]) -> list[str]:
     return [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1].lower() not in skip)]
 
 
+def short_target(name: str, flag: str) -> str | None:
+    if name not in TARGET_T or flag.startswith("--") or not flag.startswith("-"):
+        return None
+    for i, letter in enumerate(flag[1:], 1):
+        if letter == "t":
+            return flag[i + 1:]
+        if letter in SHORT_VALUE.get(name, "S"):
+            return None
+    return None
+
+
 def targets_dir(name: str, flag: str) -> bool:
-    return flag.lower() == "-destination" or flag == "--target-directory" or (flag == "-t" and name in TARGET_T)
+    return flag.lower() == "-destination" or flag == "--target-directory" or short_target(name, flag) == ""
 
 
 def copy_paths(name: str, args: list[str]) -> tuple[list[str], str | None]:
@@ -152,6 +164,8 @@ def copy_paths(name: str, args: list[str]) -> tuple[list[str], str | None]:
             target = arg
         elif arg.startswith("--target-directory="):
             target = arg.split("=", 1)[1]
+        elif short_target(name, arg):
+            target = short_target(name, arg)
         elif not arg.startswith("-") and prev.lower() not in VALUE_FLAGS and prev not in skip:
             files.append(arg)
     if target is not None:

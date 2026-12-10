@@ -182,7 +182,9 @@ class GuardTest(RepoCase):
         for command in ("echo x >> CLAUDE.md", "echo x > CLAUDE.md", "rm CLAUDE.md", "sudo rm CLAUDE.md",
                         'bash -c "rm CLAUDE.md"', "timeout 5 cp a.txt CLAUDE.md", "dd if=a.txt of=CLAUDE.md",
                         "install -m 644 a.txt CLAUDE.md", "truncate -s 0 CLAUDE.md", "ln -sf a.txt CLAUDE.md",
-                        "patch CLAUDE.md fix.diff", "rsync a.txt CLAUDE.md"):
+                        "patch CLAUDE.md fix.diff", "rsync a.txt CLAUDE.md", "cp -vt .claude settings.json",
+                        "cp -rt .claude settings.json", "install -Dt .claude settings.json", "ln -sft .claude a.txt",
+                        "cp -t.claude settings.json", "cp -vt.claude settings.json"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
         self.assertEqual(screen(Event("bash", command="cat CLAUDE.md > out.txt", cwd=cwd)).action, "allow")
 
@@ -218,6 +220,23 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("read", path="data", cwd=cwd)).action, "ask")
         self.write(".agents/guard.toml", 'firewall = ["data/*.csv"]\n')
         self.assertEqual(decide(Event("read", path="other", cwd=cwd)).action, "allow")
+
+    def test_allow_listed_reach_into_firewall_asks(self):
+        self.write("../.agents/guard.toml", 'allow = ["tail *", "head *", "grep *", "rg *", "find *", "git show *"]\n')
+        self.write(".agents/guard.toml", 'firewall = ["data/sealed"]\n')
+        self.write("data/sealed/s.txt", "secret\n")
+        self.write("data/open.txt", "x\n")
+        cwd = str(self.repo)
+        for command in ("tail data/[s]ealed/s.txt", "head data/seal*/s.txt", "grep -r secret data/",
+                        "git show HEAD:data/sealed/s.txt", "cd data && tail sealed/s.txt",
+                        "grep -r secret", "rg secret", "grep -r secret ..", "cd data && rg secret",
+                        "find -name open.txt", "find -newer data/open.txt", "rg -f data/open.txt", "rg -e data/open.txt",
+                        "grep -r -f data/open.txt", "rg --file data/open.txt"):
+            self.assertNotIn(decide(Event("bash", command=command, cwd=cwd)).action, ("approve", "allow"), command)
+        self.assertEqual(decide(Event("bash", command="rg secret", cwd=str(self.repo / "data"))).action, "ask")
+        for command in ("tail data/open.txt", "grep x data/open.txt", "rg x data/open.txt", "grep -r x data/open.txt",
+                        "find data/open.txt -newer data/open.txt", "rg -e x data/open.txt", "rg -C 2 x data/open.txt"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "approve", command)
 
     def test_glob_firewall_spares_plain_files(self):
         self.write(".agents/guard.toml", 'firewall = ["*.env"]\n')

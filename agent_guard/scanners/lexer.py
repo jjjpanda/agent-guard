@@ -5,8 +5,8 @@ from dataclasses import dataclass
 KEYWORDS = r"\b(?:namespace|class|struct|union|enum|interface|impl|trait|mod|object|module|extern|record)\b"
 CONTAINER = re.compile(KEYWORDS)
 NAMED = re.compile(KEYWORDS + r"\s+[\w$]+\s*(?:<[^()]*>)?\s*$")
-ASSIGNS = re.compile(r"=\s*$")
-OPERATOR = re.compile(r"\boperator\s*[^\w\s]*=\s*$")
+ASSIGNS = re.compile(r"(?:[=(\[,]|\bexport\s+default)\s*$")
+OPERATOR = re.compile(r"\boperator\s*[^\w\s]*\s*$")
 HERITAGE = re.compile(KEYWORDS + r"(?:\s*<|\s+[\w$]+\s*(?:<.*?>)?\s*(?::|(?:extends|implements|for|where)\b))")
 PARENS = re.compile(r"\([^()]*\)")
 NAME = re.compile(r"([A-Za-z_$][\w$-]*)\s*(?:<[^()]*>)?\s*(?::[^=()]*)?=?\s*$")

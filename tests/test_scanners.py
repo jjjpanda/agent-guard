@@ -173,6 +173,12 @@ class ComplexityTest(unittest.TestCase):
         self.assertEqual(scanners.complexity("a.rs", rs), [("go", 2, 2, 1, 0), ("run", 4, 6, 2, 1)])
         cpp = "bool operator==(const Foo& o) {\n  return a && b;\n}\n"
         self.assertEqual(scanners.complexity("a.cpp", cpp), [("<block>", 1, 3, 2, 0)])
+        js = "export default {\n  a(x) {\n    if (x) { return 1; }\n  },\n  b() {}\n};\n"
+        self.assertEqual(scanners.complexity("a.js", js), [("a", 2, 4, 2, 1), ("b", 5, 5, 1, 0)])
+        vue = "export default defineComponent({\n  a(x) {\n    if (x) { return 1; }\n  },\n});\n"
+        self.assertEqual(scanners.complexity("a.ts", vue), [("a", 2, 4, 2, 1)])
+        comma = "A operator,(A b) {\n  return b;\n}\n"
+        self.assertEqual(scanners.complexity("a.cpp", comma), [("<block>", 1, 3, 1, 0)])
         dart = "var p = r'C:\\'; // yes\nvar q = r\'\'\'C:\\\'\'\';\nint f(x) {\n  if (x) { return 1; }\n}\n"
         self.assertEqual(found("a.dart", dart), [(1, "// yes")])
         self.assertEqual(scanners.complexity("a.dart", dart), [("f", 3, 5, 2, 1)])

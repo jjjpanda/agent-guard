@@ -101,7 +101,7 @@ python -I -S -m unittest discover -s tests -t .
   - other `guard.py gate` checks and strata on any file
   - `gate --install-hooks` only when `gate --check-hooks` finds nothing to do
 - A command that another check asks about or denies is never approved.
-- Script runners (`python`, `py`, `node`, `npx`, `deno`, `bun`, `bunx`, `tsx`, `ts-node`, `ruby`, `perl`, `php`, `lua`, and `uv run`, `poetry run`, `npm exec`) and `ask = [...]` rules prompt first.
+- Script runners (`python`, `py`, `node`, `npx`, `deno`, `bun`, `bunx`, `tsx`, `ts-node`, `ruby`, `perl`, `php`, `lua`, and `npm exec`; `uv run` and `poetry run` only when they launch one of these or a `.py` file) and `ask = [...]` rules prompt first.
 - Opt out with `disable = ["allow"]` or `disable = ["ask"]`.
 
 ## Reply complexity
