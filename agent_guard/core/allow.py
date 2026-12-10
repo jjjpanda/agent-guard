@@ -261,11 +261,6 @@ def assigns(command: str) -> bool:
     return any(words and ASSIGNMENT.match(words[0]) for stage in stages(command) for words in lexed(stage))
 
 
-def tool_allowed(name: str, cwd: str) -> bool:
-    cfg = for_path(resolve(".", cwd))
-    return any(fnmatch.fnmatchcase(name, p) for _, p in cfg["allow_tools"])
-
-
 def runner(command: str, cwd: str) -> str:
     found = (runner_name(words[0]) for text in dict.fromkeys((command, expanded(command)))
              for words, here in located(text, cwd) if asking(text, here) is not None)

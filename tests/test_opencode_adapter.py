@@ -41,14 +41,13 @@ class AdapterTest(RepoCase):
 
     def test_pre_decisions(self):
         self.write("CLAUDE.md", "rules\n")
-        self.write("../.agents/guard.toml", 'allow = ["git status *"]\nallow_tools = ["safe_*"]\n')
+        self.write("../.agents/guard.toml", 'allow = ["git status *"]\n')
         cases = {
             ("write", json.dumps({"filePath": "a.py", "content": f"x = '{IDENTITY['email']}'\n"})): "deny",
             ("write", json.dumps({"filePath": "CLAUDE.md", "content": "x\n"})): "force_ask",
             ("bash", json.dumps({"command": "git status"})): "approve",
             ("bash", json.dumps({"command": "ls"})): "allow",
             ("bash", json.dumps({"command": "python a.py"})): "ask",
-            ("safe_read", "{}"): "approve",
             ("other_write", "{}"): "allow",
         }
         found = {k: self.call("pre", k[0], json.loads(k[1]))["decision"] for k in cases}

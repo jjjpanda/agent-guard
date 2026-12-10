@@ -90,13 +90,8 @@ class AdapterTest(RepoCase):
             out = claude.handle(pre({"tool_name": name, "cwd": str(self.repo), "tool_input": data}))
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny", name)
 
-    def test_unknown_tool_defers_unless_allowed(self):
-        self.write("../.agents/guard.toml", 'allow_tools = ["mcp__safe__*"]\n')
-        verdict = {}
-        for name in ("mcp__safe__read", "mcp__other__write"):
-            out = claude.handle(pre({"tool_name": name, "cwd": str(self.repo), "tool_input": {}}))
-            verdict[name] = out.get("hookSpecificOutput", {}).get("permissionDecision")
-        self.assertEqual(verdict, {"mcp__safe__read": "allow", "mcp__other__write": None})
+    def test_unknown_tool_defers(self):
+        self.assertEqual(claude.handle(pre({"tool_name": "mcp__x__read", "cwd": str(self.repo), "tool_input": {}})), {})
 
     def test_brevity_context(self):
         payload = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)}
@@ -145,7 +140,7 @@ class WiringTest(unittest.TestCase):
     def test_sample_hooks(self):
         spec = json.loads(SAMPLE.read_text(encoding="utf-8"))["hooks"]
         self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
-        self.assertEqual(set(spec["PreToolUse"][0]["matcher"].split("|")), set(claude.TOOLS) | {"mcp__.*"})
+        self.assertEqual(set(spec["PreToolUse"][0]["matcher"].split("|")), set(claude.TOOLS))
         edits = {name for name, kind in claude.TOOLS.items() if kind in ("edit", "write")}
         self.assertEqual(set(spec["PostToolUse"][0]["matcher"].split("|")), edits)
 

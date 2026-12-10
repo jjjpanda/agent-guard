@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^(Bash|apply_patch|mcp__.*)$",
+        "matcher": "^(Bash|apply_patch)$",
         "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py codex", "timeout": 15}]
       }
     ],

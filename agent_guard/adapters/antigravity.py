@@ -50,10 +50,7 @@ def last_reply(path: str) -> str:
 
 
 def tool_name(payload: dict) -> str:
-    if payload.get("hookEventName") not in ("PreToolUse", "PostToolUse"):
-        return ""
-    name, args = payload["toolCall"]["name"], payload["toolCall"].get("args") or {}
-    return f"mcp_{args.get('ServerName', '')}_{args.get('ToolName', '')}" if name == "call_mcp_tool" else name
+    return payload["toolCall"]["name"] if payload.get("hookEventName") in ("PreToolUse", "PostToolUse") else ""
 
 
 def search_patterns(data: dict) -> list[str]:

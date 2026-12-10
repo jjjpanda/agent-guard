@@ -124,13 +124,8 @@ class AdapterTest(RepoCase):
                            ("edit_notebook", {"NotebookPath": "secret/a.ipynb"})):
             self.assertEqual(antigravity.handle(self.pre(name, args))["decision"], "deny", name)
 
-    def test_unknown_tool_defers_unless_allowed(self):
-        self.write("../.agents/guard.toml", 'allow_tools = ["mcp_*safe_*"]\n')
-        self.assertEqual(antigravity.handle(self.pre("mcp_plug_safe_read", {}))["decision"], "allow")
-        self.assertEqual(antigravity.handle(self.pre("mcp_plug_other_write", {})), antigravity.NEUTRAL)
-        lazy = {"ServerName": "plug_safe", "ToolName": "read", "Arguments": {}}
-        self.assertEqual(antigravity.handle(self.pre("call_mcp_tool", lazy))["decision"], "allow")
-        self.assertEqual(antigravity.handle(self.pre("call_mcp_tool", lazy | {"ServerName": "plug_x"})), antigravity.NEUTRAL)
+    def test_unknown_tool_defers(self):
+        self.assertEqual(antigravity.handle(self.pre("mcp_plug_read", {})), antigravity.NEUTRAL)
 
     def test_warnings_delivered_once(self):
         loop.queue_warnings("c1", ["warn once"])
@@ -210,7 +205,7 @@ class WiringTest(unittest.TestCase):
         def matcher(*kinds: str) -> str:
             return "^(" + "|".join(name for name, kind in antigravity.TOOLS.items() if kind in kinds) + ")$"
 
-        self.assertEqual(spec["PreToolUse"][0]["matcher"], matcher("edit", "write", "bash", "read").replace(")$", "|call_mcp_tool|mcp_.*)$"))
+        self.assertEqual(spec["PreToolUse"][0]["matcher"], matcher("edit", "write", "bash", "read"))
         self.assertEqual(spec["PostToolUse"][0]["matcher"], matcher("edit", "write"))
         self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "Stop", "PreInvocation"})
 

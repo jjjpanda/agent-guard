@@ -20,7 +20,6 @@ DEFAULTS = {
     "ask": [],
     "allow": [],
     "deny": [],
-    "allow_tools": [],
     "leak_patterns": [],
     "leak_patterns_file": "",
     "test_command": "",
@@ -42,7 +41,7 @@ DEFAULTS = {
         "unlisted": "yes", "runner": "ask", "gate": "yes", "install": "ask", "strata": "yes",
     },
 }
-LISTS = ("protected", "firewall", "ask", "deny", "allow", "allow_tools")
+LISTS = ("protected", "firewall", "ask", "deny", "allow")
 LOCKED = ("protected", "firewall")
 USER_ONLY_SYNTAX = ("runner",)
 SYNTAX_RANK = {"yes": 0, "ask": 1, "no": 2}

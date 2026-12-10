@@ -152,13 +152,6 @@ def check_shell(command: str, cwd: str) -> list[Decision]:
     return found
 
 
-def check_tool(event: Event) -> Decision:
-    cfg = for_path(resolve(".", event.cwd))
-    if enabled(cfg, "allow_tools") and allow.tool_allowed(event.name, event.cwd):
-        return Decision("approve")
-    return Decision()
-
-
 def denied(command: str, cwd: str) -> list[Decision]:
     reason = allow.deny_reason(command, cwd)
     return [Decision("deny", reason)] if reason else []
@@ -171,8 +164,6 @@ def screen(event: Event) -> Decision:
 def decide(event: Event) -> Decision:
     if event.tool == "bash":
         return approve(screen(event), event)
-    if event.tool == "tool":
-        return check_tool(event)
     if event.tool == "unparsed":
         return Decision("ask", f"agent-guard: could not parse {event.name or 'tool input'}; confirm before running.")
     if event.tool in ("edit", "write"):
