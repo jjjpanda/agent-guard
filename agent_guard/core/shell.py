@@ -193,7 +193,7 @@ def landed(targets: set[str]) -> set[str]:
 
 def seeding(targets: set[str], configs: Configs):
     seeded = set()
-    for path in sorted(targets | landed(targets)):
+    for path in sorted(targets):
         cfg = configs.of(path)
         if enabled(cfg, "seed_tests") and cfg["root"] not in seeded and (first := seed.check(path, cfg)).action != "pass":
             seeded.add(cfg["root"])
@@ -204,6 +204,7 @@ def check_segment(segment: str, cwd: str):
     if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in pipes(segment)):
         yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.")
     targets, configs = write_set(segment, cwd), Configs()
+    targets |= landed(targets)
     yield from touched(segment, cwd, targets, configs)
     yield from seeding(targets, configs)
 

@@ -26,7 +26,7 @@ export const AgentGuard = async ({ client, directory }) => {
     "tool.execute.before": async (input, output) => {
       const out = guard({ event: "pre", tool: input.tool, args: output.args, session: input.sessionID, cwd: directory })
       if (out.decision === "deny") throw new Error(out.reason)
-      calls.set(input.callID, PERMISSION[out.decision])
+      calls.set(input.callID, out.decision === "pass" ? undefined : PERMISSION[out.decision] ?? "ask")
     },
     "permission.ask": async (input, output) => {
       const status = calls.get(input.callID)

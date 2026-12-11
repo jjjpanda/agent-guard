@@ -25,24 +25,39 @@ def target(line: str) -> str | None:
     return None if line[4:] == "/dev/null" else line[6:].rstrip("\t")
 
 
+def named(line: str) -> str | None:
+    rest = line[len("diff --git "):]
+    half = (len(rest) - 1) // 2
+    return rest[2:half] if rest[half:half + 3] == " b/" and rest[2:half] == rest[half + 3:] else None
+
+
+def headed(line: str, files: dict, current: str | None, added: bool) -> tuple[str | None, bool]:
+    if line.startswith("--- "):
+        return current, line[4:] == "/dev/null"
+    if line.startswith("+++ "):
+        current = target(line)
+        if current:
+            files[current] = None if added else set()
+    elif line.startswith(("rename to ", "copy to ")):
+        current = line.split(" to ", 1)[1]
+        files.setdefault(current, set())
+    elif current and line.startswith(("new file mode", "Binary files ")):
+        files[current] = None
+    return current, added
+
+
 def parse_diff(diff: str) -> dict[str, set[int] | None]:
     files, current, added, header = {}, None, False, False
     for line in diff.splitlines():
         if line.startswith("diff --git "):
-            current, added, header = None, False, True
-        elif header and line.startswith("--- "):
-            added = line[4:] == "/dev/null"
-        elif header and line.startswith("+++ "):
-            current = target(line)
-            if current:
-                files[current] = None if added else set()
-        elif header and line.startswith(("rename to ", "copy to ")):
-            files.setdefault(line.split(" to ", 1)[1], set())
+            current, added, header = named(line), False, True
         elif m := HUNK.match(line):
             header = False
             if current and files[current] is not None:
                 start, count = int(m.group(1)), int(m.group(2) or 1)
                 files[current].update(range(start, start + count))
+        elif header:
+            current, added = headed(line, files, current, added)
     return files
 
 

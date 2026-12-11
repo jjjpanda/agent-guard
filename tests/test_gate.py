@@ -77,6 +77,22 @@ class GateTest(RepoCase):
         code, out = self.gate("--changed")
         self.assertEqual(code, 1)
         self.assertIn("data.bin:1: leaks", out)
+        self.write("data.bin", "\0clean\n")
+        self.commit()
+        self.write("data.bin", f"\0{IDENTITY['email']}\n")
+        self.write("new.bin", f"\0{IDENTITY['email']}\n")
+        self.assertIn("data.bin:1: leaks", self.gate("--changed")[1])
+        self.git("add", "-A")
+        out = self.gate("--staged")[1]
+        self.assertIn("data.bin:1: leaks", out)
+        self.assertIn("new.bin:1: leaks", out)
+
+    def test_staged_empty_file_checks_placement(self):
+        self.write(".agents/guard.toml", 'placement = { ".md" = ["docs/**"] }\n')
+        self.commit()
+        self.write("src/empty.md", "")
+        self.git("add", "-A")
+        self.assertIn("src/empty.md: outside the folders", self.gate("--staged")[1])
 
     def test_leak_kinds_and_pattern_file(self):
         self.write(".agents/guard.toml", 'leak_patterns_file = ".agents/leaks.txt"\nleak_patterns = ["SECRETX"]\n')

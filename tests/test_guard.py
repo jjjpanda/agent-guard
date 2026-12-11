@@ -113,6 +113,9 @@ class GuardTest(RepoCase):
                         "cp -t.claude settings.json", "cp -vt.claude settings.json"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
         self.assertEqual(screen(Event("bash", command="cat CLAUDE.md > out.txt", cwd=cwd)).action, "pass")
+        self.write(".agents/guard.toml", 'protected = ["docs/spec.py"]\n')
+        self.write("docs/x", "")
+        self.assertEqual(decide(Event("bash", command="cp tmp/spec.py docs", cwd=cwd)).action, "force_ask")
 
     def test_git_help_denied(self):
         cwd = str(self.repo)

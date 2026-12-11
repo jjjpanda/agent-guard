@@ -93,9 +93,12 @@ class AdapterTest(RepoCase):
 
     def test_crash_fails_closed(self):
         def run(payload):
-            out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "opencode"], input=json.dumps(payload).encode(),
+            data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "opencode"], input=data,
                                  capture_output=True, timeout=30)
             return json.loads(out.stdout)
+        self.assertEqual(run(b"{bad")["decision"], "ask")
+        self.assertEqual(opencode.pre_output(Decision("odd", "")).get("decision"), "ask")
         self.assertEqual(run({"event": "pre", "tool": "write", "args": {"filePath": 1}})["decision"], "ask")
         self.assertTrue(run({"event": "stop", "session": ["bad"]})["block"])
         self.assertEqual(run({"event": "stop", "session": ["bad"], "retry": True}), {})

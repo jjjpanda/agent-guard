@@ -6,7 +6,7 @@ from ..core.event import Decision, Event, strongest
 from ..gate.install import ensure_global
 
 TOOLS = {"edit": "edit", "write": "write", "bash": "bash", "read": "read", "glob": "read", "grep": "read"}
-VERDICT = {"allow": "allow", "deny": "deny", "ask": "ask", "force_ask": "force_ask"}
+VERDICT = {"pass": "pass", "allow": "allow", "deny": "deny", "ask": "ask", "force_ask": "force_ask"}
 PATTERN_KEY = {"glob": "pattern", "grep": "include"}
 
 
@@ -35,7 +35,7 @@ def events(payload: dict) -> list[Event]:
 
 
 def pre_output(decision: Decision) -> dict:
-    out = {"decision": VERDICT.get(decision.action, "pass"), "reason": decision.reason}
+    out = {"decision": VERDICT.get(decision.action, "ask"), "reason": decision.reason}
     return out | {"warnings": decision.warnings} if decision.warnings else out
 
 
@@ -68,7 +68,7 @@ def failed(payload, error: Exception) -> dict:
     fields = payload if isinstance(payload, dict) else {}
     if fields.get("event") == "stop":
         return {} if fields.get("retry") else {"block": True, "reason": reason}
-    return {"decision": "ask", "reason": reason} if fields.get("event") == "pre" else {}
+    return {"decision": "ask", "reason": reason}
 
 
 def main() -> int:
