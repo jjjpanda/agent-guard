@@ -9,7 +9,7 @@ from agent_guard.adapters import opencode
 from agent_guard.core import loop
 from agent_guard.core.event import Decision
 
-from .helpers import IDENTITY, RepoCase
+from .helpers import RepoCase
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
 
@@ -22,7 +22,7 @@ class AdapterTest(RepoCase):
     def test_edit_args_map(self):
         event = opencode.to_event({"event": "pre", "tool": "edit", "cwd": "/w",
                                    "args": {"filePath": "a.py", "oldString": "x", "newString": "y"}})
-        self.assertEqual((event.tool, event.path, event.edits[0]["new"]), ("edit", "a.py", "y"))
+        self.assertEqual((event.tool, event.path), ("edit", "a.py"))
 
     def test_apply_patch_checks_each_file(self):
         self.write("a.py", "x = 1\ny = 2\n")
@@ -31,11 +31,10 @@ class AdapterTest(RepoCase):
         def wrap(lines):
             return "\n".join(["*** Begin Patch", *lines, "*** End Patch"])
         clean = wrap(body)
-        leaked = clean.replace("+y = 3", f"+y = '{IDENTITY['email']}'")
         protected = wrap(body + ["*** Delete File: CLAUDE.md"])
         moved = wrap(["*** Update File: a.py", "*** Move to: c.py"])
         onto_rules = wrap(["*** Update File: a.py", "*** Move to: CLAUDE.md"])
-        cases = {clean: "allow", leaked: "deny", protected: "force_ask", moved: "allow", onto_rules: "force_ask", "garbage": "ask"}
+        cases = {clean: "pass", protected: "force_ask", moved: "pass", onto_rules: "force_ask", "garbage": "ask"}
         found = {k: self.call("pre", "apply_patch", {"patchText": k})["decision"] for k in cases}
         self.assertEqual(found, cases)
 
@@ -43,12 +42,11 @@ class AdapterTest(RepoCase):
         self.write("CLAUDE.md", "rules\n")
         self.write("../.agents/guard.toml", 'allow = ["git status *"]\n')
         cases = {
-            ("write", json.dumps({"filePath": "a.py", "content": f"x = '{IDENTITY['email']}'\n"})): "deny",
             ("write", json.dumps({"filePath": "CLAUDE.md", "content": "x\n"})): "force_ask",
-            ("bash", json.dumps({"command": "git status"})): "approve",
-            ("bash", json.dumps({"command": "ls"})): "allow",
+            ("bash", json.dumps({"command": "git status"})): "allow",
+            ("bash", json.dumps({"command": "ls"})): "pass",
             ("bash", json.dumps({"command": "python a.py"})): "ask",
-            ("other_write", "{}"): "allow",
+            ("other_write", "{}"): "pass",
         }
         found = {k: self.call("pre", k[0], json.loads(k[1]))["decision"] for k in cases}
         self.assertEqual(found, cases)
@@ -65,9 +63,9 @@ class AdapterTest(RepoCase):
         self.assertEqual((event.stop_retry, event.reply), (True, "done"))
 
     def test_pre_forwards_warnings(self):
-        with mock.patch("agent_guard.core.guard.decide", return_value=Decision("allow", warnings=["w1"])):
+        with mock.patch("agent_guard.core.guard.decide", return_value=Decision("pass", warnings=["w1"])):
             out = self.call("pre", "write", {"filePath": str(self.repo / "a.rb"), "content": "x\n"})
-        self.assertEqual(out, {"decision": "allow", "reason": "", "warnings": ["w1"]})
+        self.assertEqual(out, {"decision": "pass", "reason": "", "warnings": ["w1"]})
 
     def test_post_records_edit_and_patch(self):
         self.write(".agents/guard.toml", 'disable = ["prose"]\nstop_retries = 1\n')

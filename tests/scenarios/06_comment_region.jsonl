@@ -1,6 +1,6 @@
 {"layout":"single","description":"Comment ban runs in gate (not pre-edit) and checks only changed lines; legacy comments outside the edit pass"}
-{"step":"pre","tool":"edit","path":"legacy.py","edits":[{"old":"y = 2","new":"y = 3  # new"}],"expect":"allow"}
-{"step":"pre","tool":"write","path":"legacy.py","content":"# legacy comment\nx = 1\ny = 3  # added\n","expect":"allow"}
+{"step":"pre","tool":"edit","path":"legacy.py","edits":[{"old":"y = 2","new":"y = 3  # new"}],"expect":"pass"}
+{"step":"pre","tool":"write","path":"legacy.py","content":"# legacy comment\nx = 1\ny = 3  # added\n","expect":"pass"}
 {"step":"fs","write":"legacy.py","content":"# legacy comment\nx = 1\ny = 3\n"}
 {"step":"gate","args":["gate","--changed","--repo","."],"expect_exit":0}
 {"step":"fs","write":"legacy.py","content":"# legacy comment\nx = 1\ny = 3  # added\n"}

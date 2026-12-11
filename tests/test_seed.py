@@ -19,12 +19,12 @@ class SeedTest(RepoCase):
     def test_allowed_once_seeded(self):
         for name in ("test_a.py", "b_test.go", "c.spec.ts"):
             self.write(f"tests/{name}", "x\n")
-        self.assertEqual(seed.check(str(self.repo / "tests" / "test_d.py"), self.cfg()).action, "allow")
+        self.assertEqual(seed.check(str(self.repo / "tests" / "test_d.py"), self.cfg()).action, "pass")
 
     def test_existing_and_non_test_files_allowed(self):
         existing = self.write("test_a.py", "x\n")
-        self.assertEqual(seed.check(str(existing), self.cfg()).action, "allow")
-        self.assertEqual(seed.check(str(self.repo / "app.py"), self.cfg()).action, "allow")
+        self.assertEqual(seed.check(str(existing), self.cfg()).action, "pass")
+        self.assertEqual(seed.check(str(self.repo / "app.py"), self.cfg()).action, "pass")
 
     def test_zero_limit_disables(self):
-        self.assertEqual(seed.check(str(self.repo / "test_a.py"), self.cfg(0)).action, "allow")
+        self.assertEqual(seed.check(str(self.repo / "test_a.py"), self.cfg(0)).action, "pass")

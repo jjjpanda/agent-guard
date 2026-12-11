@@ -21,6 +21,10 @@ def toplevel(path) -> Path | None:
     return Path(out.strip()) if out else None
 
 
+def target(line: str) -> str | None:
+    return None if line[4:] == "/dev/null" else line[6:].rstrip("\t")
+
+
 def parse_diff(diff: str) -> dict[str, set[int] | None]:
     files, current, added, header = {}, None, False, False
     for line in diff.splitlines():
@@ -29,9 +33,11 @@ def parse_diff(diff: str) -> dict[str, set[int] | None]:
         elif header and line.startswith("--- "):
             added = line[4:] == "/dev/null"
         elif header and line.startswith("+++ "):
-            current = None if line[4:] == "/dev/null" else line[6:]
+            current = target(line)
             if current:
                 files[current] = None if added else set()
+        elif header and line.startswith(("rename to ", "copy to ")):
+            files.setdefault(line.split(" to ", 1)[1], set())
         elif m := HUNK.match(line):
             header = False
             if current and files[current] is not None:
@@ -68,6 +74,10 @@ def collect(root: Path, mode: str) -> dict[str, set[int] | None]:
     return {p: lines for p, lines in found.items() if mode == "staged" or (root / p).is_file()}
 
 
+def in_head(root: Path, rel: str) -> bool:
+    return git(root, "cat-file", "-e", f"HEAD:{rel}") is not None
+
+
 def origin(root: Path, rel: str, staged: bool) -> str:
     out = git(root, "diff", "-M", "--name-status", "--diff-filter=R", *(["--cached"] if staged else []), "HEAD") or ""
     return next((old for _, old, new in (line.split("\t") for line in out.splitlines()) if new == rel), rel)
@@ -80,6 +90,10 @@ def head_lines(root: Path, rel: str, staged: bool = False) -> int:
     return len((text or "").splitlines())
 
 
+def binary(text: str) -> bool:
+    return "\0" in text[:8192]
+
+
 def content(root: Path, rel: str, staged: bool) -> str | None:
     if staged:
         data = subprocess.run(["git", "-C", str(root), "show", f":{rel}"], capture_output=True).stdout
@@ -88,6 +102,4 @@ def content(root: Path, rel: str, staged: bool) -> str | None:
             data = (root / rel).read_bytes()
         except OSError:
             return None
-    if b"\0" in data[:8192]:
-        return None
     return data.decode("utf-8", errors="replace").replace("\r\n", "\n")

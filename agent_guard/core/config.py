@@ -46,7 +46,7 @@ LOCKED = ("protected", "firewall", "ask", "deny")
 USER_ONLY_SYNTAX = ("runner",)
 SYNTAX_RANK = {"yes": 0, "ask": 1, "no": 2}
 OUTSIDE = "outside:"
-PLACEMENT = "agent-guard: {path} is outside the folders .agents/guard.toml allows for this file type (placement)."
+PLACEMENT = "{path}: outside the folders .agents/guard.toml allows for this file type (placement)"
 
 
 def user() -> str:
@@ -147,7 +147,7 @@ def for_path(path: str) -> dict:
 
 def misplaced(path: str, cfg: dict) -> bool:
     allowed = cfg["placement"].get(os.path.splitext(path)[1].lower())
-    return bool(allowed) and enabled(cfg, "placement") and not os.path.exists(path) and not matches(path, allowed)
+    return bool(allowed) and enabled(cfg, "placement") and not matches(path, allowed)
 
 
 def enabled(cfg: dict, check: str) -> bool:

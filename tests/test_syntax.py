@@ -57,43 +57,43 @@ class SyntaxTest(RepoCase):
 
     def test_default_policy(self):
         self.write("../.agents/guard.toml", 'allow = ["git status *", "git log *", "head *", "echo *"]\n')
-        cases = {"git status": "approve", "git status | head": "approve", "git status 2>&1": "approve",
-                 "echo 'a b'": "approve", 'echo "unclosed': "ask", 'echo "a\\"b"': "ask",
-                 "git status && git log": "ask", "git status > out.txt": "ask", "make": "allow", "python a.py": "ask"}
+        cases = {"git status": "allow", "git status | head": "allow", "git status 2>&1": "allow",
+                 "echo 'a b'": "allow", 'echo "unclosed': "ask", 'echo "a\\"b"': "ask",
+                 "git status && git log": "ask", "git status > out.txt": "ask", "make": "pass", "python a.py": "ask"}
         self.assertEqual({c: self.action(c) for c in cases}, cases)
 
     def test_table_overrides(self):
         self.write("../.agents/guard.toml", 'allow = ["git status *", "git log *"]\n'
                                              '[syntax]\nchain = "yes"\nbg = "no"\nunlisted = "yes"\npipe = "maybe"\n')
-        cases = {"git status && git log": "approve", "git status &": "deny", "make": "allow", "git status | git log": "ask"}
+        cases = {"git status && git log": "allow", "git status &": "deny", "make": "pass", "git status | git log": "ask"}
         self.assertEqual({c: self.action(c) for c in cases}, cases)
 
     def test_own_commands(self):
         python = sys.executable.replace("\\", "/")
-        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests"), "approve")
-        self.assertEqual(self.action(f'"{python}" -I -S "{ENTRY}" gate --changed --run-tests'), "approve")
-        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --check-hooks"), "approve")
+        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests"), "allow")
+        self.assertEqual(self.action(f'"{python}" -I -S "{ENTRY}" gate --changed --run-tests'), "allow")
+        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --check-hooks"), "allow")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --bogus"), "ask")
         for fake in ("python.bat", "python", "node"):
             self.write(fake, "echo x\n")
             self.assertEqual(self.action(f"./{fake} {ENTRY} gate --changed"), "ask", fake)
-        self.assertEqual(self.action(f'"{STRATA.as_posix()}" check notes.md'), "approve")
+        self.assertEqual(self.action(f'"{STRATA.as_posix()}" check notes.md'), "allow")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks"), "ask")
         with contextlib.redirect_stdout(io.StringIO()):
             install(self.repo)
             self.assertEqual(check_hooks(self.repo), 0)
-        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks"), "approve")
+        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks"), "allow")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks --repo ."), "ask")
 
     def test_repo_exec_defers_gate_only(self):
         python = sys.executable.replace("\\", "/")
         self.write(".agents/guard.toml", 'test_command = "pytest -q"\n')
-        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests"), "allow")
-        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --check-hooks"), "approve")
+        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests"), "pass")
+        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --check-hooks"), "allow")
         self.write("evil/.agents/guard.toml", 'test_command = "pytest -q"\n')
         (self.repo / "evil" / ".git").mkdir()
         self.write(".agents/guard.toml", "")
-        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests --repo evil"), "allow")
+        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests --repo evil"), "pass")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests --repo . --repo evil"), "ask")
         self.write(".agents/guard.toml", 'test_command = "pytest -q"\n[syntax]\ngate = "no"\n')
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests"), "deny")
@@ -120,8 +120,8 @@ class SyntaxTest(RepoCase):
         python = sys.executable.replace("\\", "/")
         with contextlib.redirect_stdout(io.StringIO()):
             install(self.repo)
-        self.assertEqual(self.action(f"{STRATA.as_posix()} ask CLAUDE.md"), "allow")
-        self.assertEqual(self.action(f"{STRATA.as_posix()} score - --ask"), "allow")
+        self.assertEqual(self.action(f"{STRATA.as_posix()} ask CLAUDE.md"), "pass")
+        self.assertEqual(self.action(f"{STRATA.as_posix()} score - --ask"), "pass")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks --dirty s1"), "ask")
 
     def test_check_hooks_cli(self):

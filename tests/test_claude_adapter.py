@@ -9,7 +9,7 @@ from agent_guard.adapters import claude
 from agent_guard.core import brevity, loop
 from agent_guard.core.rules import MANUAL_ONLY
 
-from .helpers import IDENTITY, RepoCase
+from .helpers import RepoCase
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
 SAMPLE = ENTRY.parent / "hooks.sample.json"
@@ -36,16 +36,16 @@ class AdapterTest(RepoCase):
         self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), "allow")
 
     def test_edit_payload_denied(self):
-        self.write("a.py", "x = 1\n")
+        self.write(".agents/guard.toml", 'firewall = ["sealed"]\n')
         payload = pre({"tool_name": "Edit", "cwd": str(self.repo),
-                       "tool_input": {"file_path": "a.py", "old_string": "x = 1", "new_string": f"x = '{IDENTITY['email']}'"}})
+                       "tool_input": {"file_path": "sealed/a.py", "old_string": "x = 1", "new_string": "x = 2"}})
         specific = claude.handle(payload)["hookSpecificOutput"]
         self.assertEqual(specific["permissionDecision"], "deny")
 
     def test_multiedit_payload(self):
-        self.write("a.py", "x = 1\n")
+        self.write(".agents/guard.toml", 'firewall = ["sealed"]\n')
         payload = pre({"tool_name": "MultiEdit", "cwd": str(self.repo), "tool_input": {
-            "file_path": str(self.repo / "a.py"), "edits": [{"old_string": "x = 1", "new_string": f"x = '{IDENTITY['email']}'"}]}})
+            "file_path": str(self.repo / "sealed" / "a.py"), "edits": [{"old_string": "x = 1", "new_string": "x = 2"}]}})
         self.assertEqual(claude.handle(payload)["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_allow_emits_nothing(self):
@@ -73,9 +73,6 @@ class AdapterTest(RepoCase):
         self.assertNotIn("queued warn", again["hookSpecificOutput"]["additionalContext"])
 
     def test_notebook_edit_checks_new_source(self):
-        leak_payload = pre({"tool_name": "NotebookEdit", "cwd": str(self.repo),
-                            "tool_input": {"notebook_path": "lab/a.ipynb", "new_source": f"x = '{IDENTITY['email']}'\n"}})
-        self.assertEqual(claude.handle(leak_payload)["hookSpecificOutput"]["permissionDecision"], "deny")
         ok_payload = pre({"tool_name": "NotebookEdit", "cwd": str(self.repo),
                           "tool_input": {"notebook_path": "lab/a.ipynb", "new_source": "x = 1\n"}})
         self.assertEqual(claude.handle(ok_payload), {})
@@ -152,7 +149,7 @@ class FailSafeTest(RepoCase):
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask", stdin)
 
     def test_internal_error_asks(self):
-        payload = pre({"tool_name": "Edit", "cwd": str(self.repo), "tool_input": {"file_path": "a.py", "edits": "bad"}})
+        payload = pre({"tool_name": "Edit", "cwd": str(self.repo), "tool_input": {"file_path": ["bad"]}})
         out = run_hook(json.dumps(payload).encode())
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
 
@@ -167,7 +164,7 @@ class FailSafeTest(RepoCase):
         self.assertEqual(run_hook(json.dumps(payload).encode()), {})
 
     def test_end_to_end_deny(self):
-        self.write(".agents/guard.toml", 'leak_patterns = ["\\\\bEND2END\\\\b"]\n')
-        payload = pre({"tool_name": "Write", "cwd": str(self.repo), "tool_input": {"file_path": "a.c", "content": "char *e = \"END2END\";\n"}})
+        self.write(".agents/guard.toml", 'firewall = ["sealed"]\n')
+        payload = pre({"tool_name": "Write", "cwd": str(self.repo), "tool_input": {"file_path": "sealed/a.c", "content": "x\n"}})
         out = run_hook(json.dumps(payload).encode())
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")

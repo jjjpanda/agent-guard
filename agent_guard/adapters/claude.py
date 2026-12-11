@@ -8,16 +8,9 @@ from ..gate.install import ensure_global
 
 TOOLS = {"Write": "write", "Edit": "edit", "MultiEdit": "edit", "Bash": "bash", "Read": "read", "Glob": "read", "Grep": "read",
          "NotebookEdit": "edit"}
-VERDICT = {"deny": "deny", "approve": "allow"}
+VERDICT = {"deny": "deny", "allow": "allow"}
 PATTERN_KEY = {"Glob": "pattern", "Grep": "glob"}
 PATH_KEYS = ("file_path", "notebook_path", "path")
-
-
-def edits(name: str, data: dict) -> list[dict]:
-    if name == "NotebookEdit":
-        return [{"old": "", "new": data.get("new_source") or "", "replace_all": False}]
-    items = data.get("edits") or ([data] if name == "Edit" else [])
-    return [{"old": e.get("old_string", ""), "new": e.get("new_string", ""), "replace_all": bool(e.get("replace_all"))} for e in items]
 
 
 def to_event(payload: dict) -> Event:
@@ -29,8 +22,6 @@ def to_event(payload: dict) -> Event:
         tool=tool,
         name=name,
         path=next((data[k] for k in PATH_KEYS if data.get(k)), ""),
-        edits=edits(name, data),
-        content=data.get("content", "") if name == "Write" else None,
         command=data.get("command", ""),
         patterns=[pattern] if isinstance(pattern, str) else [],
         cwd=payload.get("cwd", ""),
@@ -42,7 +33,7 @@ def to_event(payload: dict) -> Event:
 
 def pre_output(decision: Decision) -> dict:
     specific = {"hookEventName": "PreToolUse"}
-    if decision.action != "allow":
+    if decision.action != "pass":
         specific["permissionDecision"] = VERDICT.get(decision.action, "ask")
         specific["permissionDecisionReason"] = decision.reason
     out = {}
@@ -78,7 +69,7 @@ def handle(payload: dict) -> dict:
         return context(event_name, payload.get("cwd", ""), payload.get("session_id", ""))
     if event_name == "Stop":
         decision = loop.stop(event)
-        return {"decision": "block", "reason": decision.reason} if decision.action != "allow" else {}
+        return {"decision": "block", "reason": decision.reason} if decision.action != "pass" else {}
     return {}
 
 

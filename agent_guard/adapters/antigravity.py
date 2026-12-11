@@ -3,7 +3,6 @@ import sys
 from pathlib import Path
 
 from ..core import brevity, guard, loop
-from ..core.config import resolve
 from ..core.event import Decision, Event
 from ..gate.install import ensure_global
 
@@ -17,20 +16,8 @@ TOOLS = {
 PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath", "SearchDirectory", "NotebookPath")
 STOP_REASONS = ("NO_TOOL_CALL",)
 NEUTRAL = {"decision": "ask"}
-DECISIONS = {"deny": "deny", "ask": "force_ask", "force_ask": "force_ask", "approve": "allow"}
+DECISIONS = {"deny": "deny", "ask": "force_ask", "force_ask": "force_ask", "allow": "allow"}
 APPROVED = "agent-guard: allow-listed command."
-
-
-def edits(data: dict) -> list[dict]:
-    if "TargetContent" in data:
-        return [{"old": data["TargetContent"], "new": data.get("ReplacementContent", ""), "replace_all": bool(data.get("AllowMultiple"))}]
-    items = data["Edits"] if "Edits" in data else [data]
-    return [{"old": e.get("Target", ""), "new": e.get("Replacement", ""), "replace_all": True} for e in items]
-
-
-def content(data: dict, path: str, cwd: str) -> str:
-    text = data.get("Content", data.get("CodeContent", ""))
-    return guard.read(resolve(path, cwd)) + text if data.get("Append") else text
 
 
 def last_reply(path: str) -> str:
@@ -72,9 +59,6 @@ def to_event(payload: dict) -> Event:
         tool=tool,
         name=name,
         path=path,
-        edits=edits(data) if tool == "edit" else [],
-        parallel="TargetContent" not in data,
-        content=content(data, path, cwd) if tool == "write" else None,
         command=data.get("CommandLine", ""),
         patterns=search_patterns(data),
         cwd=cwd,
@@ -85,7 +69,7 @@ def to_event(payload: dict) -> Event:
 
 
 def pre_output(decision: Decision) -> dict:
-    if decision.action == "allow":
+    if decision.action == "pass":
         return NEUTRAL
     return {"decision": DECISIONS[decision.action], "reason": decision.reason or APPROVED}
 
@@ -118,7 +102,7 @@ def handle(payload: dict) -> dict:
         return {}
     if event_name == "Stop" and payload.get("terminationReason") in STOP_REASONS:
         decision = loop.stop(event)
-        return {"decision": "continue", "reason": decision.reason} if decision.action != "allow" else {}
+        return {"decision": "continue", "reason": decision.reason} if decision.action != "pass" else {}
     return {}
 
 

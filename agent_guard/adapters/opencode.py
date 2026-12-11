@@ -6,14 +6,8 @@ from ..core.event import Decision, Event, strongest
 from ..gate.install import ensure_global
 
 TOOLS = {"edit": "edit", "write": "write", "bash": "bash", "read": "read", "glob": "read", "grep": "read"}
-VERDICT = {"approve": "approve", "deny": "deny", "ask": "ask", "force_ask": "force_ask"}
+VERDICT = {"allow": "allow", "deny": "deny", "ask": "ask", "force_ask": "force_ask"}
 PATTERN_KEY = {"glob": "pattern", "grep": "include"}
-
-
-def edits(name: str, data: dict) -> list[dict]:
-    if name != "edit":
-        return []
-    return [{"old": data.get("oldString", ""), "new": data.get("newString", ""), "replace_all": bool(data.get("replaceAll"))}]
 
 
 def to_event(payload: dict) -> Event:
@@ -24,8 +18,6 @@ def to_event(payload: dict) -> Event:
         tool=TOOLS.get(name, "tool" if name else ""),
         name=name,
         path=data.get("filePath") or data.get("path") or "",
-        edits=edits(name, data),
-        content=data.get("content", "") if name == "write" else None,
         command=data.get("command", ""),
         patterns=[pattern] if isinstance(pattern, str) else [],
         cwd=data.get("workdir") or payload.get("cwd", ""),
@@ -43,7 +35,7 @@ def events(payload: dict) -> list[Event]:
 
 
 def pre_output(decision: Decision) -> dict:
-    out = {"decision": VERDICT.get(decision.action, "allow"), "reason": decision.reason}
+    out = {"decision": VERDICT.get(decision.action, "pass"), "reason": decision.reason}
     return out | {"warnings": decision.warnings} if decision.warnings else out
 
 
@@ -67,7 +59,7 @@ def handle(payload: dict) -> dict:
         return context(payload)
     if kind == "stop":
         decision = loop.stop(event)
-        return {"block": True, "reason": decision.reason} if decision.action != "allow" else {}
+        return {"block": True, "reason": decision.reason} if decision.action != "pass" else {}
     return {}
 
 

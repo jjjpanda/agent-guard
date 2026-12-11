@@ -173,7 +173,7 @@ def decide(command: str, cwd: str, table: dict, allow_enabled: bool = True, sess
         return verdict("no", f"agent-guard: {', '.join(no)} is set to no ([syntax] in guard.toml); confirm before running.")
     if listed(command, cwd, table, allow_enabled, session_id):
         plain = table.get("plain", "ask")
-        return Decision("approve") if plain == "yes" else verdict(plain, "agent-guard: plain command; confirm before running.")
+        return Decision("allow") if plain == "yes" else verdict(plain, "agent-guard: plain command; confirm before running.")
     if all_own_deferred(command, cwd, session_id):
         return None
     if name := allow.runner(command, cwd):

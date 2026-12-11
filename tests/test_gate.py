@@ -37,6 +37,57 @@ class GateTest(RepoCase):
         for needle in ("comment is banned", "debug leftover", "leaks"):
             self.assertIn(needle, out)
 
+    def test_placement_flags_new_files_at_commit(self):
+        self.write(".agents/guard.toml", 'placement = { ".md" = ["notes/**", "README.md"] }\n')
+        self.write("src/old.md", "x\n")
+        self.commit()
+        self.write("src/old.md", "y\n")
+        self.write("notes/a.md", "x\n")
+        self.write("README.md", "x\n")
+        self.git("add", "-A")
+        self.assertEqual(self.gate("--staged")[0], 0)
+        self.write("src/new.md", "x\n")
+        self.assertEqual(self.gate("--changed")[0], 0)
+        self.git("add", "-A")
+        code, out = self.gate("--staged")
+        self.assertEqual(code, 1)
+        self.assertIn("src/new.md: outside the folders", out)
+
+    def test_staged_paths_with_spaces_checked(self):
+        self.write(".agents/guard.toml", 'leak_patterns = ["SECRETX"]\nplacement = { ".md" = ["docs/**"] }\n')
+        self.commit()
+        self.write("my notes.md", "SECRETX\n")
+        self.git("add", "-A")
+        code, out = self.gate("--staged")
+        self.assertEqual(code, 1)
+        self.assertIn("my notes.md:1: leaks", out)
+        self.assertIn("my notes.md: outside the folders", out)
+
+    def test_staged_rename_checks_placement(self):
+        self.write(".agents/guard.toml", 'placement = { ".md" = ["docs/**"] }\n')
+        self.write("docs/a.md", "x\n")
+        self.commit()
+        self.git("mv", "docs/a.md", "other.md")
+        code, out = self.gate("--staged")
+        self.assertEqual(code, 1)
+        self.assertIn("other.md: outside the folders", out)
+
+    def test_binary_files_scanned_for_leaks(self):
+        self.write("data.bin", f"\0{IDENTITY['email']}\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("data.bin:1: leaks", out)
+
+    def test_leak_kinds_and_pattern_file(self):
+        self.write(".agents/guard.toml", 'leak_patterns_file = ".agents/leaks.txt"\nleak_patterns = ["SECRETX"]\n')
+        self.write(".agents/leaks.txt", "TICKR\n")
+        self.commit()
+        for secret in ("/home/zed-tester/x", "C:\\Users\\zed-tester\\x", "TICKR", "SECRETX"):
+            self.write("a.txt", f"see {secret}\n")
+            code, out = self.gate("--changed")
+            self.assertEqual(code, 1, secret)
+            self.assertIn("a.txt:1: leaks", out, secret)
+
     def test_ratchet_ignores_strings(self):
         self.write("a.py", "MARKERS = ('TODO', 'debugger;')\n")
         self.assertEqual(self.gate("--changed")[0], 0)

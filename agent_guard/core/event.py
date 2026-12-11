@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-RANK = {"allow": 0, "ask": 1, "force_ask": 2, "deny": 3}
+RANK = {"pass": 0, "ask": 1, "force_ask": 2, "deny": 3}
 
 
 @dataclass
@@ -8,9 +8,6 @@ class Event:
     tool: str
     name: str = ""
     path: str = ""
-    edits: list[dict] = field(default_factory=list)
-    parallel: bool = False
-    content: str | None = None
     command: str = ""
     patterns: list[str] = field(default_factory=list)
     cwd: str = ""
@@ -21,7 +18,7 @@ class Event:
 
 @dataclass
 class Decision:
-    action: str = "allow"
+    action: str = "pass"
     reason: str = ""
     warnings: list[str] = field(default_factory=list)
 

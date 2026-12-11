@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process"
 
 const GUARD = ["python", "-I", "-S", "/path/to/agent-guard/guard.py", "opencode"]
-const PERMISSION = { approve: "allow", ask: "ask", force_ask: "ask", deny: "deny" }
+const PERMISSION = { allow: "allow", ask: "ask", force_ask: "ask", deny: "deny" }
 
 function guard(payload) {
   const run = spawnSync(GUARD[0], GUARD.slice(1), { input: JSON.stringify(payload), encoding: "utf-8" })

@@ -191,14 +191,14 @@ def malformed_stdin(step: dict, target: Target, cwd_dir: Path, session_id: str) 
     if target.harness == "claude":
         if kind == "pre_missing_tool":
             obj = {"hook_event_name": "PreToolUse"}
-        elif kind == "pre_bad_edits":
+        elif kind == "pre_bad_path":
             obj = {
                 "hook_event_name": "PreToolUse",
                 "tool_name": "Edit",
                 "cwd": str(cwd_dir),
                 "session_id": session_id,
                 "permission_mode": target.mode,
-                "tool_input": {"file_path": "app.py", "edits": "bad"},
+                "tool_input": {"file_path": ["bad"]},
             }
         elif kind == "stop_bad_session":
             obj = {"hook_event_name": "Stop", "session_id": ["bad"], "stop_hook_active": bool(step.get("retry", False))}
@@ -207,12 +207,12 @@ def malformed_stdin(step: dict, target: Target, cwd_dir: Path, session_id: str) 
         return json.dumps(obj).encode("utf-8")
     if kind == "pre_missing_tool":
         obj = {"hookEventName": "PreToolUse"}
-    elif kind == "pre_bad_edits":
+    elif kind == "pre_bad_path":
         obj = {
             "hookEventName": "PreToolUse",
             "conversationId": session_id,
             "cwd": str(cwd_dir),
-            "toolCall": {"name": "edit_file", "args": {"Path": "app.py", "Edits": "bad"}},
+            "toolCall": {"name": "edit_file", "args": {"Path": ["bad"]}},
         }
     elif kind == "stop_bad_session":
         obj = {
@@ -227,10 +227,10 @@ def malformed_stdin(step: dict, target: Target, cwd_dir: Path, session_id: str) 
 
 
 def check_claude_pre(expect: str, target: Target, raw: str, out: dict, index: int) -> None:
-    if expect == "allow":
+    if expect == "pass":
         specific = out.get("hookSpecificOutput", {})
         assert not out or ("permissionDecision" not in specific and "additionalContext" in specific), (
-            f"step {index}: expected allow, got {raw!r}"
+            f"step {index}: expected pass, got {raw!r}"
         )
         return
     specific = out.get("hookSpecificOutput", {})
@@ -250,7 +250,7 @@ def check_claude_pre(expect: str, target: Target, raw: str, out: dict, index: in
         raise ValueError(f"unknown expect: {expect}")
 
 
-def check_approve(target: Target, out: dict, index: int) -> None:
+def check_allow(target: Target, out: dict, index: int) -> None:
     verdict = out.get("hookSpecificOutput", {}).get("permissionDecision") if target.harness == "claude" else out.get("decision")
     assert verdict == "allow", f"step {index}: expected allow, got {out!r}"
 
@@ -258,15 +258,15 @@ def check_approve(target: Target, out: dict, index: int) -> None:
 def check_pre(step: dict, target: Target, raw: str, index: int) -> None:
     expect = step["expect"]
     out = json.loads(raw) if raw.strip() else {}
-    if expect == "approve":
-        check_approve(target, out, index)
+    if expect == "allow":
+        check_allow(target, out, index)
         return
     if target.harness == "claude":
         check_claude_pre(expect, target, raw, out, index)
         return
     decision = out.get("decision")
     reason = out.get("reason", "")
-    if expect == "allow":
+    if expect == "pass":
         assert out == {"decision": "ask"}, f"step {index}: expected neutral ask, got {out!r}"
     elif expect == "deny":
         assert decision == "deny" and reason, f"step {index}: expected deny with reason, got {out!r}"
@@ -281,7 +281,7 @@ def check_pre(step: dict, target: Target, raw: str, index: int) -> None:
 def check_stop(step: dict, target: Target, raw: str, workspace: Path, session_id: str, index: int) -> None:
     expect = step["expect"]
     out = json.loads(raw) if raw.strip() else {}
-    if expect == "allow":
+    if expect == "pass":
         if target.harness == "claude":
             assert raw.strip() == "", f"step {index}: expected empty stop output, got {raw!r}"
         else:

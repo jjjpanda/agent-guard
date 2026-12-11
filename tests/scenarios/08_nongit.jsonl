@@ -1,6 +1,6 @@
 {"layout":"nongit","description":"Non-git folder: clean edits are allowed and not recorded, Stop allows, protected rules still apply"}
-{"step":"pre","tool":"edit","path":"note.py","edits":[{"old":"x = 1","new":"x = 2"}],"expect":"allow"}
+{"step":"pre","tool":"edit","path":"note.py","edits":[{"old":"x = 1","new":"x = 2"}],"expect":"pass"}
 {"step":"fs","write":"note.py","content":"x = 2\n"}
 {"step":"post","tool":"edit","path":"note.py"}
-{"step":"stop","expect":"allow"}
+{"step":"stop","expect":"pass"}
 {"step":"pre","tool":"write","path":"AGENTS.md","content":"x\n","expect":"force_ask"}

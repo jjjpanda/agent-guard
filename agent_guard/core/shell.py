@@ -1,11 +1,9 @@
-import itertools
 import os
 import re
 import shlex
 
-from .. import scanners
 from . import seed
-from .config import PLACEMENT, enabled, for_path, matches, misplaced, resolve, sealed_below
+from .config import enabled, for_path, matches, resolve, sealed_below
 from .event import Decision
 from .rules import protected
 
@@ -150,10 +148,6 @@ def write_targets(stage: str) -> list[str]:
     return []
 
 
-def is_code(path: str) -> bool:
-    return scanners.scanner(path)
-
-
 def git_help(stage: str) -> bool:
     name, args = command(stage)
     return name == "git" and ("--help" in args or any(a == "help" for a in args[:1]))
@@ -177,8 +171,6 @@ def written_path(path: str, cfg: dict) -> Decision | None:
         return Decision("deny", f"agent-guard: {path} contains firewalled path(s); mutation blocked.")
     if enabled(cfg, "protected") and protected(path, cfg):
         return Decision("force_ask", f"agent-guard: shell write to protected file {path}; manual review required.")
-    if is_code(path) and enabled(cfg, "shell_write"):
-        return Decision("ask", f"agent-guard: shell write to {path} skips the edit and leak checks; use the edit tool.")
     return None
 
 
@@ -194,26 +186,16 @@ def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
             yield decision
 
 
-def files_in(folder: str, limit: int = 2000) -> list[str]:
-    found = (os.path.relpath(os.path.join(top, name), folder) for top, _, names in os.walk(folder) for name in names)
-    return list(itertools.islice(found, limit))
-
-
-def landed(targets: set[str], configs: Configs) -> set[str]:
+def landed(targets: set[str]) -> set[str]:
     folders = [t for t in targets if os.path.isdir(t)]
-    found = {os.path.join(folder, os.path.basename(t)) for folder in folders for t in targets if t != folder}
-    fresh = [t for t in targets if not os.path.exists(t)]
-    moved = (src for src in folders if configs.of(src)["placement"])
-    return found | {os.path.join(t, rel) for src in moved for rel in files_in(src) for t in fresh}
+    return {os.path.join(folder, os.path.basename(t)) for folder in folders for t in targets if t != folder}
 
 
-def placed(targets: set[str], configs: Configs):
+def seeding(targets: set[str], configs: Configs):
     seeded = set()
-    for path in sorted(targets | landed(targets, configs)):
+    for path in sorted(targets | landed(targets)):
         cfg = configs.of(path)
-        if misplaced(path, cfg):
-            yield Decision("ask", PLACEMENT.format(path=path))
-        elif enabled(cfg, "seed_tests") and cfg["root"] not in seeded and (first := seed.check(path, cfg)).action != "allow":
+        if enabled(cfg, "seed_tests") and cfg["root"] not in seeded and (first := seed.check(path, cfg)).action != "pass":
             seeded.add(cfg["root"])
             yield first
 
@@ -223,7 +205,7 @@ def check_segment(segment: str, cwd: str):
         yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.")
     targets, configs = write_set(segment, cwd), Configs()
     yield from touched(segment, cwd, targets, configs)
-    yield from placed(targets, configs)
+    yield from seeding(targets, configs)
 
 
 def expand(segment: str, values: dict[str, str]) -> str:

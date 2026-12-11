@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 
 from agent_guard.adapters import antigravity
-from agent_guard.core import brevity, guard, loop
+from agent_guard.core import brevity, loop
 
-from .helpers import IDENTITY, RepoCase
+from .helpers import RepoCase
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "antigravity.jsonl"
@@ -46,10 +46,7 @@ class AdapterTest(RepoCase):
         path = CAPTURED_CWD + "\\a.txt"
         read, single, multi, write, bash = (events[k] for k in sorted(events, key=lambda k: k[1]))
         self.assertEqual((read.tool, read.path), ("read", path))
-        self.assertEqual((single.tool, single.edits), ("edit", [{"old": "beta", "new": "BETA", "replace_all": True}]))
-        self.assertTrue(single.parallel)
-        self.assertEqual([e["old"] for e in multi.edits], ["alpha", "gamma"])
-        self.assertEqual((write.tool, write.content), ("write", "hello"))
+        self.assertEqual([e.tool for e in (single, multi, write)], ["edit", "edit", "write"])
         self.assertEqual((bash.tool, bash.command, bash.cwd), ("bash", "echo done", CAPTURED_CWD))
         self.assertEqual(single.session_id, "conv-1")
 
@@ -60,31 +57,6 @@ class AdapterTest(RepoCase):
             payload = payload | {"conversationId": "c1"}
             expected = NEUTRAL.get(payload["hookEventName"], {})
             self.assertEqual(antigravity.handle(payload), expected, payload["hookEventName"])
-
-    def test_edit_leak_denied(self):
-        self.write("a.py", "x = 1\n")
-        out = antigravity.handle(self.pre("edit_file", {"Path": "a.py", "Target": "x = 1",
-                                                        "Replacement": f"x = '{IDENTITY['email']}'"}))
-        self.assertEqual(out["decision"], "deny")
-        self.assertTrue(out["reason"])
-
-    def test_multi_edit_denied(self):
-        self.write("a.py", "x = 1\ny = 2\n")
-        edits = [{"Target": "x = 1", "Replacement": "x = 2"},
-                 {"Target": "y = 2", "Replacement": f"y = '{IDENTITY['email']}'"}]
-        self.assertEqual(antigravity.handle(self.pre("edit_file", {"Path": "a.py", "Edits": edits}))["decision"], "deny")
-
-    def test_legacy_tools(self):
-        self.write("a.py", "x = 1\n")
-        args = {"TargetFile": "a.py", "TargetContent": "x = 1", "ReplacementContent": f"x = '{IDENTITY['email']}'"}
-        self.assertEqual(antigravity.handle(self.pre("replace_file_content", args))["decision"], "deny")
-        args = {"TargetFile": "b.py", "CodeContent": f"x = '{IDENTITY['email']}'\n"}
-        self.assertEqual(antigravity.handle(self.pre("write_to_file", args))["decision"], "deny")
-
-    def test_append_checks_whole_file(self):
-        self.write("a.py", "x = 1\n")
-        event = antigravity.to_event(self.pre("write_file", {"Path": "a.py", "Content": "y = 2\n", "Append": True}))
-        self.assertEqual(event.content, "x = 1\ny = 2\n")
 
     def test_ask_maps_to_force_ask(self):
         self.write("a.py", "x = 1\n")
@@ -173,12 +145,6 @@ class AdapterTest(RepoCase):
         self.assertEqual(stop(good), {})
         self.assertEqual(stop(bad)["decision"], "continue")
 
-    def test_edit_file_edits_apply_to_original(self):
-        path = self.write("a.py", "x = 1\ny = 1\ny = 1\n")
-        edits = [{"Target": "x = 1", "Replacement": "y = 1"}, {"Target": "y = 1", "Replacement": "y = 2"}]
-        event = antigravity.to_event(self.pre("edit_file", {"Path": str(path), "Edits": edits}))
-        self.assertEqual(guard.simulate(event, str(path))[1], "y = 1\ny = 2\ny = 2\n")
-
     def test_stop_loop(self):
         self.assertEqual(self.stop(), {})
         antigravity.handle(self.post("write_file", {"Path": "a.py", "Content": "x = 1\n"}))
@@ -217,7 +183,7 @@ class FailSafeTest(RepoCase):
 
     def test_internal_error_asks(self):
         payload = {"hookEventName": "PreToolUse", "cwd": str(self.repo),
-                   "toolCall": {"name": "edit_file", "args": {"Path": "a.py", "Edits": "bad"}}}
+                   "toolCall": {"name": "edit_file", "args": {"Path": ["bad"]}}}
         self.assertEqual(run_hook(json.dumps(payload).encode())["decision"], "force_ask")
 
     def test_stop_error_continues_once(self):
@@ -226,7 +192,7 @@ class FailSafeTest(RepoCase):
         self.assertEqual(run_hook(json.dumps(payload | {"continuationActive": True}).encode()), {})
 
     def test_end_to_end_deny(self):
-        self.write(".agents/guard.toml", 'leak_patterns = ["\\\\bEND2END\\\\b"]\n')
+        self.write(".agents/guard.toml", 'firewall = ["sealed"]\n')
         payload = {"hookEventName": "PreToolUse", "conversationId": "c1", "cwd": str(self.repo),
-                   "toolCall": {"name": "write_file", "args": {"Path": "a.c", "Content": "char *e = \"END2END\";\n"}}}
+                   "toolCall": {"name": "write_file", "args": {"Path": "sealed/a.c", "Content": "x\n"}}}
         self.assertEqual(run_hook(json.dumps(payload).encode())["decision"], "deny")

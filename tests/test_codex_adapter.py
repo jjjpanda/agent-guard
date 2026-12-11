@@ -5,7 +5,7 @@ from pathlib import Path
 
 from agent_guard.adapters import codex
 
-from .helpers import IDENTITY, RepoCase
+from .helpers import RepoCase
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
 SAMPLE = ENTRY.parent / "hooks.codex.sample.json"
@@ -26,7 +26,6 @@ class AdapterTest(RepoCase):
             ("Bash", "ls"): None,
             ("Bash", "python x.py"): "deny",
             ("apply_patch", patch): None,
-            ("apply_patch", patch.replace("+x = 2", f"+x = '{IDENTITY['email']}'")): "deny",
             ("apply_patch", "garbage"): "deny",
             ("mcp__x__read", ""): None,
         }
