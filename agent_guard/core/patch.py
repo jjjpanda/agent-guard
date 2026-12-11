@@ -19,4 +19,4 @@ def sections(text: str) -> list[tuple[str, str]]:
 
 def events(text: str, base: Event) -> list[Event]:
     found = [replace(base, tool="write" if kind in ("Add", "Delete") else "edit", path=path) for kind, path in sections(text)]
-    return found or [replace(base, tool="unparsed", name="apply_patch")]
+    return found or [replace(base, tool="unparsed", name=base.name or "apply_patch")]

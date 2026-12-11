@@ -5,7 +5,7 @@ from ..core import brevity, guard, loop, patch
 from ..core.event import Decision, Event, strongest
 from ..gate.install import ensure_global
 
-TOOLS = {"edit": "edit", "write": "write", "bash": "bash", "read": "read", "glob": "read", "grep": "read"}
+TOOLS = {"edit": "edit", "write": "write", "shell": "bash", "bash": "bash", "read": "read", "glob": "read", "grep": "read"}
 VERDICT = {"pass": "pass", "allow": "allow", "deny": "deny", "ask": "ask", "force_ask": "force_ask"}
 PATTERN_KEY = {"glob": "pattern", "grep": "include"}
 
@@ -29,7 +29,7 @@ def to_event(payload: dict) -> Event:
 
 def events(payload: dict) -> list[Event]:
     event = to_event(payload)
-    if event.name != "apply_patch":
+    if event.name not in ("patch", "apply_patch"):
         return [event]
     return patch.events((payload.get("args") or {}).get("patchText") or "", event)
 

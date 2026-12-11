@@ -2,7 +2,6 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-
 from unittest import mock
 
 from agent_guard.adapters import opencode
@@ -12,6 +11,7 @@ from agent_guard.core.event import Decision
 from .helpers import RepoCase
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
+SAMPLE = ENTRY.parent / "opencode.sample.js"
 
 
 class AdapterTest(RepoCase):
@@ -19,45 +19,74 @@ class AdapterTest(RepoCase):
         return opencode.handle({"event": event, "tool": tool, "args": args or {}, "session": "o1", "cwd": str(self.repo)}
                                | extra)
 
-    def test_edit_args_map(self):
-        event = opencode.to_event({"event": "pre", "tool": "edit", "cwd": "/w",
-                                   "args": {"filePath": "a.py", "oldString": "x", "newString": "y"}})
-        self.assertEqual((event.tool, event.path), ("edit", "a.py"))
+    def test_edit_write_args_map_and_boundaries(self):
+        self.write("CLAUDE.md", "rules\n")
+        self.write(".agents/guard.toml", 'firewall = ["secret/**"]\n')
+        for tool, args in (("edit", {"filePath": "a.py", "oldString": "x", "newString": "y"}),
+                           ("edit", {"path": "a.py", "oldString": "x", "newString": "y"}),
+                           ("write", {"path": "b.py", "content": "x\n"})):
+            event = opencode.to_event({"event": "pre", "tool": tool, "cwd": "/w", "args": args})
+            self.assertEqual((event.tool, event.path), (tool, args.get("filePath") or args["path"]))
+        self.assertEqual(self.call("pre", "edit", {"path": "secret/k.py"})["decision"], "deny")
+        self.assertEqual(self.call("pre", "write", {"path": "CLAUDE.md", "content": "x\n"})["decision"], "force_ask")
 
-    def test_apply_patch_checks_each_file(self):
+    def test_patch_checks_each_file(self):
         self.write("a.py", "x = 1\ny = 2\n")
         self.write("CLAUDE.md", "rules\n")
+        self.write(".agents/guard.toml", 'firewall = ["secret/**"]\n')
         body = ["*** Update File: a.py", "@@", " x = 1", "-y = 2", "+y = 3", "*** Add File: b.py", "+z = 1"]
         def wrap(lines):
             return "\n".join(["*** Begin Patch", *lines, "*** End Patch"])
-        clean = wrap(body)
-        protected = wrap(body + ["*** Delete File: CLAUDE.md"])
-        moved = wrap(["*** Update File: a.py", "*** Move to: c.py"])
-        onto_rules = wrap(["*** Update File: a.py", "*** Move to: CLAUDE.md"])
-        cases = {clean: "pass", protected: "force_ask", moved: "pass", onto_rules: "force_ask", "garbage": "ask"}
-        found = {k: self.call("pre", "apply_patch", {"patchText": k})["decision"] for k in cases}
-        self.assertEqual(found, cases)
+        cases = {
+            wrap(body): "pass",
+            wrap([*body, "*** Delete File: CLAUDE.md"]): "force_ask",
+            wrap(["*** Update File: a.py", "*** Move to: c.py"]): "pass",
+            wrap(["*** Update File: a.py", "*** Move to: CLAUDE.md"]): "force_ask",
+            wrap(["*** Add File: secret/k.py", "+k = 1"]): "deny",
+            wrap(["*** Add File: tests/test_a.py", "+def test_x(): pass"]): "force_ask",
+            "garbage": "ask",
+        }
+        for tool in ("patch", "apply_patch"):
+            found = {k: self.call("pre", tool, {"patchText": k})["decision"] for k in cases}
+            self.assertEqual(found, cases, tool)
+        bad = self.call("pre", "patch", {"patchText": "garbage"})
+        self.assertIn("patch", bad["reason"])
 
-    def test_pre_decisions(self):
+    def test_pre_decisions_shell_and_bash_alias(self):
         self.write("CLAUDE.md", "rules\n")
-        self.write("../.agents/guard.toml", 'allow = ["git status *"]\n')
+        self.write("../.agents/guard.toml", 'allow = ["git status *"]\ndeny = ["rm -rf *"]\n')
         cases = {
             ("write", json.dumps({"filePath": "CLAUDE.md", "content": "x\n"})): "force_ask",
+            ("shell", json.dumps({"command": "git status"})): "allow",
+            ("shell", json.dumps({"command": "ls"})): "pass",
+            ("shell", json.dumps({"command": "python a.py"})): "ask",
+            ("shell", json.dumps({"command": "rm -rf /tmp/x"})): "deny",
             ("bash", json.dumps({"command": "git status"})): "allow",
-            ("bash", json.dumps({"command": "ls"})): "pass",
             ("bash", json.dumps({"command": "python a.py"})): "ask",
             ("other_write", "{}"): "pass",
         }
         found = {k: self.call("pre", k[0], json.loads(k[1]))["decision"] for k in cases}
         self.assertEqual(found, cases)
 
-    def test_read_args_map(self):
-        cases = {"read": ({"filePath": "a.py"}, "read", []), "glob": ({"path": "src", "pattern": "*.py"}, "read", ["*.py"]),
-                 "grep": ({"path": "src", "include": "*.ts"}, "read", ["*.ts"])}
-        for name, (args, tool, patterns) in cases.items():
+    def test_shell_firewall_denies(self):
+        self.write(".agents/guard.toml", 'firewall = ["secret/**"]\n')
+        self.assertEqual(self.call("pre", "shell", {"command": "cat secret/k.txt"})["decision"], "deny")
+
+    def test_read_glob_grep_and_workdir_map(self):
+        self.write(".agents/guard.toml", 'firewall = ["secret/**"]\n')
+        self.write("secret/k.txt", "k\n")
+        cases = {
+            "read": ({"filePath": "a.py"}, "read", [], "a.py"),
+            "glob": ({"path": "src", "pattern": "*.py"}, "read", ["*.py"], "src"),
+            "grep": ({"path": "src", "include": "*.ts"}, "read", ["*.ts"], "src"),
+        }
+        for name, (args, tool, patterns, path) in cases.items():
             event = opencode.to_event({"event": "pre", "tool": name, "cwd": "/w", "args": args})
-            self.assertEqual((event.tool, event.patterns), (tool, patterns), name)
-        event = opencode.to_event({"tool": "bash", "cwd": "/w", "args": {"command": "ls", "workdir": "/w/sub"}})
+            self.assertEqual((event.tool, event.patterns, event.path), (tool, patterns, path), name)
+        self.assertEqual(self.call("pre", "read", {"path": "secret/k.txt"})["decision"], "deny")
+        self.assertEqual(self.call("pre", "glob", {"path": ".", "pattern": "*.txt"})["decision"], "ask")
+        self.assertEqual(self.call("pre", "grep", {"path": ".", "include": "*.txt"})["decision"], "ask")
+        event = opencode.to_event({"tool": "shell", "cwd": "/w", "args": {"command": "ls", "workdir": "/w/sub"}})
         self.assertEqual(event.cwd, "/w/sub")
         event = opencode.to_event({"event": "stop", "retry": True, "reply": "done"})
         self.assertEqual((event.stop_retry, event.reply), (True, "done"))
@@ -70,10 +99,10 @@ class AdapterTest(RepoCase):
     def test_post_records_edit_and_patch(self):
         self.write(".agents/guard.toml", 'disable = ["prose"]\nstop_retries = 1\n')
         self.write("a.py", "x = 1\n")
-        self.call("post", "edit", {"filePath": str(self.repo / "a.py"), "oldString": "x = 1", "newString": "x = 2"})
+        self.call("post", "edit", {"path": str(self.repo / "a.py"), "oldString": "x = 1", "newString": "x = 2"})
         self.assertTrue(self.call("stop")["block"])
         self.assertEqual(self.call("stop", retry=True), {})
-        self.call("post", "apply_patch", {"patchText": "*** Begin Patch\n*** Add File: b.py\n+y = 1\n*** End Patch"})
+        self.call("post", "patch", {"patchText": "*** Begin Patch\n*** Add File: b.py\n+y = 1\n*** End Patch"})
         self.assertTrue(self.call("stop")["block"])
 
     def test_context_first_turn_adds_rules_and_warnings(self):
@@ -94,7 +123,7 @@ class AdapterTest(RepoCase):
     def test_crash_fails_closed(self):
         def run(payload):
             data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-            out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "opencode"], input=data,
+            out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "opencode"], check=False, input=data,
                                  capture_output=True, timeout=30)
             return json.loads(out.stdout)
         self.assertEqual(run(b"{bad")["decision"], "ask")
@@ -102,3 +131,11 @@ class AdapterTest(RepoCase):
         self.assertEqual(run({"event": "pre", "tool": "write", "args": {"filePath": 1}})["decision"], "ask")
         self.assertTrue(run({"event": "stop", "session": ["bad"]})["block"])
         self.assertEqual(run({"event": "stop", "session": ["bad"], "retry": True}), {})
+
+    def test_sample_v2_wiring(self):
+        text = SAMPLE.read_text(encoding="utf-8")
+        for needle in ('"@opencode/plugin"', "Plugin.define", "guard.py", '"opencode"',
+                       'ctx.tool.hook("execute.before"', 'ctx.permission.hook("evaluate"',
+                       'ctx.tool.hook("execute.after"', 'ctx.session.hook("context"',
+                       'ctx.session.hook("experimental.idle"', "ctx.session.synthetic"):
+            self.assertIn(needle, text)
