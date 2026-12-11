@@ -1,50 +1,11 @@
-import difflib
 import os
 import re
 import subprocess
 
-from .. import scanners
-from . import complexity, github, leak, seed, shell
-from .config import PLACEMENT, enabled, for_path, matches, misplaced, resolve, sealed_below
+from . import allow, seed, shell, syntax
+from .config import GLOB, enabled, for_path, matches, repo_root, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
-
-
-def read(path: str) -> str:
-    try:
-        with open(path, encoding="utf-8", newline="") as f:
-            return f.read()
-    except (OSError, UnicodeDecodeError):
-        return ""
-
-
-def normalize(text: str) -> str:
-    return re.sub(r"[ \t]+$", "", text.replace("\r\n", "\n"), flags=re.M)
-
-
-def simulate(event: Event, path: str) -> tuple[str, str]:
-    before = read(path)
-    if event.content is not None:
-        return before, event.content
-    before = normalize(before)
-    after, spots = before, []
-    for edit in event.edits:
-        old, new = normalize(edit.get("old", "")), normalize(edit.get("new", ""))
-        if not old or old not in (before if event.parallel else after):
-            return "", "\n".join(e.get("new", "") for e in event.edits)
-        if event.parallel:
-            found = [m.start() for m in re.finditer(re.escape(old), before)]
-            spots += [(start, start + len(old), new) for start in (found if edit.get("replace_all") else found[:1])]
-        else:
-            after = after.replace(old, new) if edit.get("replace_all") else after.replace(old, new, 1)
-    for start, end, new in sorted(spots, reverse=True):
-        after = after[:start] + new + after[end:]
-    return before, after
-
-
-def changed_lines(before: str, after: str) -> set[int]:
-    matcher = difflib.SequenceMatcher(None, before.splitlines(), after.splitlines(), autojunk=False)
-    return {j + 1 for tag, _, _, j1, j2 in matcher.get_opcodes() if tag in ("replace", "insert") for j in range(j1, j2)}
 
 
 def ignored(path: str, root) -> bool:
@@ -52,37 +13,6 @@ def ignored(path: str, root) -> bool:
         return subprocess.run(["git", "-C", str(root), "check-ignore", "-q", path], capture_output=True, timeout=5).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
-
-
-def check_comments(path: str, after: str, lines: set[int]) -> Decision:
-    if scanners.scanner(path) is None:
-        if scanners.exempt(path) or not lines:
-            return Decision()
-        label = scanners.kind(path) or os.path.basename(path)
-        return Decision(warnings=[f"agent-guard: no comment scanner for {label}, edit not checked"])
-    hits = [c for c in scanners.comments(path, after) if lines & set(range(c.start, c.end + 1))]
-    if not hits:
-        return Decision()
-    shown = "; ".join(f"line {c.start}: {c.text.strip().splitlines()[0][:60]}" for c in hits[:5])
-    return Decision("deny", f"agent-guard: comments are banned in {path} ({shown}). Remove them; code must be self-explanatory.")
-
-
-def check_complexity(path: str, before: str, after: str, cfg: dict) -> Decision:
-    hits = complexity.worse(path, before, after, cfg)
-    if not hits:
-        return Decision()
-    shown = "; ".join(complexity.describe(s) for s in hits[:5])
-    return Decision("deny", f"agent-guard: this edit makes {path} too complex ({shown}). Split the function.")
-
-
-def check_leaks(path: str, after: str, lines: set[int], cfg: dict, event: Event) -> Decision:
-    if cfg["root"] is None:
-        return Decision()
-    added = "\n".join(line for k, line in enumerate(after.splitlines(), 1) if k in lines)
-    found = leak.scan(added, leak.patterns(cfg, leak.identity(cfg["root"], event.session_id)))
-    if not found or ignored(path, cfg["root"]):
-        return Decision()
-    return Decision("deny", f"agent-guard: {path} would leak personal or private data: {', '.join(found)}.")
 
 
 def check_file(event: Event) -> Decision:
@@ -94,18 +24,7 @@ def check_file(event: Event) -> Decision:
         return Decision()
     if enabled(cfg, "protected") and protected(path, cfg):
         return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
-    if misplaced(path, cfg):
-        return Decision("deny", PLACEMENT.format(path=path))
-    before, after = simulate(event, path)
-    lines = changed_lines(before, after)
-    checks = [seed.check(path, cfg)] if enabled(cfg, "seed_tests") else []
-    if enabled(cfg, "comments"):
-        checks.append(check_comments(path, after, lines))
-    if enabled(cfg, "complexity"):
-        checks.append(check_complexity(path, before, after, cfg))
-    if enabled(cfg, "leak"):
-        checks.append(check_leaks(path, after, lines, cfg, event))
-    return strongest(checks)
+    return seed.check(path, cfg) if enabled(cfg, "seed_tests") else Decision()
 
 
 def check_read(event: Event) -> Decision:
@@ -121,12 +40,84 @@ def check_read(event: Event) -> Decision:
     return strongest(decisions)
 
 
+DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def operand_paths(token: str, here: str) -> list[str]:
+    token = token.split("=", 1)[1] if token.startswith("-") and "=" in token else token
+    if token.startswith("-") or not token:
+        return []
+    git_object = ":" in token and not DRIVE_PATH.match(token)
+    token = token.split(":", 1)[1] if git_object else token
+    if glob := GLOB.search(token):
+        token = os.path.dirname(token[:glob.start()]) or "."
+    root = repo_root(resolve(".", here))
+    bases = [here] + ([str(root)] if git_object and root is not None else [])
+    return [resolve(token, base) for base in bases]
+
+
+def sealed_reach(command: str, cwd: str) -> str:
+    for words, here in allow.located(command, cwd):
+        paths = [p for token in words[1:] for p in operand_paths(token, here)]
+        paths.append(resolve(".", here))
+        for path in paths:
+            for cfg in (for_path(path), for_path(resolve(".", here))):
+                if enabled(cfg, "firewall") and (matches(path, cfg["firewall"]) or sealed_below(path, cfg["firewall"])):
+                    return path
+    return ""
+
+
+def shortcut(cfg: dict, event: Event) -> bool:
+    if enabled(cfg, "syntax") and syntax.refused(event.command, event.cwd, cfg["syntax"], event.session_id):
+        return False
+    return allow.approved(event.command, event.session_id, event.cwd)
+
+
+def permit(decision: Decision, event: Event) -> Decision:
+    if decision.action == "deny":
+        return decision
+    cfg = for_path(resolve(".", event.cwd))
+    allow_on = enabled(cfg, "allow")
+    if decision.action == "pass" and allow_on and shortcut(cfg, event):
+        return Decision("allow", decision.reason, decision.warnings)
+    if enabled(cfg, "syntax"):
+        found = syntax.decide(event.command, event.cwd, cfg["syntax"], allow_on, event.session_id) or decision
+    else:
+        reason = "" if decision.action != "pass" else allow.runner_reason(event.command, event.cwd)
+        found = Decision("ask", reason, decision.warnings) if reason else decision
+    if found.action == "deny":
+        return Decision("deny", found.reason, decision.warnings)
+    if decision.action != "pass":
+        return decision
+    if reason := allow.rule_reason(event.command, event.cwd):
+        return Decision("ask", reason, decision.warnings)
+    if found.action == "allow" and (path := sealed_reach(event.command, event.cwd)):
+        return Decision("ask", f"agent-guard: command reaches firewalled path {path}; confirm before running.", decision.warnings)
+    return Decision(found.action, found.reason, decision.warnings)
+
+
+def check_shell(command: str, cwd: str) -> list[Decision]:
+    command = shell.expanded(command)
+    found = shell.check(command, cwd)
+    for words, here in allow.located(command, cwd):
+        found += shell.check(shell.joined(words), here)
+    return found
+
+
+def denied(command: str, cwd: str) -> list[Decision]:
+    reason = allow.deny_reason(command, cwd)
+    return [Decision("deny", reason)] if reason else []
+
+
+def screen(event: Event) -> Decision:
+    return strongest(check_shell(event.command, event.cwd) + denied(event.command, event.cwd))
+
+
 def decide(event: Event) -> Decision:
-    gh = event.tool in ("bash", "fetch") and enabled(for_path(resolve(".", event.cwd)), "gh")
     if event.tool == "bash":
-        return strongest(shell.check(event.command, event.cwd) + (github.check(event.command) if gh else []))
-    if event.tool == "fetch":
-        return github.check_url(event.url) if gh else Decision()
+        return permit(screen(event), event)
+    if event.tool == "unparsed":
+        return Decision("ask", f"agent-guard: could not parse {event.name or 'tool input'}; confirm before running.")
     if event.tool in ("edit", "write"):
         return check_file(event)
     if event.tool == "read":

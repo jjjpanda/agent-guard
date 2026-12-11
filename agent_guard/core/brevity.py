@@ -6,11 +6,12 @@ PROMPT = (
     "agent-guard: before you reply, ask yourself: Is this too much text? Will this confuse the user? "
     "Will this overwhelm the user? If yes, cut it down to what the user needs."
 )
-SELF_CHECK = "\nDraft the reply in your thinking first. Check each line against these Stop hook rules and fix it before you send:"
+SELF_CHECK = "\nDraft the reply in your thinking first. Aim for short, clear, scannable lines (strata warns on misses and blocks after repeats):"
 RULES = {
     "reply_words": "Use at most {} words.",
     "hard_words": "Keep rare words of 3+ syllables under {:.0%} of all words.",
     "sentence_words": "Keep each sentence to {} words or fewer.",
+    "breath_words": "Pause within {} words, as if read aloud. Commas, new lines and bullets are pauses.",
     "line_ideas": "Put at most {} clauses on one line. Split with new lines or bullets.",
     "idea_words": "Use at most {} words per clause on average. Cut filler.",
     "gap": "Keep each word within {} words of the word it modifies.",
@@ -59,7 +60,7 @@ def prompt(cwd: str) -> str:
     if not limits or not isinstance(limits, dict):
         return PROMPT
     command = prose.check_command(prose.split(cfg["prose_command"]))
-    tail = f"\n\nFor a long reply, preemptively pipe the draft to: `{command}`" if command else ""
+    tail = prose.draft_hint(command, "\n\nRun strata freely as needed; for a long reply")
     return f"{PROMPT}\n{SELF_CHECK}\n{rules(limits)}{tail}"
 
 

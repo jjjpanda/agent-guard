@@ -2,19 +2,21 @@ import fnmatch
 import os
 from pathlib import Path
 
-from .config import GUARD_ROOT, STATE_DIR, matches, same, under
+from .config import GUARD_ROOT, draft, matches, same, state_dir, under
 
-RULE_FILES = {"agents.md", "claude.md", "gemini.md"}
+RULE_FILES = {"agents.md", "claude.md", "gemini.md", "opencode.json", "opencode.jsonc"}
 CONFIG = {
     (".claude", "*"),
     (".claude-plugin", "*"),
+    (".codex", "*"),
+    (".opencode", "*"),
     (".agents", "hooks.json"),
     (".agents", "guard.toml"),
     ("hooks", "hooks.json"),
     ("antigravity-cli", "settings*.json"),
 }
 HOME_FILES = (Path.home() / ".claude.json", Path.home() / ".gitconfig")
-HOME_DIRS = (Path.home() / ".claude" / "scripts",)
+HOME_DIRS = (Path.home() / ".claude" / "scripts", Path.home() / ".codex", Path.home() / ".config" / "opencode")
 MANUAL_ONLY = "agent-guard: protected file. Halt and ask the user to make this edit by hand, or to approve it in manual mode."
 
 
@@ -48,7 +50,7 @@ def guard_file(path: str, cfg: dict) -> bool:
         bool(cfg["leak_patterns_file"] and same(path, cfg["leak_patterns_file"]))
         or any(same(path, p) for p in cfg["plugins"] if p.endswith(".py"))
         or under(path, GUARD_ROOT)
-        or under(path, STATE_DIR)
+        or (under(path, state_dir()) and not same(path, draft()))
     )
 
 

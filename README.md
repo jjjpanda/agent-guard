@@ -1,6 +1,6 @@
 # agent-guard
 
-Guardrails for Claude Code and Antigravity. Python 3.11+, stdlib only.
+Guardrails for Claude Code, Antigravity, Codex and opencode. Python 3.11+; the hooks use only the standard library.
 
 ## Principles
 
@@ -15,6 +15,7 @@ Serve the user's goals with judgment guided from first-principles. Own your choi
 The agent's awareness is made of tokens, text, and information.
 A person's awareness holds text, but also a body, senses, time, and feeling.
 People are not only readers of text, so output must accommodate the whole person.
+Before replying, cut anything that could confuse or overwhelm.
 
 3. Human owns the boundaries.
 
@@ -33,16 +34,14 @@ Backwards compatibility is not a priority unless explicitly required.
 
 No new comments, docstrings, or debug/TODO leftovers on edited lines; keep functions and files small. 
 Minimize non-code text in the repo as a whole; keep the repo low in complexity.
+Enforced in `gate` (Stop and git hooks), not mid-edit.
 
-7. Say less. 
-
-Before replying, cut anything that could confuse or overwhelm.
-
-8. No "done" without proof. 
+7. No "done" without proof.
 
 After editing a repo, the agent cannot stop until linters and existing tests pass.
+The Stop hook blocks up to `stop_retries` stops in a row before it lets one through.
 Tests must finish within the edit time or `test_timeout`, whichever is longer.
-Creating any of a repo's first `seed_tests` test files requires manual approval.
+Creating any of a repo's first `seed_tests` test files, or test setup such as `conftest.py`, requires manual approval.
 
 ## Example
 
@@ -64,25 +63,24 @@ def load(path: Path) -> list[dict]:
 
 - **Claude Code:** merge [hooks.sample.json](hooks.sample.json) into `~/.claude/settings.json`.
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
-- **Per-repo config (optional):** copy [guard.sample.toml](guard.sample.toml) to `.agents/guard.toml`.
-- **Git hooks:** run `guard.py gate --install-hooks`.
-  - It adds pre-commit and pre-push hooks to the repo and its child repos; both run the tests.
-  - It, and each agent session start, writes a global commit-msg hook to `~/.gitconfig`.
-  - That hook blocks commits in every repo unless author and committer use a GitHub noreply email.
-  - It also blocks messages with agent attribution lines (for example `Co-authored-by: Claude`, "generated with Copilot", 🤖).
-  - It also blocks any email in the message that is not a GitHub noreply address, such as a `Signed-off-by` line.
-  - Turn it off for one repo with `disable = ["commit"]` in `.agents/guard.toml`.
-  - It needs a git that runs config-based hooks (`git hook list`); agent-guard warns when git does not.
-- **Plugins:** a `.py` file with `check(root, cfg)` that returns `(errors, warnings)`.
-  - List it in `plugins` in `.agents/guard.toml`, as a path relative to the folder that holds `.agents/`.
-  - The file must sit inside that folder, or the gate fails.
-  - It runs in a separate Python process with the repo root as working directory.
-  - `cfg` arrives as JSON: paths are strings and tuples are lists.
+- **Codex:** merge [hooks.codex.sample.json](hooks.codex.sample.json) into `~/.codex/hooks.json`. Codex cannot ask, so asks become denies.
+- **opencode (v2):** copy [opencode.sample.js](opencode.sample.js) into `~/.config/opencode/plugins/` (uses `@opencode/plugin` / `Plugin.define`) and set its guard path.
+  - In `~/.config/opencode/opencode.json`, set `permissions` rules for `edit` and `shell` to `ask` (e.g., `[{"action": "edit", "resource": "*", "effect": "ask"}, {"action": "shell", "resource": "*", "effect": "ask"}]`); the plugin then allows, asks or denies each call.
+- **Config:** copy [guard.sample.toml](guard.sample.toml) to `~/.agents/guard.toml`.
+  - A repo's `.agents/guard.toml` can override it, but cannot unseal paths or run scripts.
+  - Keys and defaults live in `DEFAULTS` in `agent_guard/core/config.py`.
+- **Tools:** `uv tool install pygments lizard ruff`.
+- **Git hooks:** `python -I -S guard.py gate --install-hooks`.
+  - Install and every session start write a global commit-msg hook to `~/.gitconfig`.
+  - It blocks commits in every repo unless author and committer use a GitHub noreply email, and blocks agent attribution lines.
+  - Opt a repo out with `disable = ["commit"]`.
 
-```bash
-python -I -S guard.py gate --changed --run-tests
-python -I -S -m unittest discover -s tests -t .
-```
+## Allowed commands
+
+- `allow`, `ask` and `deny` take patterns like `git status *`.
+- A command skips the prompt only if every part is allowed.
+- Scripts prompt; unlisted commands go to the harness.
+- `[syntax]` sets `yes`, `ask` or `no` per kind of shell syntax.
 
 ## Reply complexity
 
@@ -93,20 +91,4 @@ git submodule update --init strata
 cd strata && uv sync
 ```
 
-- The Stop hook pipes the reply to strata.
-- A failed reply blocks the stop once.
-- Any error allows the stop.
-- Sometimes a reply is on the cusp of good or bad.
-  - A popup asks you to rate it, at most once an hour.
-  - Your answers tune `prose.json` (git ignores it); the popup keeps the reply in `~/.agents/`.
-- Opt out in `.agents/guard.toml` with `disable = ["prose"]`.
-- Or set `prose_command` to a scorer that prints `passed` and `report` JSON.
-
-## GitHub
-
-- WebFetch and shell fetchers (`curl`, `wget`, `iwr`) that reach GitHub are denied; use `gh`.
-- A fetcher behind a wrapper (`sudo`, `bash -c`, `$()`) or near a GitHub word asks first.
-- `docs.github.com` stays open.
-- `git clone` of a GitHub URL asks first.
-- The sample hooks match `WebFetch` for this.
-- Opt out with `disable = ["gh"]`.
+The Stop hook scores each reply and blocks after repeated misses.

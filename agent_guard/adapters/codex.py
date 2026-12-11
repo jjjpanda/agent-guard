@@ -1,0 +1,35 @@
+from ..core import guard, loop, patch
+from ..core.event import Decision, Event, strongest
+from . import claude
+
+CANNOT_ASK = "agent-guard: Codex cannot ask, so this is denied; ask the user to run it or to allow it in .agents/guard.toml."
+
+
+def events(payload: dict) -> list[Event]:
+    event = claude.to_event(payload)
+    if event.name != "apply_patch":
+        return [event]
+    return patch.events((payload.get("tool_input") or {}).get("command") or "", event)
+
+
+def pre(payload: dict) -> dict:
+    found = [guard.decide(e) for e in events(payload)]
+    decision = found[0] if len(found) == 1 else strongest(found)
+    if decision.action in ("ask", "force_ask"):
+        decision = Decision("deny", f"{CANNOT_ASK} {decision.reason}", decision.warnings)
+    return claude.pre_output(decision)
+
+
+def handle(payload: dict) -> dict:
+    event_name = payload["hook_event_name"]
+    if event_name == "PreToolUse":
+        return pre(payload)
+    if event_name == "PostToolUse":
+        for event in events(payload):
+            loop.record_edit(event)
+        return {}
+    return claude.handle(payload)
+
+
+def main() -> int:
+    return claude.run(handle, "deny")

@@ -18,11 +18,12 @@ class Tool:
     commands: tuple
     markers: tuple
     output_fails: bool = False
+    bare: tuple = ()
 
 
 TOOLS = (
     Tool("ruff", frozenset({".py", ".pyi"}), (("ruff", "check"), ("ruff", "format", "--check")),
-         ("ruff.toml", ".ruff.toml", "pyproject.toml:[tool.ruff]")),
+         ("ruff.toml", ".ruff.toml", "pyproject.toml:[tool.ruff]"), bare=(("ruff", "check", "--isolated", "--select", "E4,E7,E9,F"),)),
     Tool("eslint", frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}), (("eslint",),),
          ("eslint.config.*", ".eslintrc*", "package.json:\"eslintConfig\"")),
     Tool("prettier", frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".css", ".scss", ".html", ".vue"}),
@@ -32,6 +33,7 @@ TOOLS = (
     Tool("gofmt", frozenset({".go"}), (("gofmt", "-l"),), ("go.mod",), output_fails=True),
     Tool("rustfmt", frozenset({".rs"}), (("rustfmt", "--check"),), ("Cargo.toml",)),
 )
+NODE_TOOLS = {"eslint", "prettier"}
 PACING = (
     "Tests should not take longer than the edit. For heavy work (backtests, big data), own the feature: "
     "run a fast subset here, run the slow suite in the background, and pace the edit, test, edit loop; "
@@ -49,21 +51,24 @@ def has_marker(root: Path, marker: str) -> bool:
 
 
 def executable(root: Path, name: str) -> str | None:
-    return shutil.which(name, path=str(root / "node_modules" / ".bin")) or shutil.which(name)
+    local = shutil.which(name, path=str(root / "node_modules" / ".bin")) if name in NODE_TOOLS else None
+    return local or shutil.which(name)
 
 
 def run_tools(root: Path, rels: list[str]) -> tuple[list[str], list[str]]:
     errors, warnings = [], []
     for tool in TOOLS:
         files = [r for r in rels if Path(r).suffix.lower() in tool.extensions]
-        if not files or not any(has_marker(root, m) for m in tool.markers):
+        configured = any(has_marker(root, m) for m in tool.markers)
+        commands = tool.commands if configured else tool.bare
+        if not files or not commands:
             continue
         binary = executable(root, tool.name)
         extra = rust_edition(root) if tool.name == "rustfmt" else []
         if binary is None:
-            warnings.append(f"{tool.name} is configured but not installed; skipped")
+            warnings.append(f"{tool.name} is not installed; skipped")
             continue
-        for command in tool.commands:
+        for command in commands:
             out = subprocess.run([binary, *command[1:], *extra, *files], cwd=root, capture_output=True, text=True, errors="replace")
             if out.returncode != 0 or (tool.output_fails and out.stdout.strip()):
                 detail = (out.stdout + out.stderr).strip().splitlines()

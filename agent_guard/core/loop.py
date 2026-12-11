@@ -1,14 +1,12 @@
-import sys
 import time
 from pathlib import Path
 
-from .config import GUARD_ROOT, enabled, for_path, resolve
+from .allow import verify_command
+from .config import enabled, for_path, resolve
 from .event import Decision, Event
 from .guard import ignored
 from .prose import check, limits_file
 from .state import load, pass_file, save, session_file, update, write
-
-ENTRY = (GUARD_ROOT / "guard.py").as_posix()
 
 
 def record_edit(event: Event) -> None:
@@ -59,16 +57,14 @@ def dirty(session_id: str) -> list[str]:
     return kept
 
 
-def verify_command(session_id: str) -> str:
-    exe = Path(sys.executable).as_posix()
-    python = f'"{exe}"' if " " in exe else exe
-    return f'{python} -I -S "{ENTRY}" gate --dirty "{session_id}" --changed --run-tests'
-
-
 def stop(event: Event) -> Decision:
     if not event.stop_retry:
         save(session_file(event.session_id, "prose"), False)
-    roots = [] if event.stop_retry else dirty(event.session_id)
+    blocks = session_file(event.session_id, "blocks")
+    count = load(blocks, 0) if event.stop_retry else 0
+    roots = dirty(event.session_id) if count < for_path(event.cwd or ".")["stop_retries"] else []
+    if roots or not event.stop_retry:
+        save(blocks, count + 1 if roots else 0)
     if roots:
         listed = ", ".join(Path(root).as_posix() for root in roots)
         return Decision("deny", f"agent-guard: edited repo(s) are not verified since the last edit: {listed}. "
@@ -78,15 +74,23 @@ def stop(event: Event) -> Decision:
 
 def prose(event: Event) -> Decision:
     blocked = session_file(event.session_id, "prose")
-    if event.stop_retry and load(blocked, False):
-        save(blocked, False)
-        return Decision()
+    strikes_file = session_file(event.session_id, "prose_strikes")
+    paroled = event.stop_retry and load(blocked, False)
+    save(blocked, False)
     cfg = for_path(event.cwd or ".")
     command = cfg["prose_command"] if enabled(cfg, "prose") else ""
     decision, limits = check(event.reply, command, cfg["root"])
-    save(blocked, decision.action == "deny")
     if limits or not command:
         save(limits_file(cfg["root"]), limits)
+    limit, strikes = max(1, cfg["prose_strikes"]), load(strikes_file, 0)
+    if decision.action != "deny" or paroled:
+        save(strikes_file, max(0, strikes - (decision.action != "deny")))
+        return Decision()
+    save(strikes_file, min(limit, strikes + 1))
+    if strikes + 1 < limit:
+        queue_warnings(event.session_id, [decision.reason])
+        return Decision()
+    save(blocked, True)
     return decision
 
 

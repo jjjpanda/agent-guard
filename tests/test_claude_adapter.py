@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from agent_guard.adapters import claude
-from agent_guard.core import brevity
+from agent_guard.core import brevity, loop
 from agent_guard.core.rules import MANUAL_ONLY
 
 from .helpers import RepoCase
@@ -25,17 +25,27 @@ def pre(payload: dict) -> dict:
 
 
 class AdapterTest(RepoCase):
+    def test_gate_command_approved(self):
+        for command, expected in (("git status", None), ("python other.py", "ask"), ("node a.js", "ask")):
+            out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command},
+                                     "permission_mode": "auto"}))
+            self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, command)
+        gate = loop.verify_command("s1")
+        out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": gate},
+                                 "permission_mode": "auto"}))
+        self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), "allow")
+
     def test_edit_payload_denied(self):
-        self.write("a.py", "x = 1\n")
+        self.write(".agents/guard.toml", 'firewall = ["sealed"]\n')
         payload = pre({"tool_name": "Edit", "cwd": str(self.repo),
-                       "tool_input": {"file_path": "a.py", "old_string": "x = 1", "new_string": "x = 1  # c"}})
+                       "tool_input": {"file_path": "sealed/a.py", "old_string": "x = 1", "new_string": "x = 2"}})
         specific = claude.handle(payload)["hookSpecificOutput"]
         self.assertEqual(specific["permissionDecision"], "deny")
 
     def test_multiedit_payload(self):
-        self.write("a.py", "x = 1\n")
+        self.write(".agents/guard.toml", 'firewall = ["sealed"]\n')
         payload = pre({"tool_name": "MultiEdit", "cwd": str(self.repo), "tool_input": {
-            "file_path": str(self.repo / "a.py"), "edits": [{"old_string": "x = 1", "new_string": '"""d"""\nx = 1'}]}})
+            "file_path": str(self.repo / "sealed" / "a.py"), "edits": [{"old_string": "x = 1", "new_string": "x = 2"}]}})
         self.assertEqual(claude.handle(payload)["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_allow_emits_nothing(self):
@@ -56,10 +66,19 @@ class AdapterTest(RepoCase):
         self.assertEqual(claude.handle(payload)["hookSpecificOutput"]["permissionDecision"], "ask")
 
     def test_warning_goes_to_additional_context(self):
-        payload = pre({"tool_name": "Write", "cwd": str(self.repo), "tool_input": {"file_path": "a.rb", "content": "x\n"}})
-        out = claude.handle(payload)
-        self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
-        self.assertIn(".rb", out["hookSpecificOutput"]["additionalContext"])
+        loop.queue_warnings("s1", ["queued warn"])
+        out = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
+        self.assertIn("queued warn", out["hookSpecificOutput"]["additionalContext"])
+        again = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
+        self.assertNotIn("queued warn", again["hookSpecificOutput"]["additionalContext"])
+
+    def test_notebook_edit_checks_new_source(self):
+        ok_payload = pre({"tool_name": "NotebookEdit", "cwd": str(self.repo),
+                          "tool_input": {"notebook_path": "lab/a.ipynb", "new_source": "x = 1\n"}})
+        self.assertEqual(claude.handle(ok_payload), {})
+        empty_payload = pre({"tool_name": "NotebookEdit", "cwd": str(self.repo),
+                             "tool_input": {"notebook_path": "lab/a.ipynb", "new_source": ""}})
+        self.assertEqual(claude.handle(empty_payload), {})
 
     def test_read_tools(self):
         self.write(".agents/guard.toml", 'firewall = ["secret"]\n')
@@ -68,17 +87,8 @@ class AdapterTest(RepoCase):
             out = claude.handle(pre({"tool_name": name, "cwd": str(self.repo), "tool_input": data}))
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny", name)
 
-    def test_unknown_tool_ignored(self):
-        self.assertEqual(claude.handle(pre({"tool_name": "WebSearch", "tool_input": {}})), {})
-
-    def test_webfetch_github_denied(self):
-        cases = (("https://github.com/o/r/pull/1", "deny"), ("https://user@github.com/a", "deny"),
-                 ("https://docs.github.com/en", None), ("https://example.com", None), (None, None))
-        for url, expected in cases:
-            out = claude.handle(pre({"tool_name": "WebFetch", "cwd": str(self.repo), "tool_input": {"url": url}}))
-            self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, url)
-        post = {"hook_event_name": "PostToolUse", "tool_name": "WebFetch", "cwd": str(self.repo), "tool_input": {"url": "x"}}
-        self.assertNotIn("permissionDecision", claude.handle(post).get("hookSpecificOutput", {}))
+    def test_unknown_tool_defers(self):
+        self.assertEqual(claude.handle(pre({"tool_name": "mcp__x__read", "cwd": str(self.repo), "tool_input": {}})), {})
 
     def test_brevity_context(self):
         payload = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)}
@@ -94,14 +104,14 @@ class AdapterTest(RepoCase):
 
     def test_limits_from_stop_reach_prompt(self):
         self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
-        self.write(".agents/guard.toml", 'prose_command = "python check.py"\n')
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
         claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"})
         out = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
         self.assertIn("at most 4 clauses on one line", out["hookSpecificOutput"]["additionalContext"])
         other = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s2", "cwd": str(self.repo)})
         self.assertEqual(other, out)
         claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": ""})
-        self.write(".agents/guard.toml", 'prose_command = "missing-strata score"\n')
+        self.write("../.agents/guard.toml", 'prose_command = "missing-strata score"\n')
         claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"})
         kept = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
         self.assertIn("at most 4 clauses on one line", kept["hookSpecificOutput"]["additionalContext"])
@@ -139,7 +149,7 @@ class FailSafeTest(RepoCase):
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask", stdin)
 
     def test_internal_error_asks(self):
-        payload = pre({"tool_name": "Edit", "cwd": str(self.repo), "tool_input": {"file_path": "a.py", "edits": "bad"}})
+        payload = pre({"tool_name": "Edit", "cwd": str(self.repo), "tool_input": {"file_path": ["bad"]}})
         out = run_hook(json.dumps(payload).encode())
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
 
@@ -154,6 +164,7 @@ class FailSafeTest(RepoCase):
         self.assertEqual(run_hook(json.dumps(payload).encode()), {})
 
     def test_end_to_end_deny(self):
-        payload = pre({"tool_name": "Write", "cwd": str(self.repo), "tool_input": {"file_path": "a.c", "content": "int a; // x\n"}})
+        self.write(".agents/guard.toml", 'firewall = ["sealed"]\n')
+        payload = pre({"tool_name": "Write", "cwd": str(self.repo), "tool_input": {"file_path": "sealed/a.c", "content": "x\n"}})
         out = run_hook(json.dumps(payload).encode())
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")

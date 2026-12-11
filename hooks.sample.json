@@ -2,13 +2,13 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit|Bash|Read|Glob|Grep|WebFetch",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Glob|Grep",
         "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py claude", "timeout": 15}]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py claude", "timeout": 15}]
       }
     ],

@@ -1,13 +1,15 @@
 import argparse
 import importlib
+import shutil
 import sys
 import time
 from pathlib import Path
 
+from .. import scanners
 from ..core import leak, loop
-from ..core.config import OUTSIDE, enabled, load
+from ..core.config import OUTSIDE, PLACEMENT, enabled, load, misplaced
 from . import checks, commit, files, local, tools
-from .install import install
+from .install import check_hooks, install
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
@@ -18,6 +20,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--run-tests", action="store_true", help="also run the project tests")
     scope.add_argument("--commit-msg", metavar="FILE", help="check a commit message and the commit identity (commit-msg)")
     parser.add_argument("--install-hooks", action="store_true", help="write commit and push hooks into this repo")
+    parser.add_argument("--check-hooks", action="store_true", help="list repos whose commit and push hooks are missing or stale")
     parser.add_argument("--repo", default=".", help="repo path (default: cwd)")
     parser.add_argument("--dirty", metavar="SESSION", help="gate every repo this session edited and did not verify (ignores --repo)")
     return parser.parse_args(argv)
@@ -34,14 +37,41 @@ def plugin(name: str, root: Path, cfg: dict) -> tuple[list[str], list[str]]:
         return [f"unknown plugin: {name}"], []
 
 
-def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
-    errors, warnings = [], []
-    changed = files.collect(root, mode)
-    regexes = leak.patterns(cfg, leak.identity(root))
+def file_checks(root: Path, changed: dict, cfg: dict, staged: bool) -> tuple[list[str], list[str]]:
+    errors, warnings, regexes = [], [], leak.patterns(cfg, leak.identity(root))
     for rel, lines in sorted(changed.items()):
-        text = files.content(root, rel, mode == "staged")
-        if text is not None:
-            errors += checks.run(rel, text, lines, cfg, regexes)
+        text = files.content(root, rel, staged)
+        if text is None:
+            continue
+        if files.binary(text):
+            errors += checks.leaks(rel, text, None, regexes) if enabled(cfg, "leak") else []
+            continue
+        errors += checks.run(rel, text, lines, cfg, regexes, files.head_lines(root, rel, staged) if lines else 0)
+        if lines is None or lines:
+            warnings += unchecked(rel)
+    return errors, list(dict.fromkeys(warnings))
+
+
+def placement(root: Path, changed: dict, cfg: dict) -> list[str]:
+    return [PLACEMENT.format(path=rel) for rel in sorted(changed) if misplaced(str(root / rel), cfg) and not files.in_head(root, rel)]
+
+
+def unchecked(rel: str) -> list[str]:
+    if not scanners.scanner(rel):
+        return [] if scanners.exempt(rel) else [f"no comment scanner for {scanners.kind(rel) or Path(rel).name}, not checked"]
+    return [f"{name} not found; {what} skipped (install: uv tool install {package})"
+            for name, package, what in (("pygmentize", "pygments", "comment and debug checks"),
+                                        ("lizard", "lizard", "complexity and block checks"))
+            if shutil.which(name) is None]
+
+
+def check(root: Path, cfg: dict, mode: str, with_tests: bool, edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
+    try:
+        changed = files.collect(root, mode)
+    except files.GitError as error:
+        return [str(error)], []
+    errors, warnings = file_checks(root, changed, cfg, mode == "staged")
+    errors += placement(root, changed, cfg) if mode == "staged" else []
     if enabled(cfg, "tools"):
         found, warned = tools.run_tools(root, [r for r, lines in changed.items() if lines is None or lines])
         errors, warnings = errors + found, warnings + warned
@@ -79,6 +109,8 @@ def gate(path: str, args: argparse.Namespace) -> int:
         return 2
     if args.install_hooks:
         return install(root)
+    if args.check_hooks:
+        return check_hooks(root)
     started = time.time()
     mode = "staged" if args.staged else "changed" if args.changed else "all"
     edit_seconds = loop.edit_seconds(args.dirty, root) if args.dirty else None

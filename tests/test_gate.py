@@ -17,7 +17,7 @@ from .helpers import IDENTITY, RepoCase
 class GateTest(RepoCase):
     def gate(self, *args):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             code = main([*args, "--repo", str(self.repo)])
         return code, out.getvalue()
 
@@ -36,6 +36,73 @@ class GateTest(RepoCase):
         self.assertEqual(code, 1)
         for needle in ("comment is banned", "debug leftover", "leaks"):
             self.assertIn(needle, out)
+
+    def test_placement_flags_new_files_at_commit(self):
+        self.write(".agents/guard.toml", 'placement = { ".md" = ["notes/**", "README.md"] }\n')
+        self.write("src/old.md", "x\n")
+        self.commit()
+        self.write("src/old.md", "y\n")
+        self.write("notes/a.md", "x\n")
+        self.write("README.md", "x\n")
+        self.git("add", "-A")
+        self.assertEqual(self.gate("--staged")[0], 0)
+        self.write("src/new.md", "x\n")
+        self.assertEqual(self.gate("--changed")[0], 0)
+        self.git("add", "-A")
+        code, out = self.gate("--staged")
+        self.assertEqual(code, 1)
+        self.assertIn("src/new.md: outside the folders", out)
+
+    def test_staged_paths_with_spaces_checked(self):
+        self.write(".agents/guard.toml", 'leak_patterns = ["SECRETX"]\nplacement = { ".md" = ["docs/**"] }\n')
+        self.commit()
+        self.write("my notes.md", "SECRETX\n")
+        self.git("add", "-A")
+        code, out = self.gate("--staged")
+        self.assertEqual(code, 1)
+        self.assertIn("my notes.md:1: leaks", out)
+        self.assertIn("my notes.md: outside the folders", out)
+
+    def test_staged_rename_checks_placement(self):
+        self.write(".agents/guard.toml", 'placement = { ".md" = ["docs/**"] }\n')
+        self.write("docs/a.md", "x\n")
+        self.commit()
+        self.git("mv", "docs/a.md", "other.md")
+        code, out = self.gate("--staged")
+        self.assertEqual(code, 1)
+        self.assertIn("other.md: outside the folders", out)
+
+    def test_binary_files_scanned_for_leaks(self):
+        self.write("data.bin", f"\0{IDENTITY['email']}\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("data.bin:1: leaks", out)
+        self.write("data.bin", "\0clean\n")
+        self.commit()
+        self.write("data.bin", f"\0{IDENTITY['email']}\n")
+        self.write("new.bin", f"\0{IDENTITY['email']}\n")
+        self.assertIn("data.bin:1: leaks", self.gate("--changed")[1])
+        self.git("add", "-A")
+        out = self.gate("--staged")[1]
+        self.assertIn("data.bin:1: leaks", out)
+        self.assertIn("new.bin:1: leaks", out)
+
+    def test_staged_empty_file_checks_placement(self):
+        self.write(".agents/guard.toml", 'placement = { ".md" = ["docs/**"] }\n')
+        self.commit()
+        self.write("src/empty.md", "")
+        self.git("add", "-A")
+        self.assertIn("src/empty.md: outside the folders", self.gate("--staged")[1])
+
+    def test_leak_kinds_and_pattern_file(self):
+        self.write(".agents/guard.toml", 'leak_patterns_file = ".agents/leaks.txt"\nleak_patterns = ["SECRETX"]\n')
+        self.write(".agents/leaks.txt", "TICKR\n")
+        self.commit()
+        for secret in ("/home/zed-tester/x", "C:\\Users\\zed-tester\\x", "TICKR", "SECRETX"):
+            self.write("a.txt", f"see {secret}\n")
+            code, out = self.gate("--changed")
+            self.assertEqual(code, 1, secret)
+            self.assertIn("a.txt:1: leaks", out, secret)
 
     def test_ratchet_ignores_strings(self):
         self.write("a.py", "MARKERS = ('TODO', 'debugger;')\n")
@@ -66,10 +133,22 @@ class GateTest(RepoCase):
             self.assertEqual(code, 1, args)
             self.assertIn("a.py:1: block is 4 lines", out)
             self.assertNotIn("a.py: 7 lines", out)
+        self.write("a.py", legacy + "y = 1\n")
+        self.git("add", "a.py")
+        for args in (("--changed",), ("--staged",)):
+            self.assertIn("a.py: 8 lines (max 3)", self.gate(*args)[1], args)
+
+    def test_failed_git_diff_fails_the_gate(self):
+        self.write("a.py", "x = 1\n")
+        self.commit()
+        with mock.patch.object(files, "git", side_effect=lambda root, *args: None if args[0] == "diff" else "HEAD"):
+            code, out = self.gate("--changed")
+        self.assertEqual(code, 1)
+        self.assertIn("no files were checked", out)
 
     def test_complexity_ratchet_forces_split_on_touch(self):
         self.write(".agents/guard.toml", "max_complexity = 2\nmax_nesting = 1\n")
-        legacy = "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n\n\nx = 1\n"
+        legacy = "def f(a):\n    if a:\n        for b in a:\n            return b\n    return 2\n\n\nx = 1\n"
         self.write("a.py", legacy)
         self.commit()
         self.write("a.py", legacy.replace("x = 1", "x = 2"))
@@ -147,6 +226,14 @@ class GateTest(RepoCase):
         diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -0,0 +1,2 @@\n+x = 1\n+++ evil\n@@ -9,0 +10 @@\n+y\n"
         self.assertEqual(files.parse_diff(diff), {"a.py": {1, 2, 10}})
 
+    def test_renamed_file_counts_old_lines(self):
+        self.write("old.py", "x = 1\ny = 2\n")
+        self.commit()
+        self.git("mv", "old.py", "new.py")
+        self.assertEqual(files.head_lines(self.repo, "new.py"), 2)
+        self.write("new.py", "".join(f"z{k} = {k}\n" for k in range(40)))
+        self.assertEqual(files.head_lines(self.repo, "new.py", True), 2)
+
     def test_noprefix_config_ignored(self):
         self.write("a.py", "x = 1\n")
         self.commit()
@@ -164,13 +251,33 @@ class GateTest(RepoCase):
         self.assertIn("gate --run-tests", (hooks / "pre-push").read_text())
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertIn("exit 0", (hooks / "pre-commit.local").read_text())
+        (hooks / "pre-commit").write_text("#!/bin/sh\nexit 3\n")
+        self.assertEqual(self.gate("--install-hooks")[0], 1)
+        self.assertIn("exit 0", (hooks / "pre-commit.local").read_text())
+        self.assertIn("exit 3", (hooks / "pre-commit").read_text())
 
     def test_install_hooks_reaches_nested_repos(self):
-        nested = self.repo / "sub"
-        nested.mkdir()
+        nested = self.repo / "sub" / "deep"
+        nested.mkdir(parents=True)
         subprocess.run(["git", "-C", str(nested), "init", "-q"], check=True)
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertIn("gate --staged", (nested / ".git" / "hooks" / "pre-commit").read_text())
+
+    def test_install_hooks_reaches_ignored_nested_repos(self):
+        child = self.repo / "child"
+        child.mkdir()
+        subprocess.run(["git", "-C", str(child), "init", "-q"], check=True)
+        self.write(".gitignore", "child/\n")
+        self.assertEqual(self.gate("--install-hooks")[0], 0)
+        self.assertIn("gate --staged", (child / ".git" / "hooks" / "pre-commit").read_text())
+
+    def test_install_hooks_skips_broken_nested_git(self):
+        broken = self.repo / "broken"
+        broken.mkdir()
+        (broken / ".git").write_text(f"gitdir: {broken / 'missing'}\n")
+        self.assertEqual(self.gate("--install-hooks")[0], 0)
+        self.assertIn("gate --staged", (self.repo / ".git" / "hooks" / "pre-commit").read_text())
+        self.assertFalse((broken / "missing").exists())
 
     def test_commit_msg_blocks_agent_attribution_and_public_email(self):
         self.git("config", "user.email", IDENTITY["email"])
@@ -208,9 +315,11 @@ class GateTest(RepoCase):
 
     def test_tests_past_edit_budget_fail(self):
         self.write(".agents/guard.toml", 'test_command = "python -c \\"import time; time.sleep(5)\\""\ntest_timeout = 1\n')
-        errors, _ = tools.run_tests(self.repo, load(self.repo), 0.5)
+        with contextlib.redirect_stdout(io.StringIO()):
+            errors, _ = tools.run_tests(self.repo, load(self.repo), 0.5)
+            later = tools.run_tests(self.repo, load(self.repo))[0][0]
         self.assertIn("ran past the test budget", errors[0])
-        self.assertIn("ran past the test budget", tools.run_tests(self.repo, load(self.repo))[0][0])
+        self.assertIn("ran past the test budget", later)
 
     def test_plugins(self):
         self.write(".agents/guard.toml", 'plugins = ["stale_binary", "no_such_plugin"]\n[stale_binary]\n"bin/app" = ["src/*.c"]\n')
@@ -236,6 +345,19 @@ class GateTest(RepoCase):
         self.assertIn("site 0", out)
         self.assertNotIn(f"pid {os.getpid()} ", out)
 
+    def test_local_plugin_ignores_repo_modules(self):
+        self.write(".agents/guard.toml", 'plugins = ["tools/local.py"]\n')
+        self.write("tools/local.py", "def check(root, cfg):\n    return ['plugin ran'], []\n")
+        self.write("json.py", "raise SystemExit('hijacked')\n")
+        out = self.gate("--changed")[1]
+        self.assertIn("plugin ran", out)
+        self.assertNotIn("hijacked", out)
+
+    def test_repo_bin_only_for_node_tools(self):
+        with mock.patch("shutil.which", side_effect=lambda name, path=None: f"{path or 'sys'}/{name}"):
+            self.assertEqual(tools.executable(self.repo, "eslint"), f"{self.repo / 'node_modules' / '.bin'}/eslint")
+            self.assertEqual(tools.executable(self.repo, "ruff"), "sys/ruff")
+
     def test_crashing_plugin_fails_gate(self):
         self.write(".agents/guard.toml", 'plugins = ["tools/boom.py"]\n')
         self.write("tools/boom.py", "def check(root, cfg):\n    raise RuntimeError('boom')\n")
@@ -252,6 +374,12 @@ class GateTest(RepoCase):
         self.write("tools/local.py", "def check(root, cfg):\n    return [f'local saw {root.name}'], []\n")
         self.write("proj/.agents/guard.toml", 'max_file_lines = 900\n')
         self.assertEqual(load(self.repo / "proj")["plugins"], [str(self.repo / "tools" / "local.py")])
+
+    def test_uncovered_extension_warns(self):
+        self.write("a.rb", "puts 1 # hi\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 0)
+        self.assertIn("no comment scanner for .rb", out)
 
     def test_plugin_outside_config_folder_fails(self):
         self.write(".agents/guard.toml", 'plugins = ["../shared/check.py"]\n')

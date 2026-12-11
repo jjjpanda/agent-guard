@@ -2,13 +2,13 @@
   "agent-guard": {
     "PreToolUse": [
       {
-        "matcher": "^(edit_file|replace_file_content|write_file|write_to_file|run_command|read_file|view_file|list_dir|grep_search|find_by_name|read_url_content)$",
+        "matcher": "^(edit_file|replace_file_content|write_file|write_to_file|run_command|read_file|view_file|list_dir|grep_search|find_by_name|notebook_edit|edit_notebook|read_notebook|execute_notebook)$",
         "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py antigravity", "timeout": 15}]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "^(edit_file|replace_file_content|write_file|write_to_file)$",
+        "matcher": "^(edit_file|replace_file_content|write_file|write_to_file|notebook_edit|edit_notebook)$",
         "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py antigravity", "timeout": 15}]
       }
     ],
