@@ -37,6 +37,11 @@ def detail(args: list[str]) -> str:
     return draft_hint(command and f"{command} --detail", "\nFor detail")
 
 
+def reshaped(result: dict) -> str:
+    fixed = result.get("fixed")
+    return f"\nstrata reshaped it to pass; use or adapt:\n{fixed}" if isinstance(fixed, str) and fixed.strip() else ""
+
+
 def score(reply: str, args: list[str], cwd) -> dict:
     try:
         out = subprocess.run(args, input=reply, capture_output=True,
@@ -56,4 +61,4 @@ def check(reply: str, command: str, cwd) -> tuple[Decision, dict]:
     limits = limits if isinstance(limits, dict) else {}
     if result.get("passed", True):
         return Decision(), limits
-    return Decision("deny", f"{SUBSTRATE}\n{result.get('report', '')}{detail(args)}"), limits
+    return Decision("deny", f"{SUBSTRATE}\n{result.get('report', '')}{reshaped(result)}{detail(args)}"), limits

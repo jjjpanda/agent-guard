@@ -11,6 +11,7 @@ RULES = {
     "reply_words": "Use at most {} words.",
     "hard_words": "Keep rare words of 3+ syllables under {:.0%} of all words.",
     "sentence_words": "Keep each sentence to {} words or fewer.",
+    "breath_words": "Pause within {} words, as if read aloud. Commas, new lines and bullets are pauses.",
     "line_ideas": "Put at most {} clauses on one line. Split with new lines or bullets.",
     "idea_words": "Use at most {} words per clause on average. Cut filler.",
     "gap": "Keep each word within {} words of the word it modifies.",
