@@ -64,8 +64,9 @@ def run(args: list[str], text: str = "") -> str | None:
 
 
 def on_path(name: str, root: Path) -> str | None:
-    folders = (f for f in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(f))
-    found = (shutil.which(os.path.join(f, name)) for f in folders)
+    folders = [f for f in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(f)]
+    exts = [*os.environ.get("PATHEXT", ".EXE").split(os.pathsep), ""] if os.name == "nt" else [""]
+    found = (shutil.which(os.path.join(f, name + e)) for f in folders for e in exts)
     return next((f for f in found if f and not under(os.path.realpath(f), os.path.realpath(root))), None)
 
 
