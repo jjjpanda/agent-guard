@@ -1,4 +1,4 @@
-from .config import GUARD_ROOT, enabled, for_path
+from .config import GUARD_ROOT, enabled, for_path, trusted_repo
 from . import prose
 from .state import load
 
@@ -45,6 +45,9 @@ def self_prompt() -> str:
 
 
 SELF = self_prompt()
+LEAK_CLAUSE = "; personal data never enters git tracking"
+UNTRUSTED = ("agent-guard: {root} is not in trusted_repos, so verification that runs repository code asks first. "
+             "Before you edit, ask the user whether to add it to trusted_repos in ~/.agents/guard.toml.")
 
 
 def rules(limits: dict) -> str:
@@ -65,4 +68,7 @@ def prompt(cwd: str) -> str:
 
 
 def session_prompt(cwd: str) -> str:
-    return SELF if enabled(for_path(cwd or "."), "self") else ""
+    cfg = for_path(cwd or ".")
+    text = SELF if enabled(cfg, "leak") else SELF.replace(LEAK_CLAUSE, "")
+    note = UNTRUSTED.format(root=cfg["root"].as_posix()) if cfg["root"] and not trusted_repo(cfg) else ""
+    return "\n".join(t for t in (text if enabled(cfg, "self") else "", note) if t)

@@ -7,6 +7,9 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from functools import cache
+from pathlib import Path
+
+from .core.config import under
 
 CODE = {
     ".py", ".pyi", ".pyw", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".ino", ".cu", ".cuh", ".m", ".mm",
@@ -15,6 +18,8 @@ CODE = {
     ".html", ".htm", ".xhtml", ".xml", ".xsd", ".xsl", ".xslt", ".svg", ".vue", ".svelte",
     ".sh", ".bash", ".zsh", ".ksh", ".ps1", ".psm1", ".psd1", ".yaml", ".yml", ".toml", ".cmake", "cmakelists.txt",
 }
+PYTHON = {".py", ".pyi", ".pyw"}
+LEXERS = {"cmakelists.txt": "cmake", ".mts": "typescript", ".cts": "typescript", ".psd1": "powershell", ".svelte": "html"}
 MARKUP = {".html", ".htm", ".xhtml", ".xml", ".xsd", ".xsl", ".xslt", ".svg", ".vue", ".svelte"}
 NO_COMMENT_SYNTAX = {".md", ".markdown", ".txt", ".json", ".jsonl", ".csv", ".tsv", ".lock", ".log", ".rst", ".canvas"}
 PRAGMA = re.compile(
@@ -58,22 +63,36 @@ def run(args: list[str], text: str = "") -> str | None:
     return out.stdout if out.returncode == 0 else None
 
 
+def on_path(name: str, root: Path) -> str | None:
+    folders = [f for f in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(f)]
+    exts = [*os.environ.get("PATHEXT", ".EXE").split(os.pathsep), ""] if os.name == "nt" else [""]
+    found = (shutil.which(os.path.join(f, name + e)) for f in folders for e in exts)
+    return next((f for f in found if f and not under(os.path.realpath(f), os.path.realpath(root))), None)
+
+
 @cache
 def lexer(ext: str) -> str | None:
-    exe = shutil.which("pygmentize")
+    if ext in LEXERS:
+        return LEXERS[ext]
+    exe = on_path("pygmentize", Path.cwd())
     name = run([exe, "-N", f"x{ext}" if ext.startswith(".") else ext]) if exe else None
     return name.strip() if name and name.strip() != "text" else None
 
 
 def tokens(path: str, text: str) -> list[tuple[str, int, str]] | None:
-    name, exe = lexer(kind(path)), shutil.which("pygmentize")
+    name, exe = lexer(kind(path)), on_path("pygmentize", Path.cwd())
     raw = run([exe, "-f", "raw", "-l", name, "-O", "stripnl=False,ensurenl=False,inencoding=utf-8,outencoding=utf-8"], text) if name and exe else None
-    if raw is None:
+    if raw is None or (text and not raw):
         return None
     found, offset = [], 0
     for line in raw.splitlines():
         token, _, value = line.partition("\t")
-        value = ast.literal_eval(value)
+        try:
+            value = ast.literal_eval(value)
+        except (ValueError, SyntaxError):
+            return None
+        if not token.startswith("Token.") or not isinstance(value, str):
+            return None
         found.append((token, offset, value))
         offset += len(value)
     return found
@@ -93,18 +112,28 @@ def is_pragma(comment: Comment, path: str) -> bool:
     )
 
 
-def commented(token: str) -> bool:
-    return (token.startswith("Token.Comment") and not token.startswith(SKIPPED)) or token == "Token.Literal.String.Doc"
+def docstrings(text: str) -> list[Comment]:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and ast.get_docstring(node) is not None:
+            value = node.body[0].value
+            found.append(Comment(value.lineno, value.end_lineno, ast.get_source_segment(text, value)))
+    return found
 
 
-def comments(path: str, text: str) -> list[Comment] | None:
-    flat = text.replace("\r\n", "\n")
-    found = tokens(path, flat)
-    if found is None:
-        return None
+def commented(token: str, python: bool) -> bool:
+    return (token.startswith("Token.Comment") and not token.startswith(SKIPPED)) or (not python and token == "Token.Literal.String.Doc")
+
+
+def comment_spans(path: str, flat: str, found: list) -> list[Comment]:
+    python = kind(path) in PYTHON
     runs = []
     for token, at, value in found:
-        if not commented(token):
+        if not commented(token, python):
             continue
         if runs and runs[-1][1] == at and flat[at - 1] != "\n":
             runs[-1] = (runs[-1][0], at + len(value))
@@ -112,20 +141,30 @@ def comments(path: str, text: str) -> list[Comment] | None:
             runs.append((at, at + len(value)))
     spans = (flat[a:b].rstrip("\n") for a, b in runs)
     found = [Comment(line_of(flat, a), line_of(flat, a + len(t) - 1), t) for (a, _), t in zip(runs, spans) if t.strip()]
+    if python:
+        found += docstrings(flat)
+        found.sort(key=lambda c: c.start)
     return [c for c in found if not is_pragma(c, path)]
 
 
-def without_strings(path: str, text: str) -> str | None:
+def comments(path: str, text: str) -> list[Comment] | None:
     flat = text.replace("\r\n", "\n")
     found = tokens(path, flat)
-    if found is None:
-        return None
+    return comment_spans(path, flat, found) if found is not None else None
+
+
+def without_strings(path: str, text: str) -> str | None:
+    found = tokens(path, text.replace("\r\n", "\n"))
+    return masked_code(path, found) if found is not None else None
+
+
+def masked_code(path: str, found: list) -> str:
     masked = ("Token.Literal.String",) + (("Token.Text",) if kind(path) in MARKUP else ())
     return "".join(re.sub(r"[^\n]", " ", v) if t.startswith(masked) else v for t, _, v in found)
 
 
 def functions(path: str, text: str) -> list[dict] | None:
-    exe = shutil.which("lizard")
+    exe = on_path("lizard", Path.cwd())
     if not exe:
         return None
     with tempfile.TemporaryDirectory() as folder:

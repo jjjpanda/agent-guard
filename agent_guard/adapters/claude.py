@@ -54,6 +54,14 @@ def context(event_name: str, cwd: str, session_id: str = "") -> dict:
     return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}} if text else {}
 
 
+def succeeded(payload: dict) -> bool:
+    result = payload.get("tool_response")
+    if not isinstance(result, dict):
+        return not payload.get("error")
+    return not (payload.get("error") or result.get("is_error") or result.get("interrupted")
+                or result.get("exit_code") or result.get("exitCode"))
+
+
 def handle(payload: dict) -> dict:
     event_name = payload["hook_event_name"]
     event = to_event(payload)
@@ -62,7 +70,7 @@ def handle(payload: dict) -> dict:
         if decision.action == "force_ask" and payload.get("permission_mode", "default") != "default":
             decision = Decision("deny", f"{MANUAL_ONLY} {decision.reason}", decision.warnings)
         return pre_output(decision)
-    if event_name == "PostToolUse":
+    if event_name == "PostToolUse" and (event.tool == "bash" or succeeded(payload)):
         loop.record_edit(event)
         return {}
     if event_name in ("UserPromptSubmit", "SessionStart"):

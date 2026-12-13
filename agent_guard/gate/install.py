@@ -37,11 +37,16 @@ def ensure_global() -> str:
 
 def body(name: str, flag: str) -> str:
     python, entry = Path(sys.executable).as_posix(), (GUARD_ROOT / "guard.py").as_posix()
+    gate = f'"{python}" -I -S "{entry}" gate'
     return (
         "#!/bin/sh\n"
+        'ROOT="$(git rev-parse --show-toplevel)" || exit $?\n'
         f'LOCAL="$(dirname "$0")/{name}.local"\n'
-        'if [ -f "$LOCAL" ]; then "$LOCAL" "$@" || exit $?; fi\n'
-        f'exec "{python}" -I -S "{entry}" gate {flag} --repo "$(git rev-parse --show-toplevel)"\n'
+        'if [ -f "$LOCAL" ]; then\n'
+        f'  {gate} --check-trust --repo "$ROOT" || exit $?\n'
+        '  "$LOCAL" "$@" || exit $?\n'
+        'fi\n'
+        f'exec {gate} {flag} --git-hook --repo "$ROOT"\n'
     )
 
 
@@ -102,6 +107,11 @@ def pending(root: Path) -> list[str]:
     found = [str(hooks / name) for repo in repos if (hooks := hooks_dir(repo)) is not None
              for name, flag in HOOKS.items() if not current(hooks / name, body(name, flag))]
     return found + ([] if global_set() else ["global commit-msg hook in ~/.gitconfig"])
+
+
+def installed(cwd: str) -> bool:
+    root = toplevel(Path(cwd or "."))
+    return root is not None and not pending(root)
 
 
 def check_hooks(root: Path) -> int:

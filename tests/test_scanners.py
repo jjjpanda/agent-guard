@@ -20,6 +20,15 @@ class CommentTest(unittest.TestCase):
         text = "#!/usr/bin/env python\n# -*- coding: utf-8 -*-\nimport os  # noqa: F401\n# pragma: no cover\n"
         self.assertEqual(found("a.py", text), [])
 
+    def test_python_statement_context(self):
+        text = "async def f():\n    'docs'\n    return (\n        \"\"\"value\"\"\"\n    )\n"
+        self.assertEqual(found("a.py", text), [(2, "'docs'")])
+
+    def test_explicit_lexer_mappings(self):
+        for path, comment in (("CMakeLists.txt", "# note"), ("a.mts", "// note"), ("a.cts", "// note"),
+                              ("a.psd1", "# note"), ("a.svelte", "<!-- note -->")):
+            self.assertEqual(found(path, comment + "\n"), [(1, comment)], path)
+
     def test_brace_languages(self):
         self.assertEqual(found("a.cpp", "int a; // one\n/* two\n three */ int b;\n"), [(1, "// one"), (2, "/* two\n three */")])
         self.assertEqual(found("k.cu", '__global__ void k() { const char* s = "// no"; } // yes\n'), [(1, "// yes")])

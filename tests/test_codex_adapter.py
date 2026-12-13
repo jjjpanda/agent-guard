@@ -22,7 +22,7 @@ class AdapterTest(RepoCase):
         self.write("../.agents/guard.toml", 'allow = ["git status *"]\n')
         patch = "*** Begin Patch\n*** Update File: a.py\n@@\n-x = 1\n+x = 2\n*** End Patch"
         cases = {
-            ("Bash", "git status"): "allow",
+            ("Bash", "git status"): None,
             ("Bash", "ls"): None,
             ("Bash", "python x.py"): "deny",
             ("apply_patch", patch): None,
@@ -39,6 +39,16 @@ class AdapterTest(RepoCase):
         out = codex.handle({"hook_event_name": "Stop", "session_id": "x1", "cwd": str(self.repo), "stop_hook_active": False})
         self.assertEqual(out["decision"], "block")
 
+    def test_allowed_shell_output_is_neutral_and_post_records_writes(self):
+        self.write("../.agents/guard.toml", 'allow = ["touch *"]\n')
+        payload = {"hook_event_name": "PreToolUse", "session_id": "x1", "cwd": str(self.repo),
+                   "tool_name": "Bash", "tool_input": {"command": "touch app.py"}}
+        out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "codex"], input=json.dumps(payload).encode(),
+                             capture_output=True, check=True)
+        self.assertEqual(out.stdout, b"")
+        codex.handle(payload | {"hook_event_name": "PostToolUse"})
+        self.assertEqual(codex.handle(payload | {"hook_event_name": "Stop"})["decision"], "block")
+
     def test_crash_denies(self):
         payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": 1}}
         out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "codex"], input=json.dumps(payload).encode(),
@@ -48,4 +58,5 @@ class AdapterTest(RepoCase):
     def test_sample_wiring(self):
         hooks = json.loads(SAMPLE.read_text(encoding="utf-8"))["hooks"]
         self.assertEqual(set(hooks), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
+        self.assertRegex("Bash", hooks["PostToolUse"][0]["matcher"])
         self.assertTrue(all(h["hooks"][0]["command"].endswith("guard.py codex") for spec in hooks.values() for h in spec))

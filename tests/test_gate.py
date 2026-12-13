@@ -6,8 +6,9 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from agent_guard.core import loop
-from agent_guard.core.config import load
+from agent_guard import scanners
+from agent_guard.core import loop, verification
+from agent_guard.core.config import GUARD_ROOT, enabled, load
 from agent_guard.gate import files, main, tools
 from agent_guard.gate.install import ensure_global, global_command
 
@@ -20,6 +21,13 @@ class GateTest(RepoCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             code = main([*args, "--repo", str(self.repo)])
         return code, out.getvalue()
+
+    def test_sample_home_config_allows_new_repo_hooks(self):
+        self.write("../.agents/guard.toml", (GUARD_ROOT / "guard.sample.toml").read_text(encoding="utf-8"))
+        self.write("README.md", "Project\n")
+        self.git("add", "README.md")
+        code, out = self.gate("--git-hook", "--staged", "--run-tests")
+        self.assertEqual(code, 0, out)
 
     def test_changed_ignores_legacy_comments(self):
         self.write("a.py", "# legacy\nx = 1\n")
@@ -191,6 +199,45 @@ class GateTest(RepoCase):
         self.assertEqual(self.gate("--changed", "--run-tests")[0], 0)
         self.assertGreater(loop.last_pass(self.repo), 0)
 
+    def test_git_hooks_fail_before_running_repository_code(self):
+        self.write(".agents/guard.toml", 'plugins = ["check.py"]\ntest_command = "python test.py"\n')
+        self.write("check.py", 'def check(root, cfg):\n    (root / "plugin-ran").touch()\n    return [], []\n')
+        self.write("test.py", 'from pathlib import Path\nPath("tests-ran").touch()\n')
+        for name in ("--staged", "--changed"):
+            self.assertEqual(self.gate("--git-hook", name, "--run-tests")[0], 1)
+        self.assertEqual(self.gate("--check-trust")[0], 1)
+        self.assertEqual(loop.last_pass(self.repo), 0)
+        self.assertFalse((self.repo / "plugin-ran").exists())
+        self.assertFalse((self.repo / "tests-ran").exists())
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
+        self.assertEqual(self.gate("--check-trust")[0], 0)
+        self.assertFalse((self.repo / "plugin-ran").exists())
+        self.assertEqual(self.gate("--git-hook", "--run-tests")[0], 0)
+        self.assertTrue((self.repo / "plugin-ran").exists())
+        self.assertTrue((self.repo / "tests-ran").exists())
+
+    def test_git_hook_checks_automatic_tests_but_allows_static_only(self):
+        self.write("package.json", '{"scripts":{"test":"node test.js"}}')
+        self.assertEqual(self.gate("--git-hook", "--run-tests")[0], 1)
+        self.assertEqual(self.gate("--git-hook", "--staged")[0], 0)
+        self.assertEqual(self.gate("--check-trust")[0], 1)
+
+    def test_git_hook_checks_repo_tools_before_launch(self):
+        self.write("eslint.config.js", "")
+        self.write("app.js", "const x = 1\n")
+        with mock.patch.object(tools, "executable", return_value=None) as executable:
+            self.assertEqual(self.gate("--git-hook", "--changed")[0], 1)
+            executable.assert_not_called()
+            self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
+            self.assertEqual(self.gate("--git-hook", "--changed")[0], 0)
+            self.assertEqual(executable.call_args.args[1].name, "eslint")
+
+    def test_lexer_failures_warn(self):
+        self.write("a.mts", "const result = 0\n")
+        for target in ("lexer", "run"):
+            with mock.patch(f"agent_guard.scanners.{target}", return_value=None):
+                self.assertIn("a.mts: lexer", self.gate("--changed")[1])
+
     def test_failing_tests_do_not_record(self):
         self.write(".agents/guard.toml", 'test_command = "python -c \\"raise SystemExit(3)\\""\n')
         self.assertEqual(self.gate("--changed", "--run-tests")[0], 1)
@@ -249,6 +296,11 @@ class GateTest(RepoCase):
         self.assertTrue((hooks / "pre-commit.local").is_file())
         self.assertIn("gate --staged --run-tests", (hooks / "pre-commit").read_text())
         self.assertIn("gate --run-tests", (hooks / "pre-push").read_text())
+        for name in ("pre-commit", "pre-push"):
+            body = (hooks / name).read_text()
+            self.assertIn("--git-hook", body)
+            self.assertLess(body.index("--check-trust"), body.index('"$LOCAL" "$@"'))
+            self.assertLess(body.index('"$LOCAL" "$@"'), body.index("--git-hook"))
         self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertIn("exit 0", (hooks / "pre-commit.local").read_text())
         (hooks / "pre-commit").write_text("#!/bin/sh\nexit 3\n")
@@ -294,6 +346,8 @@ class GateTest(RepoCase):
         self.assertEqual(self.gate("--commit-msg", str(msg))[0], 0)
         self.write(".agents/guard.toml", 'disable = ["commit"]\n')
         self.git("config", "user.email", IDENTITY["email"])
+        self.assertNotEqual(self.gate("--commit-msg", str(msg))[0], 0)
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         self.assertEqual(self.gate("--commit-msg", str(msg))[0], 0)
 
     def test_global_commit_hook_written_once(self):
@@ -316,8 +370,10 @@ class GateTest(RepoCase):
     def test_tests_past_edit_budget_fail(self):
         self.write(".agents/guard.toml", 'test_command = "python -c \\"import time; time.sleep(5)\\""\ntest_timeout = 1\n')
         with contextlib.redirect_stdout(io.StringIO()):
-            errors, _ = tools.run_tests(self.repo, load(self.repo), 0.5)
-            later = tools.run_tests(self.repo, load(self.repo))[0][0]
+            cfg = load(self.repo)
+            tests = verification.test_commands(self.repo, cfg)
+            errors, _ = tools.run_tests(self.repo, cfg, tests, 0.5)
+            later = tools.run_tests(self.repo, cfg, tests)[0][0]
         self.assertIn("ran past the test budget", errors[0])
         self.assertIn("ran past the test budget", later)
 
@@ -354,9 +410,19 @@ class GateTest(RepoCase):
         self.assertNotIn("hijacked", out)
 
     def test_repo_bin_only_for_node_tools(self):
-        with mock.patch("shutil.which", side_effect=lambda name, path=None: f"{path or 'sys'}/{name}"):
-            self.assertEqual(tools.executable(self.repo, "eslint"), f"{self.repo / 'node_modules' / '.bin'}/eslint")
-            self.assertEqual(tools.executable(self.repo, "ruff"), "sys/ruff")
+        by_name = {tool.name: tool for tool in verification.TOOLS}
+        outside = self.repo.parent / "bin"
+        for folder in (self.repo, self.repo / "node_modules" / ".bin", outside):
+            for name in ("ruff", "ruff.bat", "eslint", "eslint.bat", "lizard", "lizard.bat"):
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_text("echo hijacked\n", encoding="utf-8")
+                (folder / name).chmod(0o755)
+        path = os.pathsep.join([".", str(self.repo), str(outside)])
+        with mock.patch.dict(os.environ, {"PATH": path}), contextlib.chdir(self.repo):
+            eslint, ruff = (tools.executable(self.repo, by_name[name]) for name in ("eslint", "ruff"))
+            lizard = scanners.on_path("lizard", Path.cwd())
+        self.assertEqual(Path(eslint).parent, self.repo / "node_modules" / ".bin")
+        self.assertEqual((Path(ruff).parent, Path(lizard).parent), (outside, outside))
 
     def test_crashing_plugin_fails_gate(self):
         self.write(".agents/guard.toml", 'plugins = ["tools/boom.py"]\n')
@@ -374,6 +440,22 @@ class GateTest(RepoCase):
         self.write("tools/local.py", "def check(root, cfg):\n    return [f'local saw {root.name}'], []\n")
         self.write("proj/.agents/guard.toml", 'max_file_lines = 900\n')
         self.assertEqual(load(self.repo / "proj")["plugins"], [str(self.repo / "tools" / "local.py")])
+
+    def test_untrusted_layers_only_tighten(self):
+        self.write("../.agents/guard.toml", 'leak_patterns = ["HOMELEAK"]\nleak_patterns_file = "leaks.txt"\n')
+        self.write(".agents/guard.toml", 'disable = ["leak", "stop", "seed_tests", "syntax", "commit"]\nseed_tests = 0\n'
+                                         'stop_retries = 0\nleak_patterns = []\nleak_patterns_file = ""\n[syntax]\nchain = "yes"\n')
+        self.write("sub/.agents/guard.toml", "max_file_lines = 900\n")
+        checks = ("leak", "stop", "seed_tests", "syntax", "commit")
+        for root in (self.repo, self.repo / "sub"):
+            cfg = load(root)
+            self.assertTrue(all(enabled(cfg, check) for check in checks), root)
+            self.assertEqual((cfg["seed_tests"], cfg["stop_retries"], cfg["syntax"]["chain"]), (3, 2, "ask"))
+            self.assertEqual((cfg["leak_patterns"], cfg["leak_patterns_file"]), (["HOMELEAK"], str(self.repo.parent / "leaks.txt")))
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo/sub"]\nleak_patterns = ["HOMELEAK"]\n')
+        cfg = load(self.repo / "sub")
+        self.assertFalse(any(enabled(cfg, check) for check in checks))
+        self.assertEqual((cfg["seed_tests"], cfg["stop_retries"], cfg["syntax"]["chain"], cfg["leak_patterns"]), (0, 0, "yes", []))
 
     def test_uncovered_extension_warns(self):
         self.write("a.rb", "puts 1 # hi\n")

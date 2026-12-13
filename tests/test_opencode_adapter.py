@@ -1,6 +1,8 @@
 import json
+import shutil
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -86,8 +88,10 @@ class AdapterTest(RepoCase):
         self.assertEqual(self.call("pre", "read", {"path": "secret/k.txt"})["decision"], "deny")
         self.assertEqual(self.call("pre", "glob", {"path": ".", "pattern": "*.txt"})["decision"], "ask")
         self.assertEqual(self.call("pre", "grep", {"path": ".", "include": "*.txt"})["decision"], "ask")
-        event = opencode.to_event({"tool": "shell", "cwd": "/w", "args": {"command": "ls", "workdir": "/w/sub"}})
-        self.assertEqual(event.cwd, "/w/sub")
+        folder = str(self.repo / "sub")
+        event = opencode.to_event({"tool": "shell", "cwd": str(self.repo), "args": {"command": "ls", "workdir": folder}})
+        self.assertEqual(event.cwd, folder)
+        self.assertEqual(self.call("pre", "shell", {"workdir": "secret", "command": "cat k.txt"})["decision"], "deny")
         event = opencode.to_event({"event": "stop", "retry": True, "reply": "done"})
         self.assertEqual((event.stop_retry, event.reply), (True, "done"))
 
@@ -98,6 +102,7 @@ class AdapterTest(RepoCase):
 
     def test_post_records_edit_and_patch(self):
         self.write(".agents/guard.toml", 'disable = ["prose"]\nstop_retries = 1\n')
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         self.write("a.py", "x = 1\n")
         self.call("post", "edit", {"path": str(self.repo / "a.py"), "oldString": "x = 1", "newString": "x = 2"})
         self.assertTrue(self.call("stop")["block"])
@@ -139,3 +144,25 @@ class AdapterTest(RepoCase):
                        'ctx.tool.hook("execute.after"', 'ctx.session.hook("context"',
                        'ctx.session.hook("experimental.idle"', "ctx.session.synthetic"):
             self.assertIn(needle, text)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_scopes_permissions_to_the_evaluated_action(self):
+        source = SAMPLE.read_text(encoding="utf-8")
+        source = source.replace('import { Plugin } from "@opencode/plugin"', 'const Plugin = { define: x => x }')
+        source = source.replace("export default Plugin.define", "const plugin = Plugin.define")
+        source = source.replace('"/path/to/agent-guard/guard.py"', json.dumps(str(ENTRY)))
+        source = source.replace('["python",', "[" + json.dumps(sys.executable) + ",")
+        self.write(".agents/guard.toml", 'allow = ["git status *"]\n')
+        script = source + """
+const hooks = {}
+const hook = (name, fn) => { hooks[name] = fn }
+await plugin.setup({ tool: { hook }, permission: { hook }, session: { hook }, location: { directory: process.cwd() } })
+await hooks["execute.before"]({ id: "1", tool: "shell", input: { command: "git status" } })
+for (const action of ["external_directory", "shell"]) {
+  const event = { source: { type: "tool", id: "1" }, action, effect: "ask" }
+  hooks.evaluate(event)
+  console.log(event.effect)
+}
+"""
+        run = subprocess.run(["node", "--input-type=module"], input=script, cwd=self.repo, capture_output=True, text=True, check=True)
+        self.assertEqual(run.stdout.splitlines(), ["ask", "allow"])

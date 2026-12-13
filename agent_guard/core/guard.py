@@ -1,18 +1,10 @@
 import os
 import re
-import subprocess
 
 from . import allow, seed, shell, syntax
 from .config import GLOB, enabled, for_path, matches, repo_root, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
-
-
-def ignored(path: str, root) -> bool:
-    try:
-        return subprocess.run(["git", "-C", str(root), "check-ignore", "-q", path], capture_output=True, timeout=5).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
 
 
 def check_file(event: Event) -> Decision:
@@ -67,24 +59,13 @@ def sealed_reach(command: str, cwd: str) -> str:
     return ""
 
 
-def shortcut(cfg: dict, event: Event) -> bool:
-    if enabled(cfg, "syntax") and syntax.refused(event.command, event.cwd, cfg["syntax"], event.session_id):
-        return False
-    return allow.approved(event.command, event.session_id, event.cwd)
-
-
 def permit(decision: Decision, event: Event) -> Decision:
     if decision.action == "deny":
         return decision
     cfg = for_path(resolve(".", event.cwd))
     allow_on = enabled(cfg, "allow")
-    if decision.action == "pass" and allow_on and shortcut(cfg, event):
-        return Decision("allow", decision.reason, decision.warnings)
-    if enabled(cfg, "syntax"):
-        found = syntax.decide(event.command, event.cwd, cfg["syntax"], allow_on, event.session_id) or decision
-    else:
-        reason = "" if decision.action != "pass" else allow.runner_reason(event.command, event.cwd)
-        found = Decision("ask", reason, decision.warnings) if reason else decision
+    table = cfg["syntax"] if enabled(cfg, "syntax") else None
+    found = syntax.decide(event.command, event.cwd, table, allow_on, event.session_id) or decision
     if found.action == "deny":
         return Decision("deny", found.reason, decision.warnings)
     if decision.action != "pass":
@@ -97,11 +78,8 @@ def permit(decision: Decision, event: Event) -> Decision:
 
 
 def check_shell(command: str, cwd: str) -> list[Decision]:
-    command = shell.expanded(command)
-    found = shell.check(command, cwd)
-    for words, here in allow.located(command, cwd):
-        found += shell.check(shell.joined(words), here)
-    return found
+    commands = dict.fromkeys((text, base) for text, here in allow.write_commands(command, cwd) for base in (here, cwd))
+    return [d for text, here in commands for d in shell.check_segment(text, here)]
 
 
 def denied(command: str, cwd: str) -> list[Decision]:

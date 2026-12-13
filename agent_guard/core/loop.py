@@ -1,29 +1,50 @@
+import subprocess
 import time
 from pathlib import Path
 
+from ..gate.files import toplevel
+from . import allow, shell
 from .allow import verify_command
 from .config import enabled, for_path, resolve
 from .event import Decision, Event
-from .guard import ignored
 from .prose import check, limits_file
 from .state import load, pass_file, save, session_file, update, write
 
 
+def ignored(path: str, root) -> bool:
+    try:
+        return subprocess.run(["git", "-C", str(root), "check-ignore", "-q", path], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def edited_paths(event: Event):
+    if event.tool in ("edit", "write"):
+        yield resolve(event.path, event.cwd)
+    elif event.tool == "bash":
+        commands = allow.write_commands(event.command, event.cwd)
+        for stage, base in dict.fromkeys(commands):
+            yield from shell.write_set(stage, base, after=True)
+
+
 def record_edit(event: Event) -> None:
-    if event.tool not in ("edit", "write"):
-        return
-    path = resolve(event.path, event.cwd)
-    cfg = for_path(path)
-    root = cfg["root"]
-    if root is None or not enabled(cfg, "stop") or ignored(path, root):
-        return
-    at, key = time.time(), str(root)
+    marked = set()
+    for path in set(edited_paths(event)):
+        cfg = for_path(path)
+        root = cfg["root"] and toplevel(cfg["root"])
+        if root and root not in marked and enabled(cfg, "stop") and not ignored(path, root):
+            record_repo(event.session_id, str(root))
+            marked.add(root)
+
+
+def record_repo(session_id: str, key: str) -> None:
+    at = time.time()
 
     def mark(edits: dict) -> dict:
         first = span(edits.get(key, 0))[0]
         return {**edits, key: [first if first > last_pass(key) else at, at]}
 
-    update(session_file(event.session_id, "edits"), {}, mark)
+    update(session_file(session_id, "edits"), {}, mark)
 
 
 def span(value) -> list[float]:

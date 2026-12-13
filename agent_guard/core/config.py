@@ -19,6 +19,7 @@ DEFAULTS = {
     "firewall": [],
     "ask": [],
     "allow": [],
+    "trusted_repos": [],
     "deny": [],
     "leak_patterns": [],
     "leak_patterns_file": "",
@@ -43,7 +44,8 @@ DEFAULTS = {
 }
 LISTS = ("protected", "firewall", "ask", "deny", "allow")
 LOCKED = ("protected", "firewall", "ask", "deny")
-USER_ONLY_SYNTAX = ("runner",)
+USER_ONLY_SYNTAX = ("runner", "gate", "strata")
+TRUST_TO_DISABLE = ("leak", "leak_email", "leak_home", "leak_user", "commit", "stop", "tests", "seed_tests", "syntax")
 SYNTAX_RANK = {"yes": 0, "ask": 1, "no": 2}
 OUTSIDE = "outside:"
 PLACEMENT = "{path}: outside the folders .agents/guard.toml allows for this file type (placement)"
@@ -98,11 +100,11 @@ def merge(cfg: dict, data: dict, base: Path) -> None:
     data["inherited"] = [key for key in LOCKED if cfg[key]]
 
 
-def merge_syntax(current: dict, incoming: dict, trusted: bool) -> dict:
+def merge_syntax(current: dict, incoming: dict, tighten_only) -> dict:
     out = dict(current)
     for key, raw in incoming.items():
         val = raw if raw in SYNTAX_RANK else "ask"
-        if trusted or key not in USER_ONLY_SYNTAX or SYNTAX_RANK[val] >= SYNTAX_RANK[out.get(key, "ask")]:
+        if key not in tighten_only or SYNTAX_RANK[val] >= SYNTAX_RANK[out.get(key, "ask")]:
             out[key] = val
     return out
 
@@ -116,28 +118,60 @@ def bases(root: Path | None) -> list[Path]:
     return [home, *reversed(chain)]
 
 
+def trusted_repo(cfg: dict) -> bool:
+    root, entries = cfg["root"], cfg["trusted_repos"]
+    if root is None or not isinstance(entries, list):
+        return False
+    paths = (Path(os.path.expanduser(p)) for p in entries if isinstance(p, str) and "\0" not in p)
+    return any(path.is_absolute() and same(path, root) for path in paths)
+
+
+def locked_on(cfg: dict, root: Path | None) -> list[str]:
+    if trusted_repo(dict(cfg, root=root)):
+        return []
+    return [key for key in TRUST_TO_DISABLE if not {key, "all"} & set(cfg["disable"])]
+
+
+def restrict(cfg: dict, data: dict, locks: list[str], trusted: bool) -> None:
+    data["inherited"] += locks
+    data.pop("prose_command", None)
+    data.pop("trusted_repos", None)
+    if trusted:
+        return
+    for key in ("seed_tests", "stop_retries"):
+        if key in data:
+            data[key] = max(data[key], cfg[key]) if isinstance(data[key], int) else cfg[key]
+    data["leak_patterns"] = cfg["leak_patterns"] + list(data.get("leak_patterns", []))
+    if cfg["leak_patterns_file"]:
+        data.pop("leak_patterns_file", None)
+
+
+def tighten_only(home: bool, trusted: bool) -> tuple:
+    return () if home else USER_ONLY_SYNTAX if trusted else tuple(DEFAULTS["syntax"])
+
+
 def load(root: Path | None) -> dict:
-    cfg = dict(DEFAULTS, root=root, repo_exec=False)
+    cfg, locks = dict(DEFAULTS), None
     for base in bases(root):
         if not (base / CONFIG).is_file():
             continue
-        trusted = same(base, Path.home())
+        home = same(base, Path.home())
         data = tomllib.loads((base / CONFIG).read_text(encoding="utf-8"))
         merge(cfg, data, base)
-        if not trusted:
-            data.pop("prose_command", None)
-            data.pop("repo_exec", None)
-            if data.get("test_command") or data.get("plugins"):
-                data["repo_exec"] = True
+        trusted = home or trusted_repo(dict(cfg, root=root))
+        if not home:
+            locks = locked_on(cfg, root) if locks is None else locks
+            restrict(cfg, data, locks, trusted)
         if data.get("placement"):
             data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
         if "plugins" in data:
             data["plugins"] = [local_plugin(base, p) if p.endswith(".py") else p for p in data["plugins"]]
         if "syntax" in data:
-            data["syntax"] = merge_syntax(cfg["syntax"], data["syntax"], trusted)
+            data["syntax"] = merge_syntax(cfg["syntax"], data["syntax"], tighten_only(home, trusted))
         if data.get("leak_patterns_file"):
             data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
         cfg.update(data)
+    cfg["root"] = root
     return cfg
 
 
