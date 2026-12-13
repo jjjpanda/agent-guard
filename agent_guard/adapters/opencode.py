@@ -4,6 +4,7 @@ import sys
 from ..core import brevity, guard, loop, patch
 from ..core.event import Decision, Event, strongest
 from ..gate.install import ensure_global
+from . import working_directory
 
 TOOLS = {"edit": "edit", "write": "write", "shell": "bash", "bash": "bash", "read": "read", "glob": "read", "grep": "read"}
 VERDICT = {"pass": "pass", "allow": "allow", "deny": "deny", "ask": "ask", "force_ask": "force_ask"}
@@ -20,7 +21,7 @@ def to_event(payload: dict) -> Event:
         path=data.get("filePath") or data.get("path") or "",
         command=data.get("command", ""),
         patterns=[pattern] if isinstance(pattern, str) else [],
-        cwd=data.get("workdir") or payload.get("cwd", ""),
+        cwd=working_directory(payload.get("cwd", ""), data.get("workdir")),
         session_id=payload.get("session", ""),
         stop_retry=bool(payload.get("retry")),
         reply=payload.get("reply") or "",
@@ -51,7 +52,7 @@ def handle(payload: dict) -> dict:
     if kind == "pre":
         found = [guard.decide(e) for e in events(payload)]
         return pre_output(found[0] if len(found) == 1 else strongest(found))
-    if kind == "post":
+    if kind == "post" and not payload.get("error"):
         for each in events(payload):
             loop.record_edit(each)
         return {}

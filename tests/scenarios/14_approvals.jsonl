@@ -4,7 +4,7 @@
 {"step":"pre","tool":"bash","command":"node -e \"1\"","expect":"ask"}
 {"step":"pre","tool":"bash","command":"timeout 60 python tools/check.py","expect":"ask"}
 {"step":"pre","tool":"bash","command":"git status","expect":"pass"}
-{"step":"pre","tool":"bash","command":"{verify}","expect":"pass"}
+{"step":"pre","tool":"bash","command":"{verify}","expect":"ask"}
 {"step":"fs","write":".agents/guard.toml","content":"ask = [\"git push *\"]\n"}
 {"step":"pre","tool":"bash","command":"{verify}","expect":"allow"}
 {"step":"pre","tool":"bash","command":"git push --force origin master","expect":"ask"}

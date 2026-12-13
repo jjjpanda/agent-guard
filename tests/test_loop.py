@@ -7,6 +7,7 @@ from unittest import mock
 
 from agent_guard.adapters import claude
 from agent_guard.core import config, loop, state
+from agent_guard.core.event import Event
 from agent_guard.gate import main
 
 from .helpers import RepoCase
@@ -27,6 +28,67 @@ class StopLoopTest(RepoCase):
 
     def test_clean_session_stops(self):
         self.assertEqual(self.stop(), {})
+
+    def test_successful_shell_mutations_dirty_the_affected_repos(self):
+        def post(command, code=0):
+            claude.handle({"hook_event_name": "PostToolUse", "tool_name": "Bash", "session_id": "s1",
+                           "cwd": str(self.repo), "tool_input": {"command": command}, "tool_response": {"exit_code": code}})
+        post("git status")
+        post(loop.verify_command("s1"))
+        post("ls > /dev/null")
+        post("sed -i 's/a/b/' app.py", 1)
+        self.assertEqual(self.stop(), {})
+        post("sed -i 's/a/b/' app.py")
+        self.assertEqual(self.stop()["decision"], "block")
+        child = self.repo / "child"
+        (child / ".git").mkdir(parents=True)
+        loop.record_pass(self.repo, time.time())
+        post("cd child && echo x > b.py")
+        self.assertEqual(loop.dirty("s1"), [str(child)])
+        post("echo x > a.py")
+        self.assertEqual(set(loop.dirty("s1")), {str(self.repo), str(child)})
+
+    def test_cross_repo_shell_edits(self):
+        child = self.repo / "child"
+        (child / ".git").mkdir(parents=True)
+        self.write("source.txt", "original")
+        self.write("child/out.txt", "changed")
+        self.write("child/other.txt", "changed")
+        self.write("edits.sed", "s/a/b/")
+        for command in ("cp source.txt child/out.txt", "cp source.txt child/", "cp -t child source.txt",
+                        "Copy-Item -LiteralPath source.txt -Destination child/out.txt",
+                        "cp source.txt child/out.txt 2>/dev/null", "bash -c 'cp source.txt child/out.txt'",
+                        "cp source.txt child/out.txt 2>&1", "bash -c 'cp source.txt child/out.txt 2>&1'",
+                        "rsync -rt source.txt child/", "rsync -rtv source.txt child/",
+                        'bash -c "cd child && touch a.py"', 'bash -c "cd child && echo x >> out.txt"',
+                        'bash -c "cd child 2>&1 && touch a.py"', 'bash -c "echo x>>child/out.txt"',
+                        'bash -c "echo x <> child/out.txt"', 'bash -c "echo x >>child/out.txt"',
+                        "sed -i s/a/b/ child/out.txt", "sed -i -f edits.sed child/out.txt",
+                        "sed -i 's/a/b/' child/out.txt child/other.txt", "perl -pi -e 's/a/b/' child/out.txt"):
+            with self.subTest(command=command):
+                loop.record_edit(Event("bash", command=command, cwd=str(self.repo), session_id=command))
+                self.assertEqual(loop.dirty(command), [str(child)])
+        for command in ("mv source.txt child/out.txt", "Move-Item source.txt child/out.txt",
+                        "cp source.txt child/out.txt > log.txt", "sed -i s/a/b/ source.txt child/out.txt"):
+            with self.subTest(command=command):
+                loop.record_edit(Event("bash", command=command, cwd=str(self.repo), session_id=command))
+                self.assertEqual(set(loop.dirty(command)), {str(self.repo), str(child)})
+
+    def test_descriptor_redirects_are_not_paths(self):
+        for command in ("cp a b 2>&1", "cp a b 2>&-", "bash -c 'cp a b > /dev/null 2>&1'"):
+            event = Event("bash", command=command, cwd=str(self.repo))
+            self.assertEqual(set(loop.edited_paths(event)), {str(self.repo / "b")}, command)
+
+    def test_nested_cd_stays_in_its_shell(self):
+        command = 'env bash -c "cd child && touch a.py" && touch b.py'
+        event = Event("bash", command=command, cwd=str(self.repo))
+        self.assertEqual(set(loop.edited_paths(event)), {str(self.repo / "child/a.py"), str(self.repo / "b.py")})
+
+    def test_copy_to_ignored_destination_is_clean(self):
+        self.write(".gitignore", "build/\n")
+        self.write("build/out.txt", "copied")
+        loop.record_edit(Event("bash", command="cp source.txt build/out.txt", cwd=str(self.repo), session_id="s1"))
+        self.assertEqual(loop.dirty("s1"), [])
 
     def test_edit_blocks_until_pass(self):
         self.post("a.py")

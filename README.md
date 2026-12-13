@@ -63,11 +63,11 @@ def load(path: Path) -> list[dict]:
 
 - **Claude Code:** merge [hooks.sample.json](hooks.sample.json) into `~/.claude/settings.json`.
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
-- **Codex:** merge [hooks.codex.sample.json](hooks.codex.sample.json) into `~/.codex/hooks.json`. Codex cannot ask, so asks become denies.
+- **Codex:** merge [hooks.codex.sample.json](hooks.codex.sample.json) into `~/.codex/hooks.json`. Asks become denies. Allowed calls keep Codex's native approval behavior.
 - **opencode (v2):** copy [opencode.sample.js](opencode.sample.js) into `~/.config/opencode/plugins/` (uses `@opencode/plugin` / `Plugin.define`) and set its guard path.
   - In `~/.config/opencode/opencode.json`, set `permissions` rules for `edit` and `shell` to `ask` (e.g., `[{"action": "edit", "resource": "*", "effect": "ask"}, {"action": "shell", "resource": "*", "effect": "ask"}]`); the plugin then allows, asks or denies each call.
 - **Config:** copy [guard.sample.toml](guard.sample.toml) to `~/.agents/guard.toml`.
-  - A repo's `.agents/guard.toml` can override it, but cannot unseal paths or run scripts.
+  - Repo configuration can customize checks. It cannot grant trust, remove inherited path protections or override inherited ask and deny rules.
   - Keys and defaults live in `DEFAULTS` in `agent_guard/core/config.py`.
 - **Tools:** `uv tool install pygments lizard ruff`.
 - **Git hooks:** `python -I -S guard.py gate --install-hooks`.
@@ -75,10 +75,43 @@ def load(path: Path) -> list[dict]:
   - It blocks commits in every repo unless author and committer use a GitHub noreply email, and blocks agent attribution lines.
   - Opt a repo out with `disable = ["commit"]`.
 
+## Repository trust
+
+Repositories start untrusted. To authorize automatic verification, add exact repository roots to the top level of `~/.agents/guard.toml`.
+
+```toml
+trusted_repos = ["~/projects/example"]
+```
+
+Use absolute paths or `~/`. Paths resolve to their canonical location. Nested repositories and separate worktrees each need their own entry.
+Trust covers configured and discovered tests, local Python plugins and configured Node linters. These can execute arbitrary code from the checkout, including future changes.
+Explicit ask and deny rules still apply. A combined Stop gate asks if any repository needs approval.
+
+For a single verification, approve the gate in the harness or run `python -I -S guard.py gate --changed --run-tests` yourself.
+The installed pre-commit and pre-push hooks block when verification needs approval or a saved `.local` hook would run in an untrusted repository.
+After upgrading, refresh the sample harness hooks and rerun `python -I -S guard.py gate --install-hooks` to update existing Git hooks.
+
+## Repository configuration
+
+The home sample leaves test discovery enabled. Put project-specific settings in the repository's `.agents/guard.toml`. Use only the entries that apply to that project.
+
+```toml
+protected = ["docs/spec.md"]
+firewall = ["data/sealed"]
+test_command = "python -m pytest -q"
+placement = { ".md" = ["docs/**", "README.md"] }
+plugins = ["stale_binary", "scripts/project_check.py"]
+
+[stale_binary]
+"bin/app" = ["src/*.c"]
+```
+
+This example expects a built `bin/app` and an existing `scripts/project_check.py`. The Git hooks need repository trust to run the test command or Python plugin.
+
 ## Allowed commands
 
 - `allow`, `ask` and `deny` take patterns like `git status *`.
-- A command skips the prompt only if every part is allowed.
+- A command skips the guard prompt only if every part is allowed. Denials take precedence over confirmation requests.
 - Scripts prompt; unlisted commands go to the harness.
 - `[syntax]` sets `yes`, `ask` or `no` per kind of shell syntax.
 

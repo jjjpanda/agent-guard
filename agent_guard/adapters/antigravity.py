@@ -5,6 +5,7 @@ from pathlib import Path
 from ..core import brevity, guard, loop
 from ..core.event import Decision, Event
 from ..gate.install import ensure_global
+from . import working_directory
 
 TOOLS = {
     "edit_file": "edit", "replace_file_content": "edit",
@@ -53,7 +54,6 @@ def to_event(payload: dict) -> Event:
     name = tool_name(payload)
     data = (payload.get("toolCall") or {}).get("args") or {}
     tool = TOOLS.get(name, "tool" if name else "")
-    cwd = data.get("Cwd") or payload.get("cwd", "")
     path = next((data[k] for k in PATH_KEYS if data.get(k)), "")
     return Event(
         tool=tool,
@@ -61,7 +61,7 @@ def to_event(payload: dict) -> Event:
         path=path,
         command=data.get("CommandLine", ""),
         patterns=search_patterns(data),
-        cwd=cwd,
+        cwd=working_directory(payload.get("cwd", ""), data.get("Cwd")),
         session_id=payload.get("conversationId", ""),
         stop_retry=bool(payload.get("continuationActive")),
         reply=stop_reply(payload),

@@ -86,6 +86,15 @@ class AdapterTest(RepoCase):
         event = antigravity.to_event(self.pre("run_command", {"CommandLine": "ls", "Cwd": "D:\\other"}))
         self.assertEqual(event.cwd, "D:\\other")
 
+    def test_relative_command_cwd_uses_session_directory(self):
+        child = self.repo / "child"
+        (child / ".git").mkdir(parents=True)
+        self.write("child/.agents/guard.toml", 'firewall = ["secret"]\n')
+        args = {"Cwd": "child", "CommandLine": "cat secret"}
+        self.assertEqual(antigravity.handle(self.pre("run_command", args))["decision"], "deny")
+        antigravity.handle(self.post("run_command", args | {"CommandLine": "touch a.py"}))
+        self.assertEqual(loop.dirty("c1"), [str(child)])
+
     def test_read_tools(self):
         self.write(".agents/guard.toml", 'firewall = ["secret"]\n')
         for name, args in (("read_file", {"Path": "secret/a"}), ("view_file", {"AbsolutePath": "secret/a"}),
@@ -172,7 +181,7 @@ class WiringTest(unittest.TestCase):
             return "^(" + "|".join(name for name, kind in antigravity.TOOLS.items() if kind in kinds) + ")$"
 
         self.assertEqual(spec["PreToolUse"][0]["matcher"], matcher("edit", "write", "bash", "read"))
-        self.assertEqual(spec["PostToolUse"][0]["matcher"], matcher("edit", "write"))
+        self.assertEqual(spec["PostToolUse"][0]["matcher"], matcher("edit", "write", "bash"))
         self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "Stop", "PreInvocation"})
 
 

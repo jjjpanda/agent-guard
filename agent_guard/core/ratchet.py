@@ -1,8 +1,6 @@
 import re
 from pathlib import PurePosixPath
 
-from .. import scanners
-
 DEBUG = re.compile(
     r"\b(?:TODO|FIXME|HACK|XXX)\b|\bbreakpoint\s*\(|\bpdb\.set_trace\b|\bdebugger\s*;"
     r"|(?i:\bconsole\.debug\s*\()"
@@ -27,7 +25,7 @@ def picked(lines: set[int] | None, start: int, end: int | None = None) -> bool:
 def ratchet(rel: str, text: str, lines) -> list[str]:
     if lines is not None and not lines:
         return []
-    code = (scanners.without_strings(rel, text) or "").splitlines()
+    code = text.splitlines()
     return [f"{rel}:{k}: debug leftover or TODO marker" for k, line in enumerate(code, 1) if picked(lines, k) and DEBUG.search(line)]
 
 

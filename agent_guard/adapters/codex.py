@@ -15,6 +15,8 @@ def events(payload: dict) -> list[Event]:
 def pre(payload: dict) -> dict:
     found = [guard.decide(e) for e in events(payload)]
     decision = found[0] if len(found) == 1 else strongest(found)
+    if decision.action == "allow":
+        return claude.pre_output(Decision(warnings=decision.warnings))
     if decision.action in ("ask", "force_ask"):
         decision = Decision("deny", f"{CANNOT_ASK} {decision.reason}", decision.warnings)
     return claude.pre_output(decision)
@@ -24,7 +26,7 @@ def handle(payload: dict) -> dict:
     event_name = payload["hook_event_name"]
     if event_name == "PreToolUse":
         return pre(payload)
-    if event_name == "PostToolUse":
+    if event_name == "PostToolUse" and claude.succeeded(payload):
         for event in events(payload):
             loop.record_edit(event)
         return {}

@@ -19,6 +19,7 @@ DEFAULTS = {
     "firewall": [],
     "ask": [],
     "allow": [],
+    "trusted_repos": [],
     "deny": [],
     "leak_patterns": [],
     "leak_patterns_file": "",
@@ -43,7 +44,7 @@ DEFAULTS = {
 }
 LISTS = ("protected", "firewall", "ask", "deny", "allow")
 LOCKED = ("protected", "firewall", "ask", "deny")
-USER_ONLY_SYNTAX = ("runner",)
+USER_ONLY_SYNTAX = ("runner", "gate", "strata")
 SYNTAX_RANK = {"yes": 0, "ask": 1, "no": 2}
 OUTSIDE = "outside:"
 PLACEMENT = "{path}: outside the folders .agents/guard.toml allows for this file type (placement)"
@@ -116,8 +117,16 @@ def bases(root: Path | None) -> list[Path]:
     return [home, *reversed(chain)]
 
 
+def trusted_repo(cfg: dict) -> bool:
+    root, entries = cfg["root"], cfg["trusted_repos"]
+    if root is None or not isinstance(entries, list):
+        return False
+    paths = (Path(os.path.expanduser(p)) for p in entries if isinstance(p, str) and "\0" not in p)
+    return any(path.is_absolute() and same(path, root) for path in paths)
+
+
 def load(root: Path | None) -> dict:
-    cfg = dict(DEFAULTS, root=root, repo_exec=False)
+    cfg = dict(DEFAULTS)
     for base in bases(root):
         if not (base / CONFIG).is_file():
             continue
@@ -126,9 +135,7 @@ def load(root: Path | None) -> dict:
         merge(cfg, data, base)
         if not trusted:
             data.pop("prose_command", None)
-            data.pop("repo_exec", None)
-            if data.get("test_command") or data.get("plugins"):
-                data["repo_exec"] = True
+            data.pop("trusted_repos", None)
         if data.get("placement"):
             data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
         if "plugins" in data:
@@ -138,6 +145,7 @@ def load(root: Path | None) -> dict:
         if data.get("leak_patterns_file"):
             data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
         cfg.update(data)
+    cfg["root"] = root
     return cfg
 
 

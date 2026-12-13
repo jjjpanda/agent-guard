@@ -1,12 +1,25 @@
 import fnmatch
 import os
 import re
+import shlex
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
-from . import prose
-from .config import DEFAULTS, ENTRY, enabled, for_path, resolve, same
-from .shell import ASSIGNMENT, CHDIR, NULL_TARGETS, REDIRECT, expanded, lex_words, operands, split_outside, tokens
+from .config import ENTRY, enabled, for_path, resolve, same
+from .shell import (
+    ASSIGNMENT,
+    CHDIR,
+    NULL_TARGETS,
+    REDIRECT,
+    expanded,
+    lex_words,
+    operands,
+    segments,
+    split_outside,
+    tokens,
+    without_redirects,
+)
 
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
@@ -32,30 +45,6 @@ def verify_command(session_id: str) -> str:
     return f'{python} -I -S "{ENTRY}" gate --dirty "{session_id}" --changed --run-tests'
 
 
-def repo_exec_for_session(session_id: str, cwd: str) -> bool:
-    from pathlib import Path
-    from . import loop
-    from .config import load, repo_root
-
-    roots = [Path(r) for r in loop.dirty(session_id)] or [repo_root(resolve(".", cwd))]
-    return any(load(r)["repo_exec"] for r in roots if r is not None)
-
-
-def approved(command: str, session_id: str, cwd: str = "") -> bool:
-    text = command.strip()
-    if session_id and text == verify_command(session_id) and not repo_exec_for_session(session_id, cwd):
-        return True
-    draft = prose.check_command(prose.split(DEFAULTS["prose_command"]))
-    return bool(draft) and text in (draft, f"{draft} --detail")
-
-
-def word(token: str, base: str) -> str:
-    if token == "-" or token.startswith("-"):
-        return token
-    path = resolve(token, base)
-    return path.replace("\\", "/") if os.path.isfile(path) else token
-
-
 def strip_exe(path: str) -> str:
     return path[:-4] if path.lower().endswith(".exe") else path
 
@@ -66,12 +55,13 @@ def program(token: str, base: str) -> str:
     return strip_exe(os.path.basename(token).lower())
 
 
-def normalize(words: list[str], base: str) -> list[str]:
-    return [program(words[0], base)] + [word(t, base) for t in words[1:]] if words else []
-
-
-def normal(text: str, base: str) -> list[str]:
-    return normalize(tokens(text), base)
+def path_args(words: list[str], base: str) -> list[str]:
+    args = [words[0]]
+    for token in words[1:]:
+        if not token.startswith("-") and "/" in token.replace("\\", "/"):
+            token = resolve(token, base).replace("\\", "/")
+        args.append(token)
+    return args
 
 
 def folded(text: str, i: int, loose: bool) -> str:
@@ -118,26 +108,44 @@ def lexed(stage: str) -> list[list[str]]:
     return groups
 
 
-def heads(command: str):
+def invocations(command: str) -> Iterator[str | list[str]]:
     for stage in stages(command):
         for words in lexed(stage):
             yield from command_heads(words)
 
 
+def heads(command: str):
+    for item in invocations(command):
+        if isinstance(item, str):
+            yield from heads(item)
+        else:
+            yield item
+
+
 def located(command: str, cwd: str):
     here = cwd
-    for stage in stages(command):
-        for words in lexed(stage):
-            for head in command_heads(words):
-                yield from ((head, d) for d in dict.fromkeys((cwd, here)))
-                if names(head[0]) & CHDIR and (dirs := operands(head[1:])):
-                    here = resolve(dirs[-1], here)
+    for head in heads(command):
+        if cwd != here:
+            yield head, cwd
+        yield head, here
+        if names(head[0]) & CHDIR and (dirs := operands(head[1:])):
+            here = resolve(dirs[-1], here)
+
+
+def write_commands(command: str, cwd: str) -> Iterator[tuple[str, str]]:
+    for segment, here in segments(command, cwd):
+        yield segment, here
+        for item in invocations(without_redirects(segment)):
+            if isinstance(item, str):
+                yield from write_commands(item, here)
+            else:
+                yield shlex.join(item), here
 
 
 def shell_heads(args: list[str]):
     for i, arg in enumerate(args):
         if not arg.startswith("-"):
-            yield from heads(expanded(arg))
+            yield expanded(arg)
             yield from command_heads(args[i:])
 
 
@@ -181,9 +189,9 @@ def command_heads(words: list[str]):
         return
     for j in range(i + 1, len(words)):
         if words[j].startswith("-") and "=" in words[j]:
-            yield from heads(words[j].split("=", 1)[1])
+            yield words[j].split("=", 1)[1]
         elif not words[j].startswith("-"):
-            yield from heads(words[j])
+            yield words[j]
             yield from command_heads(words[j:])
 
 
@@ -195,15 +203,25 @@ def skips(rest: list[str]):
 
 
 def ask_fits(words: list[str], rule: list[str], cwd: str, anchored: bool = False) -> bool:
-    rest = [word(t, cwd) for t in words[1:]]
+    rest = words[1:]
     bare = not (anchored and "/" in words[0].replace("\\", "/"))
     firsts = names(words[0]) if rule and "/" not in rule[0] and bare else {program(words[0], cwd)}
     starts = [0] if anchored else list(skips(rest))
     return any(fits([first] + rest[j:], rule, not anchored) for first in firsts for j in starts)
 
 
-def matches_ask(words: list[str], rule: list[str], cwd: str, anchored: bool = False) -> bool:
-    return any(ask_fits(w, rule, cwd, anchored) for w in (words, [t.replace("\\", "") for t in words]))
+def matches_rule(words: list[str], pattern: str, base: str, cwd: str, anchored: bool) -> bool:
+    rule = tokens(pattern)
+    if not rule:
+        return False
+    rule[0] = program(rule[0], base)
+    if ask_fits(words, rule, cwd, anchored):
+        return True
+    if anchored:
+        return False
+    if ask_fits([t.replace("\\", "") for t in words], rule, cwd):
+        return True
+    return ask_fits(path_args(words, cwd), path_args(rule, base), cwd)
 
 
 def asking(command: str, cwd: str, key: str = "ask") -> dict | None:
@@ -229,7 +247,7 @@ def trusted(base, key: str, words: list[str]) -> bool:
 def ruled(words: list[str], cwd: str, key: str) -> bool:
     if (cfg := asking(" ".join(words), cwd, key)) is None:
         return False
-    return any(matches_ask(words, normal(p, str(base)), cwd, key == "allow") for base, p in cfg[key]
+    return any(matches_rule(words, p, str(base), cwd, key == "allow") for base, p in cfg[key]
                if trusted(base, key, words))
 
 

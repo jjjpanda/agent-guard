@@ -3,6 +3,7 @@ import { Plugin } from "@opencode/plugin"
 
 const GUARD = ["python", "-I", "-S", "/path/to/agent-guard/guard.py", "opencode"]
 const EFFECT = { allow: "allow", ask: "ask", force_ask: "ask", deny: "deny" }
+const ACTION = { bash: "shell", write: "edit", patch: "edit", apply_patch: "edit" }
 
 function guard(payload) {
   const run = spawnSync(GUARD[0], GUARD.slice(1), { input: JSON.stringify(payload), encoding: "utf-8" })
@@ -42,16 +43,16 @@ export default Plugin.define({
       const cwd = await sessionDir(ctx, event.sessionID)
       const out = guard({ event: "pre", tool: event.tool, args: event.input, session: event.sessionID, cwd })
       if (out.decision === "deny") throw new Error(out.reason)
-      calls.set(
-        event.id,
-        out.decision === "pass" ? undefined : { effect: EFFECT[out.decision] ?? "ask", message: out.reason },
-      )
+      const action = ACTION[event.tool] ?? event.tool
+      if (out.decision !== "pass") {
+        calls.set(event.id, { action, effect: EFFECT[out.decision] ?? "ask", message: out.reason })
+      }
     })
 
     await ctx.permission.hook("evaluate", (event) => {
       if (event.source?.type !== "tool") return
       const verdict = calls.get(event.source.id)
-      if (!verdict) return
+      if (!verdict || event.action !== verdict.action || event.effect === "deny") return
       event.effect = verdict.effect
       if (verdict.message) event.message = verdict.message
     })

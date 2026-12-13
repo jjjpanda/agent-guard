@@ -138,7 +138,7 @@ class WiringTest(unittest.TestCase):
         spec = json.loads(SAMPLE.read_text(encoding="utf-8"))["hooks"]
         self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
         self.assertEqual(set(spec["PreToolUse"][0]["matcher"].split("|")), set(claude.TOOLS))
-        edits = {name for name, kind in claude.TOOLS.items() if kind in ("edit", "write")}
+        edits = {name for name, kind in claude.TOOLS.items() if kind in ("edit", "write", "bash")}
         self.assertEqual(set(spec["PostToolUse"][0]["matcher"].split("|")), edits)
 
 
