@@ -26,9 +26,11 @@ def handle(payload: dict) -> dict:
     event_name = payload["hook_event_name"]
     if event_name == "PreToolUse":
         return pre(payload)
-    if event_name == "PostToolUse" and claude.succeeded(payload):
+    if event_name == "PostToolUse":
+        ok = claude.succeeded(payload)
         for event in events(payload):
-            loop.record_edit(event)
+            if ok or event.tool == "bash":
+                loop.record_edit(event)
         return {}
     return claude.handle(payload)
 

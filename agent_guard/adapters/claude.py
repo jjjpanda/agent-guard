@@ -70,7 +70,7 @@ def handle(payload: dict) -> dict:
         if decision.action == "force_ask" and payload.get("permission_mode", "default") != "default":
             decision = Decision("deny", f"{MANUAL_ONLY} {decision.reason}", decision.warnings)
         return pre_output(decision)
-    if event_name == "PostToolUse" and succeeded(payload):
+    if event_name == "PostToolUse" and (event.tool == "bash" or succeeded(payload)):
         loop.record_edit(event)
         return {}
     if event_name in ("UserPromptSubmit", "SessionStart"):

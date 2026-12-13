@@ -29,16 +29,15 @@ class StopLoopTest(RepoCase):
     def test_clean_session_stops(self):
         self.assertEqual(self.stop(), {})
 
-    def test_successful_shell_mutations_dirty_the_affected_repos(self):
+    def test_shell_mutations_dirty_the_affected_repos(self):
         def post(command, code=0):
             claude.handle({"hook_event_name": "PostToolUse", "tool_name": "Bash", "session_id": "s1",
                            "cwd": str(self.repo), "tool_input": {"command": command}, "tool_response": {"exit_code": code}})
         post("git status")
         post(loop.verify_command("s1"))
         post("ls > /dev/null")
-        post("sed -i 's/a/b/' app.py", 1)
         self.assertEqual(self.stop(), {})
-        post("sed -i 's/a/b/' app.py")
+        post("sed -i 's/a/b/' app.py && false", 1)
         self.assertEqual(self.stop()["decision"], "block")
         child = self.repo / "child"
         self.git("init", "-q", "child")

@@ -52,9 +52,10 @@ def handle(payload: dict) -> dict:
     if kind == "pre":
         found = [guard.decide(e) for e in events(payload)]
         return pre_output(found[0] if len(found) == 1 else strongest(found))
-    if kind == "post" and not payload.get("error"):
+    if kind == "post":
         for each in events(payload):
-            loop.record_edit(each)
+            if each.tool == "bash" or not payload.get("error"):
+                loop.record_edit(each)
         return {}
     if kind == "context":
         return context(payload)

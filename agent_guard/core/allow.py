@@ -58,8 +58,9 @@ def program(token: str, base: str) -> str:
 def path_args(words: list[str], base: str) -> list[str]:
     args = [words[0]]
     for token in words[1:]:
-        if not token.startswith("-") and "/" in token.replace("\\", "/"):
-            token = resolve(token, base).replace("\\", "/")
+        path = resolve(token, base)
+        if not token.startswith("-") and ("/" in token.replace("\\", "/") or os.path.isfile(path)):
+            token = path.replace("\\", "/")
         args.append(token)
     return args
 
