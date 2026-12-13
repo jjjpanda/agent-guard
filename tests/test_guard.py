@@ -23,6 +23,8 @@ class GuardTest(RepoCase):
     def test_first_test_file_force_asks(self):
         self.assertEqual(self.write_event("tests/test_a.py").action, "force_ask")
         self.write(".agents/guard.toml", 'disable = ["seed_tests"]\n')
+        self.assertEqual(self.write_event("tests/test_a.py").action, "force_ask")
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         self.assertEqual(self.write_event("tests/test_a.py").action, "pass")
 
     def test_pre_allows_comments_complexity_and_length(self):
@@ -279,7 +281,7 @@ class GuardTest(RepoCase):
         self.assertEqual(found, cases)
 
     def test_repo_config_loosens_except_scripts(self):
-        self.write("../.agents/guard.toml", 'allow = ["git status *"]\n'
+        self.write("../.agents/guard.toml", 'allow = ["git status *"]\ntrusted_repos = ["~/repo"]\n'
                                              'prose_command = "python ok.py"\nprose_strikes = 3\n'
                                              '[syntax]\nsudo = "no"\nfileout = "ask"\npipe = "yes"\nrunner = "ask"\n')
         self.write(".agents/guard.toml", 'allow = ["rm *", "python *", "bash *", "./run.sh *", "make *", "pytest *", "git *",'
@@ -305,6 +307,8 @@ class GuardTest(RepoCase):
         self.write("../.agents/guard.toml", 'firewall = ["*/sealed/*"]\nprotected = ["*/rules.md"]\n')
         self.write(".agents/guard.toml", 'disable = ["syntax", "firewall", "protected"]\n')
         cwd = str(self.repo)
+        self.assertEqual(decide(Event("bash", command="echo $(id)", cwd=cwd)).action, "ask")
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\nfirewall = ["*/sealed/*"]\nprotected = ["*/rules.md"]\n')
         self.assertEqual(decide(Event("bash", command="echo $(id)", cwd=cwd)).action, "pass")
         self.assertEqual(decide(Event("read", path="sealed/a.txt", cwd=cwd)).action, "deny")
         self.assertEqual(self.write_event("rules.md").action, "force_ask")

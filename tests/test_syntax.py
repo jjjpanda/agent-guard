@@ -86,7 +86,7 @@ class SyntaxTest(RepoCase):
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo/./"]\n')
         self.assertEqual(self.action(gate), "allow")
         self.assertEqual(self.action("python other.py"), "ask")
-        (self.repo / "child" / ".git").mkdir(parents=True)
+        self.git("init", "-q", "child")
         self.write("child/.agents/guard.toml", 'trusted_repos = ["~/repo/child"]\nroot = "~/repo"\n')
         for folder in (self.repo, self.repo / "child"):
             loop.record_edit(Event("write", path="app.py", cwd=str(folder), session_id="s1"))
@@ -155,12 +155,28 @@ class SyntaxTest(RepoCase):
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests"), "ask")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --check-hooks"), "allow")
         self.write("evil/.agents/guard.toml", 'test_command = "pytest -q"\n')
-        (self.repo / "evil" / ".git").mkdir()
+        self.git("init", "-q", "evil")
         self.write(".agents/guard.toml", "")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests --repo evil"), "ask")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests --repo . --repo evil"), "ask")
         self.write(".agents/guard.toml", 'test_command = "pytest -q"\n[syntax]\ngate = "no"\n')
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests"), "deny")
+
+    def test_stray_git_folder_cannot_split_off_untrusted_tests(self):
+        python = sys.executable.replace("\\", "/")
+        self.write("tests/test_x.py", "")
+        (self.repo / "sub" / ".git").mkdir(parents=True)
+        loop.record_edit(Event("write", path="sub/a.py", cwd=str(self.repo), session_id="s1"))
+        self.assertEqual(loop.dirty("s1"), [str(self.repo)])
+        self.assertEqual(self.action(loop.verify_command("s1")), "ask")
+        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --repo sub --changed --run-tests"), "ask")
+
+    def test_untrusted_repo_cannot_loosen_syntax(self):
+        self.write("../.agents/guard.toml", 'allow = ["git status *", "git log *"]\n')
+        self.write(".agents/guard.toml", '[syntax]\nchain = "yes"\n')
+        self.assertEqual(self.action("git status && git log"), "ask")
+        self.write("../.agents/guard.toml", 'allow = ["git status *", "git log *"]\ntrusted_repos = ["~/repo"]\n')
+        self.assertEqual(self.action("git status && git log"), "allow")
 
     def test_no_beats_other_asks(self):
         self.write("../.agents/guard.toml", 'allow = ["echo *"]\n')

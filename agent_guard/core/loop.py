@@ -2,6 +2,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from ..gate.files import toplevel
 from . import allow, shell
 from .allow import verify_command
 from .config import enabled, for_path, resolve
@@ -30,7 +31,7 @@ def record_edit(event: Event) -> None:
     marked = set()
     for path in set(edited_paths(event)):
         cfg = for_path(path)
-        root = cfg["root"]
+        root = cfg["root"] and toplevel(cfg["root"])
         if root and root not in marked and enabled(cfg, "stop") and not ignored(path, root):
             record_repo(event.session_id, str(root))
             marked.add(root)

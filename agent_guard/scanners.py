@@ -7,6 +7,9 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from functools import cache
+from pathlib import Path
+
+from .core.config import under
 
 CODE = {
     ".py", ".pyi", ".pyw", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".ino", ".cu", ".cuh", ".m", ".mm",
@@ -60,17 +63,23 @@ def run(args: list[str], text: str = "") -> str | None:
     return out.stdout if out.returncode == 0 else None
 
 
+def on_path(name: str, root: Path) -> str | None:
+    folders = (f for f in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(f))
+    found = (shutil.which(os.path.join(f, name)) for f in folders)
+    return next((f for f in found if f and not under(os.path.realpath(f), os.path.realpath(root))), None)
+
+
 @cache
 def lexer(ext: str) -> str | None:
     if ext in LEXERS:
         return LEXERS[ext]
-    exe = shutil.which("pygmentize")
+    exe = on_path("pygmentize", Path.cwd())
     name = run([exe, "-N", f"x{ext}" if ext.startswith(".") else ext]) if exe else None
     return name.strip() if name and name.strip() != "text" else None
 
 
 def tokens(path: str, text: str) -> list[tuple[str, int, str]] | None:
-    name, exe = lexer(kind(path)), shutil.which("pygmentize")
+    name, exe = lexer(kind(path)), on_path("pygmentize", Path.cwd())
     raw = run([exe, "-f", "raw", "-l", name, "-O", "stripnl=False,ensurenl=False,inencoding=utf-8,outencoding=utf-8"], text) if name and exe else None
     if raw is None or (text and not raw):
         return None
@@ -154,7 +163,7 @@ def masked_code(path: str, found: list) -> str:
 
 
 def functions(path: str, text: str) -> list[dict] | None:
-    exe = shutil.which("lizard")
+    exe = on_path("lizard", Path.cwd())
     if not exe:
         return None
     with tempfile.TemporaryDirectory() as folder:

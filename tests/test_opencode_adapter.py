@@ -102,6 +102,7 @@ class AdapterTest(RepoCase):
 
     def test_post_records_edit_and_patch(self):
         self.write(".agents/guard.toml", 'disable = ["prose"]\nstop_retries = 1\n')
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         self.write("a.py", "x = 1\n")
         self.call("post", "edit", {"path": str(self.repo / "a.py"), "oldString": "x = 1", "newString": "x = 2"})
         self.assertTrue(self.call("stop")["block"])

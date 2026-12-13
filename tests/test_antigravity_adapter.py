@@ -88,7 +88,7 @@ class AdapterTest(RepoCase):
 
     def test_relative_command_cwd_uses_session_directory(self):
         child = self.repo / "child"
-        (child / ".git").mkdir(parents=True)
+        self.git("init", "-q", "child")
         self.write("child/.agents/guard.toml", 'firewall = ["secret"]\n')
         args = {"Cwd": "child", "CommandLine": "cat secret"}
         self.assertEqual(antigravity.handle(self.pre("run_command", args))["decision"], "deny")
@@ -116,6 +116,7 @@ class AdapterTest(RepoCase):
         self.assertEqual(antigravity.handle(invocation), {})
 
     def test_self_first_then_warnings_only(self):
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         invocation = {"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo)}
         out = antigravity.handle(invocation | {"invocationNum": 0})
         self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], f"{brevity.SELF}\n{brevity.PROMPT}")

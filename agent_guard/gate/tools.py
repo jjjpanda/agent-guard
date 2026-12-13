@@ -9,6 +9,7 @@ import tomllib
 from pathlib import Path
 
 from ..core.verification import Tool
+from ..scanners import on_path
 
 PACING = (
     "Tests should not take longer than the edit. For heavy work (backtests, big data), own the feature: "
@@ -19,8 +20,8 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def executable(root: Path, tool: Tool) -> str | None:
-    local = shutil.which(tool.name, path=str(root / "node_modules" / ".bin")) if tool.node else None
-    return local or shutil.which(tool.name)
+    local = shutil.which(str(root / "node_modules" / ".bin" / tool.name)) if tool.node else None
+    return local or on_path(tool.name, root)
 
 
 def run_tools(root: Path, rels: list[str], tools: list[tuple[Tool, tuple]]) -> tuple[list[str], list[str]]:

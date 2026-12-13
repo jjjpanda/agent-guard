@@ -1,10 +1,10 @@
 import re
 import sys
-from pathlib import Path
 
+from ..gate.files import toplevel
 from ..gate.install import installed
 from . import allow, loop, verification
-from .config import ENTRY, STRATA, load, repo_root, resolve, same
+from .config import ENTRY, STRATA, load, resolve, same
 from .event import Decision
 from .shell import HEREDOC, masked
 
@@ -105,11 +105,11 @@ def gate_repo_exec(rest: list[str], cwd: str) -> bool:
     if "--check-hooks" in rest or "--install-hooks" in rest:
         return False
     if "--dirty" in rest and (i := rest.index("--dirty")) + 1 < len(rest):
-        roots = [Path(r) for r in loop.dirty(rest[i + 1])] or [repo_root(resolve(".", cwd))]
+        roots = [toplevel(r) for r in loop.dirty(rest[i + 1])] or [toplevel(resolve(".", cwd))]
     elif "--repo" in rest and (i := rest.index("--repo")) + 1 < len(rest):
-        roots = [repo_root(resolve(rest[i + 1], cwd))]
+        roots = [toplevel(resolve(rest[i + 1], cwd))]
     else:
-        roots = [repo_root(resolve(".", cwd))]
+        roots = [toplevel(resolve(".", cwd))]
     return any(r is None or verification.plan(load(r), "--run-tests" in rest) is None for r in roots)
 
 
@@ -159,14 +159,18 @@ def verdict(values: dict, approved: bool, runner: str = "") -> Decision | None:
 
 def decide(command: str, cwd: str, table: dict | None, allow_enabled: bool = True, session_id: str = "") -> Decision | None:
     values = {k: table.get(k, "ask") for k in kinds(command)} if table is not None else {}
-    parts = []
+    parts, owned = [], []
     for words, here in allow.located(command, cwd):
-        listed, checks = policy(words, here, own(words, here, session_id), table, allow_enabled)
+        kind = own(words, here, session_id)
+        listed, checks = policy(words, here, kind, table, allow_enabled)
         parts.append(listed)
+        owned.append(kind in ("gate", "strata"))
         values.update(checks)
     if table is None:
         if values:
             return verdict(values, False)
+        if allow_enabled and owned and all(owned):
+            return Decision("allow")
         return Decision("ask", message) if (message := allow.runner_reason(command, cwd)) else None
     approved = bool(parts) and all(parts)
     runner = "" if approved else allow.runner(command, cwd)

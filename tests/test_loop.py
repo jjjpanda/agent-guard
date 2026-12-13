@@ -41,7 +41,7 @@ class StopLoopTest(RepoCase):
         post("sed -i 's/a/b/' app.py")
         self.assertEqual(self.stop()["decision"], "block")
         child = self.repo / "child"
-        (child / ".git").mkdir(parents=True)
+        self.git("init", "-q", "child")
         loop.record_pass(self.repo, time.time())
         post("cd child && echo x > b.py")
         self.assertEqual(loop.dirty("s1"), [str(child)])
@@ -50,7 +50,7 @@ class StopLoopTest(RepoCase):
 
     def test_cross_repo_shell_edits(self):
         child = self.repo / "child"
-        (child / ".git").mkdir(parents=True)
+        self.git("init", "-q", "child")
         self.write("source.txt", "original")
         self.write("child/out.txt", "changed")
         self.write("child/other.txt", "changed")
@@ -144,8 +144,12 @@ class StopLoopTest(RepoCase):
 
     def test_stop_check_can_be_disabled(self):
         self.write(".agents/guard.toml", 'disable = ["stop"]\n')
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         self.post("a.py")
         self.assertEqual(self.stop(), {})
+        self.write("../.agents/guard.toml", "")
+        self.post("a.py")
+        self.assertNotEqual(self.stop(), {})
 
     def test_state_save_is_atomic(self):
         path = state.session_file("s1", "edits")

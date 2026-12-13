@@ -6,8 +6,9 @@ import sys
 from pathlib import Path
 from unittest import mock
 
+from agent_guard import scanners
 from agent_guard.core import loop, verification
-from agent_guard.core.config import GUARD_ROOT, load
+from agent_guard.core.config import GUARD_ROOT, enabled, load
 from agent_guard.gate import files, main, tools
 from agent_guard.gate.install import ensure_global, global_command
 
@@ -345,6 +346,8 @@ class GateTest(RepoCase):
         self.assertEqual(self.gate("--commit-msg", str(msg))[0], 0)
         self.write(".agents/guard.toml", 'disable = ["commit"]\n')
         self.git("config", "user.email", IDENTITY["email"])
+        self.assertNotEqual(self.gate("--commit-msg", str(msg))[0], 0)
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         self.assertEqual(self.gate("--commit-msg", str(msg))[0], 0)
 
     def test_global_commit_hook_written_once(self):
@@ -408,9 +411,18 @@ class GateTest(RepoCase):
 
     def test_repo_bin_only_for_node_tools(self):
         by_name = {tool.name: tool for tool in verification.TOOLS}
-        with mock.patch("shutil.which", side_effect=lambda name, path=None: f"{path or 'sys'}/{name}"):
-            self.assertEqual(tools.executable(self.repo, by_name["eslint"]), f"{self.repo / 'node_modules' / '.bin'}/eslint")
-            self.assertEqual(tools.executable(self.repo, by_name["ruff"]), "sys/ruff")
+        outside = self.repo.parent / "bin"
+        for folder in (self.repo, self.repo / "node_modules" / ".bin", outside):
+            for name in ("ruff", "ruff.bat", "eslint", "eslint.bat", "lizard", "lizard.bat"):
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_text("echo hijacked\n", encoding="utf-8")
+                (folder / name).chmod(0o755)
+        path = os.pathsep.join([".", str(self.repo), str(outside)])
+        with mock.patch.dict(os.environ, {"PATH": path}), contextlib.chdir(self.repo):
+            eslint, ruff = (tools.executable(self.repo, by_name[name]) for name in ("eslint", "ruff"))
+            lizard = scanners.on_path("lizard", Path.cwd())
+        self.assertEqual(Path(eslint).parent, self.repo / "node_modules" / ".bin")
+        self.assertEqual((Path(ruff).parent, Path(lizard).parent), (outside, outside))
 
     def test_crashing_plugin_fails_gate(self):
         self.write(".agents/guard.toml", 'plugins = ["tools/boom.py"]\n')
@@ -428,6 +440,22 @@ class GateTest(RepoCase):
         self.write("tools/local.py", "def check(root, cfg):\n    return [f'local saw {root.name}'], []\n")
         self.write("proj/.agents/guard.toml", 'max_file_lines = 900\n')
         self.assertEqual(load(self.repo / "proj")["plugins"], [str(self.repo / "tools" / "local.py")])
+
+    def test_untrusted_layers_only_tighten(self):
+        self.write("../.agents/guard.toml", 'leak_patterns = ["HOMELEAK"]\nleak_patterns_file = "leaks.txt"\n')
+        self.write(".agents/guard.toml", 'disable = ["leak", "stop", "seed_tests", "syntax", "commit"]\nseed_tests = 0\n'
+                                         'stop_retries = 0\nleak_patterns = []\nleak_patterns_file = ""\n[syntax]\nchain = "yes"\n')
+        self.write("sub/.agents/guard.toml", "max_file_lines = 900\n")
+        checks = ("leak", "stop", "seed_tests", "syntax", "commit")
+        for root in (self.repo, self.repo / "sub"):
+            cfg = load(root)
+            self.assertTrue(all(enabled(cfg, check) for check in checks), root)
+            self.assertEqual((cfg["seed_tests"], cfg["stop_retries"], cfg["syntax"]["chain"]), (3, 2, "ask"))
+            self.assertEqual((cfg["leak_patterns"], cfg["leak_patterns_file"]), (["HOMELEAK"], str(self.repo.parent / "leaks.txt")))
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo/sub"]\nleak_patterns = ["HOMELEAK"]\n')
+        cfg = load(self.repo / "sub")
+        self.assertFalse(any(enabled(cfg, check) for check in checks))
+        self.assertEqual((cfg["seed_tests"], cfg["stop_retries"], cfg["syntax"]["chain"], cfg["leak_patterns"]), (0, 0, "yes", []))
 
     def test_uncovered_extension_warns(self):
         self.write("a.rb", "puts 1 # hi\n")
