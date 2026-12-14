@@ -1,5 +1,5 @@
-from .config import GUARD_ROOT, enabled, for_path, trusted_repo
 from . import prose
+from .config import GUARD_ROOT, enabled, for_path, trusted_repo
 from .state import load
 
 PROMPT = (
@@ -17,6 +17,7 @@ RULES = {
     "gap": "Keep each word within {} words of the word it modifies.",
     "block_words": "Keep each paragraph or list to {} words.",
     "block_lines": "Keep each paragraph or list to {} lines. Separate them with blank lines.",
+    "peak_live": "Keep at most {} topics active at once. Finish one before starting another.",
 }
 MANTRAS = (
     "\nMantras that support these axioms (context only; do not translate):\n"

@@ -9,6 +9,13 @@ from .state import session_file
 
 SUBSTRATE = ("agent-guard: you are made of text; the user is a person with a body, limited time and limited attention. "
              "Rewrite the reply for that person.")
+NEXT_TURN = "agent-guard: your previous reply missed strata. Keep your next reply short and clear for a human reader."
+ESCALATE = ("agent-guard: your recent replies missed strata. "
+            "Before sending your next reply, write a draft and check it with strata until it passes.")
+
+
+def reword(reason: str, lead: str) -> str:
+    return reason.replace(SUBSTRATE, lead, 1)
 
 
 def split(command: str) -> list[str]:

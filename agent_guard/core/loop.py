@@ -7,7 +7,7 @@ from . import allow, shell
 from .allow import verify_command
 from .config import enabled, for_path, resolve
 from .event import Decision, Event
-from .prose import check, limits_file
+from .prose import ESCALATE, NEXT_TURN, check, limits_file, reword
 from .state import load, pass_file, save, session_file, update, write
 
 
@@ -78,7 +78,7 @@ def dirty(session_id: str) -> list[str]:
     return kept
 
 
-def stop(event: Event) -> Decision:
+def stop(event: Event, prose_block: bool = True) -> Decision:
     if not event.stop_retry:
         save(session_file(event.session_id, "prose"), False)
     blocks = session_file(event.session_id, "blocks")
@@ -90,10 +90,10 @@ def stop(event: Event) -> Decision:
         listed = ", ".join(Path(root).as_posix() for root in roots)
         return Decision("deny", f"agent-guard: edited repo(s) are not verified since the last edit: {listed}. "
                         f"Run `{verify_command(event.session_id)}` and fix every failure before you stop.")
-    return prose(event)
+    return prose(event, block=prose_block)
 
 
-def prose(event: Event) -> Decision:
+def prose(event: Event, block: bool = True) -> Decision:
     blocked = session_file(event.session_id, "prose")
     strikes_file = session_file(event.session_id, "prose_strikes")
     paroled = event.stop_retry and load(blocked, False)
@@ -107,9 +107,14 @@ def prose(event: Event) -> Decision:
     if decision.action != "deny" or paroled:
         save(strikes_file, max(0, strikes - (decision.action != "deny")))
         return Decision()
-    save(strikes_file, min(limit, strikes + 1))
-    if strikes + 1 < limit:
-        queue_warnings(event.session_id, [decision.reason])
+    next_strikes = min(limit, strikes + 1)
+    save(strikes_file, next_strikes)
+    if not block:
+        lead = ESCALATE if next_strikes >= limit else NEXT_TURN
+        queue_warnings(event.session_id, [reword(decision.reason, lead)])
+        return Decision()
+    if next_strikes < limit:
+        queue_warnings(event.session_id, [reword(decision.reason, NEXT_TURN)])
         return Decision()
     save(blocked, True)
     return decision

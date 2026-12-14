@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from agent_guard.adapters import antigravity
-from agent_guard.core import brevity, loop
+from agent_guard.core import brevity, loop, prose
 
 from .helpers import RepoCase
 
@@ -137,23 +137,36 @@ class AdapterTest(RepoCase):
         self.assertIn("at most 4 clauses on one line", antigravity.handle(first)["injectSteps"][0]["systemMessage"]["systemMessage"])
         self.assertEqual(antigravity.handle(first | {"invocationNum": 1}), {})
 
-    def test_prose_warns_then_blocks_on_repeats(self):
+    def test_prose_warns_next_turn_without_double_output(self):
         self.write("check.py", "import json, sys\ntext = sys.stdin.read()\n"
                                "print(json.dumps({'passed': 'good' in text, 'report': 'too dense'}))\n")
         self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 2\n')
         bad = self.write("bad.jsonl", json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "bad"}) + "\n")
         good = self.write("good.jsonl", json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "good"}) + "\n")
-        def stop(path, active=False):
+
+        def stop(path):
             return antigravity.handle({
-                    "hookEventName": "Stop", "conversationId": "c1", "cwd": str(self.repo),
-                    "transcriptPath": str(path), "continuationActive": active, "terminationReason": "NO_TOOL_CALL"})
+                "hookEventName": "Stop", "conversationId": "c1", "cwd": str(self.repo),
+                "transcriptPath": str(path), "terminationReason": "NO_TOOL_CALL"})
+
+        def pre_msg(num):
+            out = antigravity.handle({"hookEventName": "PreInvocation", "conversationId": "c1",
+                                      "cwd": str(self.repo), "invocationNum": num})
+            return out["injectSteps"][0]["systemMessage"]["systemMessage"] if out else ""
+
         self.assertEqual(stop(bad), {})
-        inv = antigravity.handle({"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo), "invocationNum": 0})
-        self.assertIn("too dense", inv["injectSteps"][0]["systemMessage"]["systemMessage"])
-        self.assertEqual(stop(bad)["decision"], "continue")
-        self.assertEqual(stop(bad, active=True), {})
+        first = pre_msg(0)
+        self.assertIn(prose.NEXT_TURN, first)
+        self.assertIn("too dense", first)
+        self.assertEqual(stop(bad), {})
+        second = pre_msg(1)
+        self.assertIn(prose.ESCALATE, second)
+        self.assertIn("too dense", second)
         self.assertEqual(stop(good), {})
-        self.assertEqual(stop(bad)["decision"], "continue")
+        self.assertEqual(pre_msg(2), "")
+        self.assertEqual(stop(good), {})
+        self.assertEqual(stop(bad), {})
+        self.assertIn(prose.NEXT_TURN, pre_msg(3))
 
     def test_stop_loop(self):
         self.assertEqual(self.stop(), {})

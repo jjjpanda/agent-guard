@@ -6,19 +6,24 @@
 {"step":"fs","write":".agents/guard.toml","content":""}
 {"step":"stop","retry":false,"reply":"good reply","expect":"pass"}
 {"step":"stop","retry":false,"reply":"bad reply","expect":"pass"}
-{"step":"stop","retry":false,"reply":"bad reply","expect":"block","mentions":"sentence 1 (9/6)"}
-{"step":"stop","retry":false,"reply":"bad reply","expect":"block","mentions":"draft.md --detail"}
+{"step":"stop","retry":false,"reply":"bad reply","harnesses":["claude"],"expect":"block","mentions":"sentence 1 (9/6)"}
+{"step":"stop","retry":false,"reply":"bad reply","harnesses":["antigravity"],"expect":"pass"}
+{"step":"stop","retry":false,"reply":"bad reply","harnesses":["claude"],"expect":"block","mentions":"draft.md --detail"}
+{"step":"stop","retry":false,"reply":"bad reply","harnesses":["antigravity"],"expect":"pass"}
 {"step":"stop","retry":true,"reply":"bad reply","expect":"pass"}
 {"step":"stop","retry":false,"reply":"good reply","expect":"pass"}
-{"step":"stop","retry":false,"reply":"bad reply","expect":"block"}
+{"step":"stop","retry":false,"reply":"bad reply","harnesses":["claude"],"expect":"block"}
+{"step":"stop","retry":false,"reply":"bad reply","harnesses":["antigravity"],"expect":"pass"}
 {"step":"fs","home_write":".agents/guard.toml","content":"prose_command = \"\\\"python\\\" check.py score -\"\n"}
-{"step":"stop","retry":false,"reply":"bad reply","expect":"block","mentions":"sentence 1 (9/6)"}
+{"step":"stop","retry":false,"reply":"bad reply","harnesses":["claude"],"expect":"block","mentions":"sentence 1 (9/6)"}
+{"step":"stop","retry":false,"reply":"bad reply","harnesses":["antigravity"],"expect":"pass"}
 {"step":"stop","retry":true,"reply":"bad reply","expect":"pass"}
 {"step":"stop","retry":false,"reply":"good reply","expect":"pass"}
 {"step":"stop","retry":false,"reply":"good reply","expect":"pass"}
 {"step":"fs","home_write":".agents/guard.toml","content":"prose_command = \"python check.py\"\n"}
 {"step":"stop","retry":false,"reply":"bad reply","expect":"pass"}
-{"step":"stop","retry":false,"reply":"bad reply","expect":"block","absent":"--detail"}
+{"step":"stop","retry":false,"reply":"bad reply","harnesses":["claude"],"expect":"block","absent":"--detail"}
+{"step":"stop","retry":false,"reply":"bad reply","harnesses":["antigravity"],"expect":"pass"}
 {"step":"stop","retry":true,"reply":"bad reply","expect":"pass"}
 {"step":"fs","home_write":".agents/guard.toml","content":"prose_command = \"missing-strata check\"\n"}
 {"step":"stop","retry":false,"reply":"bad reply","expect":"pass"}
@@ -30,5 +35,6 @@
 {"step":"post","tool":"edit","path":"app.py"}
 {"step":"stop","retry":false,"reply":"bad reply","expect":"block","lists":["."]}
 {"step":"stop","retry":true,"reply":"bad reply","expect":"block","lists":["."]}
-{"step":"stop","retry":true,"reply":"bad reply","expect":"block","mentions":"sentence 1 (9/6)"}
+{"step":"stop","retry":true,"reply":"bad reply","harnesses":["claude"],"expect":"block","mentions":"sentence 1 (9/6)"}
+{"step":"stop","retry":true,"reply":"bad reply","harnesses":["antigravity"],"expect":"pass"}
 {"step":"stop","retry":true,"reply":"bad reply","expect":"pass"}
