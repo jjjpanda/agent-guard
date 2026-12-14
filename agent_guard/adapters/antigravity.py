@@ -97,7 +97,7 @@ def handle(payload: dict) -> dict:
     if event_name == "PreToolUse":
         return pre_tool(event)
     if event_name == "PostToolUse":
-        if not payload.get("error"):
+        if event.tool == "bash" or not payload.get("error"):
             loop.record_edit(event)
         return {}
     if event_name == "Stop" and payload.get("terminationReason") in STOP_REASONS:

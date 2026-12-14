@@ -48,7 +48,7 @@ def file_checks(root: Path, changed: dict, cfg: dict, staged: bool) -> tuple[lis
         if files.binary(text):
             errors += checks.leaks(rel, text, None, regexes) if enabled(cfg, "leak") else []
             continue
-        errors += checks.run(rel, text, lines, cfg, regexes, files.head_lines(root, rel, staged) if lines else 0, warnings)
+        errors += checks.run(rel, text, lines, cfg, regexes, files.head_lines(root, rel, staged) if lines else 0, warnings, root)
         if lines is None or lines:
             warnings += unchecked(rel)
     return errors, list(dict.fromkeys(warnings))

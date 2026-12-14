@@ -231,7 +231,7 @@ def asking(command: str, cwd: str, key: str = "ask") -> dict | None:
 
 
 def git_config(words: list[str]) -> bool:
-    return "git" in names(words[0]) and any(w.startswith(GIT_CONFIG) for w in words[1:])
+    return "git" in names(words[0]) and any(w == "config" or w.startswith(GIT_CONFIG) for w in words[1:])
 
 
 def script(words: list[str]) -> bool:

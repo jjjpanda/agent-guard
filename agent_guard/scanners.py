@@ -71,16 +71,17 @@ def on_path(name: str, root: Path) -> str | None:
 
 
 @cache
-def lexer(ext: str) -> str | None:
+def lexer(ext: str, root: Path) -> str | None:
     if ext in LEXERS:
         return LEXERS[ext]
-    exe = on_path("pygmentize", Path.cwd())
+    exe = on_path("pygmentize", root)
     name = run([exe, "-N", f"x{ext}" if ext.startswith(".") else ext]) if exe else None
     return name.strip() if name and name.strip() != "text" else None
 
 
-def tokens(path: str, text: str) -> list[tuple[str, int, str]] | None:
-    name, exe = lexer(kind(path)), on_path("pygmentize", Path.cwd())
+def tokens(path: str, text: str, root: Path | None = None) -> list[tuple[str, int, str]] | None:
+    root = root or Path.cwd()
+    name, exe = lexer(kind(path), root), on_path("pygmentize", root)
     raw = run([exe, "-f", "raw", "-l", name, "-O", "stripnl=False,ensurenl=False,inencoding=utf-8,outencoding=utf-8"], text) if name and exe else None
     if raw is None or (text and not raw):
         return None
@@ -163,8 +164,8 @@ def masked_code(path: str, found: list) -> str:
     return "".join(re.sub(r"[^\n]", " ", v) if t.startswith(masked) else v for t, _, v in found)
 
 
-def functions(path: str, text: str) -> list[dict] | None:
-    exe = on_path("lizard", Path.cwd())
+def functions(path: str, text: str, root: Path | None = None) -> list[dict] | None:
+    exe = on_path("lizard", root or Path.cwd())
     if not exe:
         return None
     with tempfile.TemporaryDirectory() as folder:

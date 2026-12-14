@@ -20,10 +20,10 @@ def leaks(rel: str, text: str, lines, regexes) -> list[str]:
     return errors
 
 
-def scan(rel: str, text: str, lines, cfg: dict, warnings: list[str]) -> list[str]:
+def scan(rel: str, text: str, lines, cfg: dict, warnings: list[str], root) -> list[str]:
     if not (enabled(cfg, "comments") or enabled(cfg, "ratchet")) or lines == set():
         return []
-    tokens = scanners.tokens(rel, text)
+    tokens = scanners.tokens(rel, text, root)
     if tokens is None:
         warnings.append(f"{rel}: lexer unavailable or failed; comment and debug checks skipped")
         return []
@@ -33,12 +33,12 @@ def scan(rel: str, text: str, lines, cfg: dict, warnings: list[str]) -> list[str
     return errors
 
 
-def run(rel: str, text: str, lines, cfg: dict, regexes, before: int, warnings: list[str]) -> list[str]:
+def run(rel: str, text: str, lines, cfg: dict, regexes, before: int, warnings: list[str], root) -> list[str]:
     errors = []
     if scanners.scanner(rel):
-        errors += scan(rel, text, lines, cfg, warnings)
+        errors += scan(rel, text, lines, cfg, warnings, root)
         wanted = enabled(cfg, "length") or enabled(cfg, "complexity")
-        found = scanners.functions(rel, text) if wanted and (lines is None or lines) else None
+        found = scanners.functions(rel, text, root) if wanted and (lines is None or lines) else None
         if enabled(cfg, "length"):
             errors += length(rel, text, lines, cfg, before, found)
         if enabled(cfg, "complexity"):
