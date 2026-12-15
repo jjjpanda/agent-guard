@@ -63,7 +63,7 @@ def prompt(cwd: str) -> str:
     limits = load(prose.limits_file(cfg["root"]), {}) if enabled(cfg, "prose") else {}
     if not limits or not isinstance(limits, dict):
         return PROMPT
-    command = prose.check_command(prose.split(cfg["prose_command"]))
+    command = prose.check_command(prose.split(prose.configured(cfg)))
     tail = prose.draft_hint(command, "\n\nRun strata freely as needed; for a long reply")
     return f"{PROMPT}\n{SELF_CHECK}\n{rules(limits)}{tail}"
 

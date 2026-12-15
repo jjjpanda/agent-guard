@@ -14,8 +14,16 @@ ESCALATE = ("agent-guard: your recent replies missed strata. "
             "Before sending your next reply, write a draft and check it with strata until it passes.")
 
 
+UNSCORED = "agent-guard: your previous reply was not scored. Tell the user why:"
+
+
 def reword(reason: str, lead: str) -> str:
     return reason.replace(SUBSTRATE, lead, 1)
+
+
+def configured(cfg: dict) -> str:
+    command = cfg["prose_command"]
+    return command if cfg["prose_coref"] or not command else f"{command} --no-coref"
 
 
 def split(command: str) -> list[str]:
@@ -53,9 +61,14 @@ def score(reply: str, args: list[str], cwd) -> dict:
     try:
         out = subprocess.run(args, input=reply, capture_output=True,
                              text=True, encoding="utf-8", errors="replace", cwd=cwd, timeout=20)
-        result = json.loads(out.stdout)
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        return {"error": "strata took too long"}
+    except OSError:
         return {}
+    try:
+        result = json.loads(out.stdout)
+    except ValueError:
+        return {"error": out.stderr.strip()} if out.returncode and out.stderr.strip() else {}
     return result if isinstance(result, dict) else {}
 
 
@@ -64,6 +77,8 @@ def check(reply: str, command: str, cwd) -> tuple[Decision, dict]:
         return Decision(), {}
     args = split(command)
     result = score(reply, args, cwd)
+    if result.get("error"):
+        return Decision(warnings=[f"{UNSCORED} {result['error']}"]), {}
     limits = result.get("limits")
     limits = limits if isinstance(limits, dict) else {}
     if result.get("passed", True):

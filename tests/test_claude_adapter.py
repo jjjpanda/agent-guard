@@ -102,6 +102,21 @@ class AdapterTest(RepoCase):
                    "tool_input": {"file_path": "a.py", "content": "x = 1\n"}}
         self.assertEqual(claude.handle(payload), {})
 
+    def test_unscored_reply_warns_and_coref_can_be_off(self):
+        self.write("check.py", "import json, sys\nif '--no-coref' not in sys.argv:\n    sys.exit('strata: not ready')\n"
+                               "print(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
+        stop = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"}
+        prompt = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)}
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
+        self.assertEqual(claude.handle(stop), {})
+        self.assertIn("not scored. Tell the user why: strata: not ready",
+                      claude.handle(prompt)["hookSpecificOutput"]["additionalContext"])
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_coref = false\n')
+        self.assertEqual(claude.handle(stop), {})
+        text = claude.handle(prompt)["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("not scored", text)
+        self.assertIn("at most 4 clauses on one line", text)
+
     def test_limits_from_stop_reach_prompt(self):
         self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
         self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')

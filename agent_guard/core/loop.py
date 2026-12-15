@@ -7,7 +7,7 @@ from . import allow, shell
 from .allow import verify_command
 from .config import enabled, for_path, resolve
 from .event import Decision, Event
-from .prose import ESCALATE, NEXT_TURN, check, limits_file, reword
+from .prose import ESCALATE, NEXT_TURN, check, configured, limits_file, reword
 from .state import load, pass_file, save, session_file, update, write
 
 
@@ -99,10 +99,13 @@ def prose(event: Event, block: bool = True) -> Decision:
     paroled = event.stop_retry and load(blocked, False)
     save(blocked, False)
     cfg = for_path(event.cwd or ".")
-    command = cfg["prose_command"] if enabled(cfg, "prose") else ""
+    command = configured(cfg) if enabled(cfg, "prose") else ""
     decision, limits = check(event.reply, command, cfg["root"])
     if limits or not command:
         save(limits_file(cfg["root"]), limits)
+    if decision.warnings:
+        queue_warnings(event.session_id, decision.warnings)
+        return Decision()
     limit, strikes = max(1, cfg["prose_strikes"]), load(strikes_file, 0)
     if decision.action != "deny" or paroled:
         save(strikes_file, max(0, strikes - (decision.action != "deny")))
