@@ -1,4 +1,4 @@
-{"layout":"single","description":"Stop pipes the reply to global prose_command; warns non-blocking on 1st miss, blocks at the strike limit, scores the retry, and each pass earns back one strike"}
+{"layout":"single","description":"Stop pipes the reply to global prose_command; warns non-blocking on 1st miss, blocks at the strike limit, scores the retry, each pass earns back one strike, and an unscored reply changes nothing"}
 {"step":"fs","write":"check.py","content":"import json, sys\ntext = sys.stdin.read()\nprint('[1]' if 'list' in text else json.dumps({'passed': 'bad' not in text, 'report': 'sentence 1 (9/6)'}))\n"}
 {"step":"fs","home_write":".agents/guard.toml","content":"prose_command = \"python check.py score - --ask\"\n"}
 {"step":"fs","write":".agents/guard.toml","content":"disable = [\"prose\"]\n"}
@@ -29,6 +29,9 @@
 {"step":"stop","retry":false,"reply":"bad reply","expect":"pass"}
 {"step":"fs","home_write":".agents/guard.toml","content":"prose_command = \"python check.py score - --ask\"\n"}
 {"step":"stop","retry":false,"reply":"list reply","expect":"pass"}
+{"step":"stop","retry":false,"reply":"bad reply","harnesses":["claude"],"expect":"block"}
+{"step":"stop","retry":false,"reply":"good reply","expect":"pass"}
+{"step":"stop","retry":false,"reply":"good reply","expect":"pass"}
 {"step":"stop","retry":false,"reply":"bad reply","expect":"pass"}
 {"step":"pre","tool":"edit","path":"app.py","edits":[{"old":"x = 1","new":"x = 2"}],"expect":"pass"}
 {"step":"fs","write":"app.py","content":"x = 2\n"}

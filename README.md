@@ -124,10 +124,12 @@ Uses the [strata](https://github.com/jjjpanda/strata) submodule:
 git submodule update --init strata
 cd strata && uv sync
 uv venv .venv-coref --python 3.11
-uv pip install --python .venv-coref fastcoref
+uv pip install --python .venv-coref fastcoref "transformers<5"
 uv run strata coref --idle 1
 ```
 
+The last step downloads the `fastcoref` model (about 340 MB). Run it once during setup, before the first reply is scored.
+
 The Stop hook scores each reply and blocks after repeated misses.
 `fastcoref` links pronouns to nouns. Set `prose_coref = false` in `guard.toml` to score without it.
-If strata fails, the reply goes unscored and the next prompt says why.
+If an installed strata fails, the reply goes unscored and the next prompt says why.

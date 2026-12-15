@@ -109,8 +109,10 @@ class AdapterTest(RepoCase):
         prompt = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)}
         self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
         self.assertEqual(claude.handle(stop), {})
-        self.assertIn("not scored. Tell the user why: strata: not ready",
-                      claude.handle(prompt)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(claude.handle(stop), {})
+        text = claude.handle(prompt)["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(text.count("not scored. Tell the user why: strata: not ready"), 1)
+        self.assertEqual(claude.handle(stop), {})
         self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_coref = false\n')
         self.assertEqual(claude.handle(stop), {})
         text = claude.handle(prompt)["hookSpecificOutput"]["additionalContext"]

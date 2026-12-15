@@ -68,8 +68,8 @@ def score(reply: str, args: list[str], cwd) -> dict:
     try:
         result = json.loads(out.stdout)
     except ValueError:
-        return {"error": out.stderr.strip()} if out.returncode and out.stderr.strip() else {}
-    return result if isinstance(result, dict) else {}
+        result = None
+    return result if isinstance(result, dict) else {"error": out.stderr.strip() or "strata gave no valid result"}
 
 
 def check(reply: str, command: str, cwd) -> tuple[Decision, dict]:
