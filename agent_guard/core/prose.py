@@ -75,11 +75,7 @@ def score(reply: str, args: list[str], cwd) -> dict:
     return result if isinstance(result, dict) else {"error": out.stderr.strip() or "strata gave no valid result"}
 
 
-def check(reply: str, command: str, cwd) -> tuple[Decision, dict | None]:
-    if not command or not reply.strip():
-        return Decision(), None
-    args = split(command)
-    result = score(reply, args, cwd)
+def evaluate(result: dict, args: list[str]) -> tuple[Decision, dict | None]:
     if result.get("error"):
         return Decision(warnings=[f"{UNSCORED} {result['error']}"]), None
     if not isinstance(result.get("passed"), bool):
@@ -89,3 +85,11 @@ def check(reply: str, command: str, cwd) -> tuple[Decision, dict | None]:
     if result["passed"]:
         return Decision(), limits
     return Decision("deny", f"{SUBSTRATE}\n{result.get('report', '')}{reshaped(result)}{detail(args)}"), limits
+
+
+def check(reply: str, command: str, cwd, cached: dict | None = None) -> tuple[Decision, dict | None]:
+    if not command or not reply.strip():
+        return Decision(), None
+    args = split(command)
+    result = cached if cached is not None else score(reply, args, cwd)
+    return evaluate(result, args)

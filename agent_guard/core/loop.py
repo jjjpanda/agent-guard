@@ -7,8 +7,10 @@ from . import allow, shell
 from .allow import verify_command
 from .config import enabled, for_path, resolve
 from .event import Decision, Event
-from .prose import ESCALATE, NEXT_TURN, UNSCORED, check, configured, limits_file, reword
+from .prose import ESCALATE, NEXT_TURN, UNSCORED, check, configured, limits_file, reword, score, split
 from .state import load, pass_file, save, session_file, update, write
+
+REWRITING = "Rewriting…"
 
 
 def ignored(path: str, root) -> bool:
@@ -112,7 +114,8 @@ def prose(event: Event, block: bool = True) -> Decision:
     save(blocked, False)
     cfg = for_path(event.cwd or ".")
     command = configured(cfg) if enabled(cfg, "prose") else ""
-    decision, limits = check(event.reply, command, cfg["root"])
+    cached = take_prose_cache(event.session_id, event.reply, command)
+    decision, limits = check(event.reply, command, cfg["root"], cached=cached)
     if limits or not command:
         save(limits_file(cfg["root"]), limits or {})
     if limits is not None or decision.warnings:
@@ -133,3 +136,79 @@ def queue_warnings(session_id: str, warnings: list[str]) -> None:
 
 def take_warnings(session_id: str) -> list[str]:
     return update(session_file(session_id, "warnings"), [], lambda queued: [])
+
+
+def reset_turn(session_id: str) -> None:
+    save(session_file(session_id, "prose"), False)
+    save(session_file(session_id, "blocks"), 0)
+    save(session_file(session_id, "display"), {})
+    save(session_file(session_id, "prose_cache"), {})
+
+
+def has_unverified_edits(session_id: str, cfg: dict) -> bool:
+    if cfg["stop_retries"] <= 0:
+        return False
+    edits = load(session_file(session_id, "edits"), {})
+    if not any(span(at)[1] > last_pass(root) for root, at in edits.items()):
+        return False
+    return load(session_file(session_id, "blocks"), 0) < cfg["stop_retries"]
+
+
+def will_prose_block(session_id: str, cwd: str) -> tuple[bool, str, Path | None]:
+    cfg = for_path(cwd or ".")
+    command = configured(cfg) if enabled(cfg, "prose") else ""
+    if not command or load(session_file(session_id, "prose"), False):
+        return False, "", None
+    if load(session_file(session_id, "prose_strikes"), 0) + 1 < max(1, cfg["prose_strikes"]):
+        return False, "", None
+    if has_unverified_edits(session_id, cfg):
+        return False, "", None
+    return True, command, cfg["root"]
+
+
+def buffer_delta(buf: Path, message_id: str, index: int, delta: str) -> None:
+    def add(old: dict) -> dict:
+        chunks = dict(old["chunks"]) if old.get("id") == message_id else {}
+        chunks[str(index)] = delta
+        return {"id": message_id, "chunks": chunks}
+
+    update(buf, {}, add)
+
+
+def assemble_message(buf: Path, message_id: str, index: int, delta: str) -> str | None:
+    old = update(buf, {}, lambda _: {})
+    same_msg = old.get("id") == message_id
+    if index > 0 and not same_msg:
+        return None
+    chunks = dict(old["chunks"]) if same_msg else {}
+    chunks[str(index)] = delta
+    return "".join(chunks[k] for k in sorted(chunks, key=int))
+
+
+def display(session_id: str, cwd: str, message_id: str, index: int, final: bool, delta: str) -> str | None:
+    holding, command, root = will_prose_block(session_id, cwd)
+    buf = session_file(session_id, "display")
+    if not holding:
+        save(buf, {})
+        return None
+    if not final:
+        buffer_delta(buf, message_id, index, delta)
+        return ""
+    text = assemble_message(buf, message_id, index, delta)
+    if text is None or not text.strip():
+        return None if index == 0 else text
+    result = score(text, split(command), root)
+    save(session_file(session_id, "prose_cache"), {"reply": text, "command": command, "result": result})
+    if result.get("passed") is False:
+        return REWRITING
+    return None if index == 0 else text
+
+
+def take_prose_cache(session_id: str, reply: str, command: str) -> dict | None:
+    if not command or not reply.strip():
+        return None
+    cached = update(session_file(session_id, "prose_cache"), {}, lambda _: {})
+    if cached.get("command") == command and cached.get("reply", "").strip() == reply.strip():
+        result = cached.get("result")
+        return result if isinstance(result, dict) else None
+    return None

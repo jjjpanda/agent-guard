@@ -198,11 +198,89 @@ class AdapterTest(RepoCase):
         with mock.patch.object(brevity, "GUARD_ROOT", self.repo):
             self.assertEqual(brevity.self_prompt(), "")
 
+    def _msg(self, mid: str, index: int, final: bool, delta: str) -> dict:
+        return {
+            "hook_event_name": "MessageDisplay",
+            "session_id": "s1",
+            "cwd": str(self.repo),
+            "message_id": mid,
+            "index": index,
+            "final": final,
+            "delta": delta,
+        }
+
+    def test_message_display_passes_through_before_blocking_strike(self):
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
+        self.write("check.py", "raise SystemExit('should not run')\n")
+        self.assertEqual(claude.handle(self._msg("m1", 0, False, "line 1\n")), {})
+        self.assertEqual(claude.handle(self._msg("m1", 1, True, "line 2")), {})
+
+    def test_message_display_holds_hides_and_caches_for_stop(self):
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
+        self.write("check.py",
+                   "import json, pathlib\n"
+                   "p = pathlib.Path('calls.txt')\n"
+                   "p.write_text(p.read_text() + 'x' if p.exists() else 'x')\n"
+                   "print(json.dumps({'passed': False, 'report': 'too long'}))\n")
+        stop = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "bad"}
+        self.assertEqual(claude.handle(stop), {})
+        self.assertEqual((self.repo / "calls.txt").read_text(), "x")
+        self.assertEqual(claude.handle(self._msg("m1", 0, False, "part 1\n"))["hookSpecificOutput"]["displayContent"], "")
+        hidden = claude.handle(self._msg("m1", 1, True, "part 2\n"))["hookSpecificOutput"]["displayContent"]
+        self.assertEqual(hidden, loop.REWRITING)
+        self.assertEqual((self.repo / "calls.txt").read_text(), "xx")
+        blocked = claude.handle(stop | {"last_assistant_message": "part 1\npart 2"})
+        self.assertEqual(blocked["decision"], "block")
+        self.assertEqual((self.repo / "calls.txt").read_text(), "xx")
+        self.assertEqual(claude.handle(self._msg("m2", 0, True, "rewritten")), {})
+        self.assertEqual(claude.handle(stop | {"stop_hook_active": True, "last_assistant_message": "rewritten"}), {})
+
+    def test_message_display_flushes_on_pass_and_error(self):
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 1\n')
+        self.write("check.py",
+                   "import json, pathlib\n"
+                   "p = pathlib.Path('calls.txt')\n"
+                   "p.write_text(p.read_text() + 'x' if p.exists() else 'x')\n"
+                   "print(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
+        self.assertEqual(claude.handle(self._msg("m1", 0, False, "hello\n"))["hookSpecificOutput"]["displayContent"], "")
+        flushed = claude.handle(self._msg("m1", 1, True, "world"))["hookSpecificOutput"]["displayContent"]
+        self.assertEqual(flushed, "hello\nworld")
+        stop = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hello\nworld"}
+        self.assertEqual(claude.handle(stop), {})
+        self.assertEqual((self.repo / "calls.txt").read_text(), "x")
+        self.write("check.py",
+                   "import pathlib, sys\n"
+                   "p = pathlib.Path('calls.txt')\n"
+                   "p.write_text(p.read_text() + 'x' if p.exists() else 'x')\n"
+                   "sys.exit('strata: not ready')\n")
+        self.assertEqual(claude.handle(self._msg("m2", 0, False, "a\n"))["hookSpecificOutput"]["displayContent"], "")
+        self.assertEqual(claude.handle(self._msg("m2", 1, True, "b"))["hookSpecificOutput"]["displayContent"], "a\nb")
+        self.assertEqual(claude.handle(stop | {"last_assistant_message": "a\nb"}), {})
+        self.assertEqual((self.repo / "calls.txt").read_text(), "xx")
+        self.assertTrue(any(w.startswith(prose.UNSCORED) for w in load(session_file("s1", "warnings"), [])))
+
+    def test_message_display_skips_when_edits_unverified(self):
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 1\n')
+        self.write("check.py", "raise SystemExit('should not run')\n")
+        claude.handle({"hook_event_name": "PostToolUse", "tool_name": "Write", "session_id": "s1", "cwd": str(self.repo),
+                       "tool_input": {"file_path": "a.py", "content": "x = 1\n"}})
+        self.assertEqual(claude.handle(self._msg("m1", 0, False, "wait")), {})
+
+    def test_user_prompt_resets_stale_display_state(self):
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 1\n')
+        self.write("check.py", "import json\nprint(json.dumps({'passed': True}))\n")
+        from agent_guard.core.state import save
+        save(session_file("s1", "prose"), True)
+        save(session_file("s1", "display"), {"id": "stale", "chunks": {"0": "old"}})
+        claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
+        self.assertEqual(claude.handle(self._msg("m1", 0, False, "fresh"))["hookSpecificOutput"]["displayContent"], "")
+        self.assertEqual(claude.handle(self._msg("m1", 1, True, " text"))["hookSpecificOutput"]["displayContent"], "fresh text")
+
 
 class WiringTest(unittest.TestCase):
     def test_sample_hooks(self):
         spec = json.loads(SAMPLE.read_text(encoding="utf-8"))["hooks"]
-        self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
+        self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop", "MessageDisplay"})
         self.assertEqual(set(spec["PreToolUse"][0]["matcher"].split("|")), set(claude.TOOLS))
         edits = {name for name, kind in claude.TOOLS.items() if kind in ("edit", "write", "bash")}
         self.assertEqual(set(spec["PostToolUse"][0]["matcher"].split("|")), edits)
@@ -227,6 +305,11 @@ class FailSafeTest(RepoCase):
     def test_session_start_error_is_silent(self):
         self.write(".agents/guard.toml", "disable = [\n")
         payload = {"hook_event_name": "SessionStart", "cwd": str(self.repo)}
+        self.assertEqual(run_hook(json.dumps(payload).encode()), {})
+
+    def test_message_display_error_is_silent(self):
+        self.write(".agents/guard.toml", "disable = [\n")
+        payload = {"hook_event_name": "MessageDisplay", "cwd": str(self.repo), "delta": "hi"}
         self.assertEqual(run_hook(json.dumps(payload).encode()), {})
 
     def test_end_to_end_deny(self):
