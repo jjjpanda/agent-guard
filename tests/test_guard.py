@@ -260,7 +260,7 @@ class GuardTest(RepoCase):
         self.write("../.agents/guard.toml", 'allow = ["git status *", "echo *", "git branch -d *"]\n')
         self.write(".agents/guard.toml", 'deny = ["cat /dev/null *"]\n')
         cwd = str(self.repo)
-        cases = {"git status -s": "allow", "echo hi && git status": "allow", "echo hi && rm x": "ask",
+        cases = {"git status -s": "allow", "echo hi && git status": "allow", "echo hi && rm x": "pass",
                  "echo $(rm x)": "ask", "echo x > CLAUDE.md": "force_ask", "cat /dev/null > a.txt": "deny",
                  "git status; cat /dev/null": "deny", "git -C /etc status": "pass", "git --exec-path=/x status": "pass",
                  'git -c "core.fsmonitor=sh x" status': "pass", "echo x >> ~/.bashrc": "ask", "echo hi > /dev/null": "allow",

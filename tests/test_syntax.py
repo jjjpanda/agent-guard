@@ -118,7 +118,7 @@ class SyntaxTest(RepoCase):
 
     def test_chain_takes_the_strictest_piece(self):
         self.write("../.agents/guard.toml", 'allow = ["git *", "echo *"]\nask = ["git push *"]\ndeny = ["git reset *"]\n')
-        pieces = {"git log": "allow", "make": "ask", "git push": "ask", "python a.py": "ask", "echo $HOME": "ask",
+        pieces = {"git log": "allow", "make": "pass", "git push": "ask", "python a.py": "ask", "echo $HOME": "ask",
                   "echo x > a.txt": "ask", "git reset": "deny"}
         for joiner in (" && ", " || ", "; ", "\n"):
             for piece, expected in pieces.items():

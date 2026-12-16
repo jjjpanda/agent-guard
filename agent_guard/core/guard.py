@@ -73,7 +73,8 @@ def permit(decision: Decision, event: Event) -> Decision:
         return decision
     if reason := allow.rule_reason(event.command, event.cwd):
         return Decision("ask", reason, decision.warnings)
-    if found.action == "allow" and (path := sealed_reach(event.command, event.cwd)):
+    checked = found.action == "allow" or (found.action == "pass" and "chain" in syntax.kinds(event.command))
+    if checked and (path := sealed_reach(event.command, event.cwd)):
         return Decision("ask", f"agent-guard: command reaches firewalled path {path}; confirm before running.", decision.warnings)
     return Decision(found.action, found.reason, decision.warnings)
 

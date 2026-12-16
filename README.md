@@ -113,7 +113,7 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 
 - `allow`, `ask` and `deny` take patterns like `git status *`.
 - A command skips the guard prompt only if every part is allowed. Denials take precedence over confirmation requests.
-- Scripts prompt; unlisted commands go to the harness, but prompt inside a chain.
+- Scripts prompt; unlisted commands go to the harness, even inside a chain.
 - `[syntax]` sets `yes`, `ask` or `no` per kind of shell syntax.
 
 ## Reply complexity
