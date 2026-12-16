@@ -95,9 +95,13 @@ def hooks_dir(root: Path) -> Path | None:
     return hooks if hooks.is_absolute() else root / hooks
 
 
+def executable(hook: Path) -> bool:
+    return os.name == "nt" or (bool(hook.stat().st_mode & stat.S_IXUSR) and os.access(hook, os.X_OK))
+
+
 def current(hook: Path, text: str) -> bool:
     try:
-        return hook.read_text(encoding="utf-8") == text
+        return executable(hook) and hook.read_text(encoding="utf-8") == text
     except (OSError, UnicodeDecodeError):
         return False
 

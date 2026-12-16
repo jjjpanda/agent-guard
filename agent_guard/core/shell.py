@@ -19,10 +19,26 @@ DOTNET_WRITER = re.compile(r"\b(?:writealltext|appendalltext|writealllines|appen
 IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compile(r"^-[A-Za-z]*i")}
 FD_REDIRECT = r"[<>]&\s*(?:\d+|-)(?=[\s;|&<>()`]|$)"
 FILE_REDIRECT = r"(?:<>|(?<![-=<])>[>|&]?)"
+INPUT_REDIRECT = r"(?<![-<])<(?![<&(])\s*(?:\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)"
 REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:(?<!\S)\d+)?"
                       rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+))")
+ANY_REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:(?<!\S)\d+)?"
+                          rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(?:\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)|{INPUT_REDIRECT})")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
 GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
+GIT_VALUE_OPTS = {"-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
+PS_PATH_FLAGS = {"-path", "-filepath", "-literalpath", "-lp", "-pspath"}
+PS_VALUE_FLAGS = {"-value", "-inputobject", "-encoding", "-width", "-stream", "-filter", "-include", "-exclude",
+                  "-delimiter", "-separator", "-credential", "-itemtype", "-type", "-newname", "-name", "-variable"}
+PS_CONTENT = {"set-content", "add-content", "out-file", "tee-object", "sc", "ac"}
+PS_CREATORS = {"new-item", "ni"}
+PS_RENAMERS = {"rename-item", "rni", "ren"}
+PS_REMOVERS = {"remove-item", "ri"}
+PS_WRITERS = PS_CREATORS | PS_RENAMERS | PS_CONTENT | PS_REMOVERS
+POSIX_VALUE_FLAGS = {
+    "touch": {"-d", "--date", "-r", "--reference", "-t"},
+    "truncate": {"-s", "--size", "-r", "--reference"},
+}
 CHDIR = {"cd", "chdir", "set-location", "sl", "pushd", "push-location"}
 TOKEN = re.compile(r'"([^"]+)"|\'([^\']+)\'|([^\s"\'<>|;&(),]+)')
 SEGMENTS = re.compile(r";|&&|\|\||\n")
@@ -161,6 +177,127 @@ def in_place_files(name: str, args: list[str]) -> list[str]:
     return paths if script else paths[1:]
 
 
+def git_opt(args: list[str], i: int, short: str, long: str) -> tuple[str | None, int]:
+    arg = args[i]
+    if arg in (short, long) and i + 1 < len(args):
+        return args[i + 1], i + 2
+    if short and arg.startswith(short) and len(arg) > len(short):
+        return arg[len(short):], i + 1
+    if long and arg.startswith(f"{long}="):
+        return arg.split("=", 1)[1], i + 1
+    return None, i
+
+
+def git_invocation(args: list[str], cwd: str) -> tuple[str, list[str], str]:
+    base, work_tree, i = cwd, "", 0
+    while i < len(args) and args[i] != "--":
+        val, nxt = git_opt(args, i, "-C", "")
+        if val is not None:
+            base, i = resolve(val, base), nxt
+            continue
+        val, nxt = git_opt(args, i, "", "--work-tree")
+        if val is not None:
+            work_tree, i = resolve(val, base), nxt
+            continue
+        if not args[i].startswith("-"):
+            return args[i].lower(), args[i + 1:], work_tree or base
+        i += 2 if args[i] in GIT_VALUE_OPTS and i + 1 < len(args) else 1
+    sub = args[i + 1:] if i < len(args) else []
+    return (sub[0].lower(), sub[1:], work_tree or base) if sub else ("", [], work_tree or base)
+
+
+def ps_split_flag(arg: str) -> tuple[str, str]:
+    for i, ch in enumerate(arg):
+        if ch in ":=":
+            return arg[:i].lower(), arg[i + 1:]
+    return arg.lower(), ""
+
+
+def ps_flag_values(args: list[str], flags: set[str]) -> list[str]:
+    values, i = [], 0
+    while i < len(args):
+        flag, val = ps_split_flag(args[i])
+        i += 1
+        if flag not in flags:
+            continue
+        if val:
+            values.extend(p for p in val.split(",") if p)
+        elif i < len(args) and not args[i].startswith("-"):
+            values.extend(p for p in args[i].split(",") if p)
+            i += 1
+    return values
+
+
+def ps_positional(args: list[str], skip_flags: set[str] = PS_PATH_FLAGS | PS_VALUE_FLAGS) -> list[str]:
+    pos, i = [], 0
+    while i < len(args):
+        arg = args[i]
+        if arg.startswith("-"):
+            has_val = (arg in skip_flags or arg.lower() in skip_flags) and i + 1 < len(args)
+            i += 2 if has_val and not args[i + 1].startswith("-") else 1
+        else:
+            pos.append(arg)
+            i += 1
+    return pos
+
+
+def new_item_targets(args: list[str], cwd: str) -> list[str]:
+    paths = ps_flag_values(args, PS_PATH_FLAGS) + ps_positional(args)
+    names = ps_flag_values(args, {"-name"})
+    if names:
+        return [resolve(os.path.join(folder, leaf), cwd) for folder in paths or ["."] for leaf in names]
+    return paths
+
+
+def rename_targets(args: list[str], cwd: str) -> list[str]:
+    sources = ps_flag_values(args, PS_PATH_FLAGS)
+    new_names = ps_flag_values(args, {"-newname"})
+    pos = ps_positional(args)
+    if not sources and pos:
+        sources, pos = [pos[0]], pos[1:]
+    if not new_names and pos:
+        new_names = [pos[-1]]
+    targets = []
+    for s in sources:
+        src = resolve(s, cwd)
+        targets.append(src)
+        for new_name in new_names:
+            targets.append(resolve(os.path.join(os.path.dirname(src), new_name), cwd))
+    return targets
+
+
+def ps_writer_targets(name: str, args: list[str], cwd: str) -> list[str]:
+    if name in PS_CREATORS:
+        return new_item_targets(args, cwd)
+    if name in PS_RENAMERS:
+        return rename_targets(args, cwd)
+    if name in PS_CONTENT:
+        return ps_flag_values(args, PS_PATH_FLAGS) or ps_positional(args)[:1]
+    if name in PS_REMOVERS:
+        return ps_flag_values(args, PS_PATH_FLAGS) + ps_positional(args)
+    return []
+
+
+def git_write_targets(args: list[str], cwd: str, after: bool) -> list[str]:
+    sub, rest, base = git_invocation(args, cwd)
+    if sub not in GIT_MUTATORS:
+        return []
+    return [base] if after else [resolve(t, base) for t in candidates(rest)] or [base]
+
+
+def ps_or_writer_targets(name: str, args: list[str], stage: str, cwd: str, after: bool) -> list[str]:
+    if name in PS_WRITERS:
+        found = ps_writer_targets(name, args, cwd)
+        return found if after else found + candidates(args)
+    if call := DOTNET_WRITER.search(stage):
+        return operands(tokens(stage[call.end():]))[:1] if after else candidates(args)
+    if after and name == "patch":
+        return [".", *operands(args)]
+    if name in WRITERS:
+        return ps_positional(args, POSIX_VALUE_FLAGS.get(name, set())) if after else candidates(args)
+    return git_write_targets(args, cwd, after) if name == "git" else []
+
+
 def write_targets(stage: str, cwd: str, after: bool) -> list[str]:
     name, args = command(stage)
     if name == "dd":
@@ -169,16 +306,15 @@ def write_targets(stage: str, cwd: str, after: bool) -> list[str]:
         return transfer_edits(name, args, cwd)
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
         return in_place_files(name, args) if after else candidates(args)
-    if name in WRITERS or DOTNET_WRITER.search(stage):
-        return candidates(args)
-    if name == "git" and args[:1] and args[0].lower() in GIT_MUTATORS:
-        return ["."] if after else candidates(args[1:]) or ["."]
-    return []
+    return ps_or_writer_targets(name, args, stage, cwd, after)
 
 
 def git_help(stage: str) -> bool:
     name, args = command(stage)
-    return name == "git" and ("--help" in args or any(a == "help" for a in args[:1]))
+    if name != "git":
+        return False
+    sub, _, _ = git_invocation(args, "")
+    return sub == "help" or "--help" in args
 
 
 class Configs(dict):
@@ -191,6 +327,10 @@ class Configs(dict):
 
 def without_redirects(segment: str) -> str:
     return REDIRECT.sub(lambda m: m[0] if m[0][0] in "\"'" else " ", segment)
+
+
+def strip_redirects(segment: str) -> str:
+    return ANY_REDIRECT.sub(lambda m: m[0] if m[0][0] in "\"'" else " ", segment)
 
 
 def write_set(segment: str, cwd: str, *, after: bool = False) -> set[str]:
@@ -224,7 +364,7 @@ def destinations(name: str, args: list[str]) -> tuple[list[str], str, bool]:
         if arg == "--":
             break
         if arg.lower() == "-destination" and i + 1 < len(args):
-            return operands(args[:i] + args[i + 2:]), args[i + 1], False
+            return ps_positional(args[:i] + args[i + 2:], PS_VALUE_FLAGS), args[i + 1], False
         if name not in TARGET_DIRECTORY or arg.lower() in ("-path", "-literalpath"):
             continue
         if arg == "--target-directory" or re.fullmatch(r"-[a-zA-Z]*t", arg):
@@ -232,7 +372,7 @@ def destinations(name: str, args: list[str]) -> tuple[list[str], str, bool]:
                 return operands(args[:i] + args[i + 2:]), args[i + 1], True
         elif match := re.fullmatch(r"(?:-[a-zA-Z]*?t|--target-directory=)(.+)", arg):
             return operands(args), match[1], True
-    paths = operands(args)
+    paths = ps_positional(args, PS_VALUE_FLAGS)
     return (paths[:-1], paths[-1], False) if len(paths) >= 2 else ([], "", False)
 
 

@@ -63,7 +63,8 @@ class StopLoopTest(RepoCase):
                         'bash -c "cd child 2>&1 && touch a.py"', 'bash -c "echo x>>child/out.txt"',
                         'bash -c "echo x <> child/out.txt"', 'bash -c "echo x >>child/out.txt"',
                         "sed -i s/a/b/ child/out.txt", "sed -i -f edits.sed child/out.txt",
-                        "sed -i 's/a/b/' child/out.txt child/other.txt", "perl -pi -e 's/a/b/' child/out.txt"):
+                        "sed -i 's/a/b/' child/out.txt child/other.txt", "perl -pi -e 's/a/b/' child/out.txt",
+                        "git -C child restore out.txt", "Set-Content -Path child/out.txt -Value Hello"):
             with self.subTest(command=command):
                 loop.record_edit(Event("bash", command=command, cwd=str(self.repo), session_id=command))
                 self.assertEqual(loop.dirty(command), [str(child)])
@@ -72,6 +73,41 @@ class StopLoopTest(RepoCase):
             with self.subTest(command=command):
                 loop.record_edit(Event("bash", command=command, cwd=str(self.repo), session_id=command))
                 self.assertEqual(set(loop.dirty(command)), {str(self.repo), str(child)})
+
+    def test_powershell_and_git_edited_paths(self):
+        cwd = str(self.repo)
+        self.assertEqual(
+            set(loop.edited_paths(Event("bash", command="New-Item -Path tests -Name demo.rs -ItemType File", cwd=cwd))),
+            {str(self.repo / "tests/demo.rs")},
+        )
+        self.assertEqual(
+            set(loop.edited_paths(Event("bash", command="Rename-Item -Path tests/a.txt -NewName demo.rs", cwd=cwd))),
+            {str(self.repo / "tests/a.txt"), str(self.repo / "tests/demo.rs")},
+        )
+        self.assertEqual(
+            set(loop.edited_paths(Event("bash", command="Set-Content -Path child/out.txt -Value Hello", cwd=cwd))),
+            {str(self.repo / "child/out.txt")},
+        )
+        self.assertEqual(
+            set(loop.edited_paths(Event("bash", command="git -C child restore out.txt", cwd=cwd))),
+            {str(self.repo / "child")},
+        )
+
+    def test_common_writer_forms_find_their_paths(self):
+        for command, names in {
+            "patch -p1 -i fix.diff": {".", "fix.diff"},
+            "patch -p1 < fix.diff": {".", "fix.diff"},
+            'Set-Content -Path a.txt "hello"': {"a.txt"},
+            "Rename-Item -Path a.txt b.txt": {"a.txt", "b.txt"},
+            "New-Item a.txt, b.txt -ItemType File": {"a.txt", "b.txt"},
+            "Remove-Item -Path a.txt, b.txt": {"a.txt", "b.txt"},
+            '[IO.File]::WriteAllText("a.txt", "hi")': {"a.txt"},
+            '$null = [IO.File]::WriteAllText("a.txt", "hi")': {"a.txt"},
+            '[void] [IO.File]::WriteAllText("a.txt", "hi")': {"a.txt"},
+        }.items():
+            with self.subTest(command=command):
+                event = Event("bash", command=command, cwd=str(self.repo))
+                self.assertEqual(set(loop.edited_paths(event)), {str(self.repo / name) for name in names})
 
     def test_descriptor_redirects_are_not_paths(self):
         for command in ("cp a b 2>&1", "cp a b 2>&-", "bash -c 'cp a b > /dev/null 2>&1'"):

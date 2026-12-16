@@ -6,8 +6,9 @@ from pathlib import Path
 from unittest import mock
 
 from agent_guard.adapters import claude
-from agent_guard.core import brevity, loop
+from agent_guard.core import brevity, loop, prose
 from agent_guard.core.rules import MANUAL_ONLY
+from agent_guard.core.state import load, session_file
 
 from .helpers import RepoCase
 
@@ -138,6 +139,36 @@ class AdapterTest(RepoCase):
         claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"})
         out = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
         self.assertEqual(out["hookSpecificOutput"]["additionalContext"], brevity.PROMPT)
+
+    def test_unscored_reply_does_not_credit_strikes_or_clear_warnings(self):
+        stop = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"}
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
+        self.write("check.py", "import json\nprint(json.dumps({'passed': False, 'report': 'too long'}))\n")
+        self.assertEqual(claude.handle(stop), {})
+        self.assertEqual(load(session_file("s1", "prose_strikes"), 0), 1)
+        self.write("check.py", "import sys\nsys.exit('strata: not ready')\n")
+        self.assertEqual(claude.handle(stop), {})
+        self.assertEqual(load(session_file("s1", "prose_strikes"), 0), 1)
+        self.assertTrue(any(w.startswith(prose.UNSCORED) for w in load(session_file("s1", "warnings"), [])))
+        self.write("../.agents/guard.toml", 'prose_command = "missing-strata score"\n')
+        self.assertEqual(claude.handle(stop), {})
+        self.assertEqual(load(session_file("s1", "prose_strikes"), 0), 1)
+        self.assertTrue(any(w.startswith(prose.UNSCORED) for w in load(session_file("s1", "warnings"), [])))
+        self.assertEqual(claude.handle(stop | {"last_assistant_message": ""}), {})
+        self.assertEqual(load(session_file("s1", "prose_strikes"), 0), 1)
+        self.assertTrue(any(w.startswith(prose.UNSCORED) for w in load(session_file("s1", "warnings"), [])))
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
+        self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
+        self.assertEqual(claude.handle(stop), {})
+        self.assertEqual(load(session_file("s1", "prose_strikes"), 0), 0)
+        self.assertFalse(any(w.startswith(prose.UNSCORED) for w in load(session_file("s1", "warnings"), [])))
+
+    def test_reshaped_distinguishes_unverified_and_passed(self):
+        self.assertIn("suggested a reshape", prose.reshaped({"fixed": "short reply"}))
+        self.assertNotIn("reshaped it to pass", prose.reshaped({"fixed": "short reply"}))
+        self.assertIn("reshaped it to pass", prose.reshaped({"fixed": "short reply", "fixed_passed": True}))
+        self.assertNotIn("suggested a reshape", prose.reshaped({"fixed": "short reply", "fixed_passed": True}))
+        self.assertEqual(prose.reshaped({"fixed": "   "}), "")
 
     def test_self_on_session_start(self):
         payload = {"hook_event_name": "SessionStart", "session_id": "s1", "cwd": str(self.repo)}

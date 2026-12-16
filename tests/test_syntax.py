@@ -204,6 +204,21 @@ class SyntaxTest(RepoCase):
         self.assertEqual(self.action(f"{STRATA.as_posix()} score - --ask"), "pass")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks --dirty s1"), "ask")
 
+    def test_redirects_do_not_bypass_or_block_rules(self):
+        self.write("../.agents/guard.toml", 'allow = ["git *"]\ndeny = ["git status"]\n')
+        for command in ("git status 2>&1", "git status > /dev/null", "git status < /dev/null"):
+            self.assertEqual(self.action(command), "deny", command)
+        self.write("../.agents/guard.toml", 'allow = ["git *"]\n')
+        self.assertEqual(self.action("git status > out.txt"), "ask")
+        self.write("../.agents/guard.toml", 'allow = ["git status"]\n')
+        self.assertEqual(self.action("git status 2>&1"), "allow")
+        self.assertNotEqual(self.action("> /dev/null"), "allow")
+
+    def test_untrusted_disable_ask_keeps_home_runner_policy(self):
+        self.write("../.agents/guard.toml", '[syntax]\nrunner = "no"\n')
+        self.write(".agents/guard.toml", 'disable = ["ask"]\n')
+        self.assertEqual(self.action("python a.py"), "deny")
+
     def test_check_hooks_cli(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

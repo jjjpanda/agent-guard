@@ -59,9 +59,10 @@ export default Plugin.define({
 
     await ctx.tool.hook("execute.after", async (event) => {
       calls.delete(event.id)
-      if (event.status !== "completed") return
+      const error = event.status !== "completed"
+      if (error && (ACTION[event.tool] ?? event.tool) !== "shell") return
       const cwd = await sessionDir(ctx, event.sessionID)
-      guard({ event: "post", tool: event.tool, args: event.input, session: event.sessionID, cwd })
+      guard({ event: "post", tool: event.tool, args: event.input, session: event.sessionID, cwd, error })
     })
 
     await ctx.session.hook("context", async (event) => {

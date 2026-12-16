@@ -145,15 +145,20 @@ class AdapterTest(RepoCase):
                        'ctx.session.hook("experimental.idle"', "ctx.session.synthetic"):
             self.assertIn(needle, text)
 
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_plugin_scopes_permissions_to_the_evaluated_action(self):
+    def _run_plugin_node(self, body: str) -> list[str]:
         source = SAMPLE.read_text(encoding="utf-8")
         source = source.replace('import { Plugin } from "@opencode/plugin"', 'const Plugin = { define: x => x }')
         source = source.replace("export default Plugin.define", "const plugin = Plugin.define")
         source = source.replace('"/path/to/agent-guard/guard.py"', json.dumps(str(ENTRY)))
         source = source.replace('["python",', "[" + json.dumps(sys.executable) + ",")
+        run = subprocess.run(["node", "--input-type=module"], input=source + "\n" + body,
+                             cwd=self.repo, capture_output=True, text=True, check=True)
+        return run.stdout.splitlines()
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_scopes_permissions_to_the_evaluated_action(self):
         self.write("../.agents/guard.toml", 'allow = ["git status *"]\n')
-        script = source + """
+        out = self._run_plugin_node("""
 const hooks = {}
 const hook = (name, fn) => { hooks[name] = fn }
 await plugin.setup({ tool: { hook }, permission: { hook }, session: { hook }, location: { directory: process.cwd() } })
@@ -163,6 +168,21 @@ for (const action of ["external_directory", "shell"]) {
   hooks.evaluate(event)
   console.log(event.effect)
 }
-"""
-        run = subprocess.run(["node", "--input-type=module"], input=script, cwd=self.repo, capture_output=True, text=True, check=True)
-        self.assertEqual(run.stdout.splitlines(), ["ask", "allow"])
+""")
+        self.assertEqual(out, ["ask", "allow"])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_execute_after_error_records_shell_only(self):
+        self.write("a.py", "x = 1\n")
+        self._run_plugin_node("""
+const hooks = {}
+const hook = (name, fn) => { hooks[name] = fn }
+await plugin.setup({ tool: { hook }, permission: { hook }, session: { hook }, location: { directory: process.cwd() } })
+await hooks["execute.after"]({ id: "1", sessionID: "o1", status: "error", tool: "write", input: { filePath: "a.py", content: "x = 2\\n" } })
+await hooks["execute.after"]({ id: "2", sessionID: "o1", status: "error", tool: "edit", input: { filePath: "a.py", oldString: "x = 1", newString: "x = 2" } })
+await hooks["execute.after"]({ id: "3", sessionID: "o2", status: "error", tool: "shell", input: { command: "echo x > a.py" } })
+await hooks["execute.after"]({ id: "4", sessionID: "o3", status: "error", tool: "bash", input: { command: "echo x > a.py" } })
+""")
+        self.assertEqual(loop.dirty("o1"), [])
+        self.assertEqual(len(loop.dirty("o2")), 1)
+        self.assertEqual(len(loop.dirty("o3")), 1)

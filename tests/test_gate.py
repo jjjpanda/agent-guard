@@ -1,8 +1,10 @@
 import contextlib
 import io
 import os
+import stat
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -10,7 +12,7 @@ from agent_guard import scanners
 from agent_guard.core import loop, verification
 from agent_guard.core.config import GUARD_ROOT, enabled, load
 from agent_guard.gate import files, main, tools
-from agent_guard.gate.install import ensure_global, global_command
+from agent_guard.gate.install import check_hooks, current, ensure_global, global_command, installed
 
 from .helpers import IDENTITY, RepoCase
 
@@ -468,3 +470,34 @@ class GateTest(RepoCase):
         code, out = self.gate("--changed")
         self.assertEqual(code, 1)
         self.assertIn("must sit inside the folder", out)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits")
+    def test_non_executable_hook_is_stale_on_posix(self):
+        self.assertEqual(self.gate("--install-hooks")[0], 0)
+        hook = self.repo / ".git" / "hooks" / "pre-commit"
+        text = hook.read_text(encoding="utf-8")
+        self.assertTrue(current(hook, text))
+        self.assertTrue(installed(str(self.repo)))
+        self.assertEqual(check_hooks(self.repo), 0)
+        hook.chmod(0o644)
+        self.assertFalse(current(hook, text))
+        self.assertFalse(installed(str(self.repo)))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(check_hooks(self.repo), 1)
+
+    def test_current_checks_executable_bit_when_posix(self):
+        hook = self.write("pre-commit", "#!/bin/sh\n")
+        fake_stat = mock.Mock(st_mode=stat.S_IFREG | 0o644)
+        with mock.patch("agent_guard.gate.install.os.name", "posix"), \
+             mock.patch.object(Path, "stat", return_value=fake_stat), \
+             mock.patch("agent_guard.gate.install.os.access", return_value=True):
+            self.assertFalse(current(hook, "#!/bin/sh\n"))
+        exec_stat = mock.Mock(st_mode=stat.S_IFREG | 0o755)
+        with mock.patch("agent_guard.gate.install.os.name", "posix"), \
+             mock.patch.object(Path, "stat", return_value=exec_stat), \
+             mock.patch("agent_guard.gate.install.os.access", return_value=False):
+            self.assertFalse(current(hook, "#!/bin/sh\n"))
+        with mock.patch("agent_guard.gate.install.os.name", "posix"), \
+             mock.patch.object(Path, "stat", return_value=exec_stat), \
+             mock.patch("agent_guard.gate.install.os.access", return_value=True):
+            self.assertTrue(current(hook, "#!/bin/sh\n"))

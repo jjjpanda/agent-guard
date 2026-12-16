@@ -93,6 +93,18 @@ def stop(event: Event, prose_block: bool = True) -> Decision:
     return prose(event, block=prose_block)
 
 
+def apply_prose_strike(event: Event, cfg: dict, decision: Decision, block: bool, blocked, strikes_file) -> Decision:
+    limit, strikes = max(1, cfg["prose_strikes"]), load(strikes_file, 0)
+    next_strikes = min(limit, strikes + 1)
+    save(strikes_file, next_strikes)
+    if not block or next_strikes < limit:
+        lead = ESCALATE if next_strikes >= limit else NEXT_TURN
+        queue_warnings(event.session_id, [reword(decision.reason, lead)])
+        return Decision()
+    save(blocked, True)
+    return decision
+
+
 def prose(event: Event, block: bool = True) -> Decision:
     blocked = session_file(event.session_id, "prose")
     strikes_file = session_file(event.session_id, "prose_strikes")
@@ -102,27 +114,16 @@ def prose(event: Event, block: bool = True) -> Decision:
     command = configured(cfg) if enabled(cfg, "prose") else ""
     decision, limits = check(event.reply, command, cfg["root"])
     if limits or not command:
-        save(limits_file(cfg["root"]), limits)
-    if command and event.reply.strip():
+        save(limits_file(cfg["root"]), limits or {})
+    if limits is not None or decision.warnings:
         update(session_file(event.session_id, "warnings"), [],
                lambda queued: [w for w in queued if not w.startswith(UNSCORED)] + decision.warnings)
-    if decision.warnings:
+    if limits is None:
         return Decision()
-    limit, strikes = max(1, cfg["prose_strikes"]), load(strikes_file, 0)
     if decision.action != "deny" or paroled:
-        save(strikes_file, max(0, strikes - (decision.action != "deny")))
+        save(strikes_file, max(0, load(strikes_file, 0) - (decision.action != "deny")))
         return Decision()
-    next_strikes = min(limit, strikes + 1)
-    save(strikes_file, next_strikes)
-    if not block:
-        lead = ESCALATE if next_strikes >= limit else NEXT_TURN
-        queue_warnings(event.session_id, [reword(decision.reason, lead)])
-        return Decision()
-    if next_strikes < limit:
-        queue_warnings(event.session_id, [reword(decision.reason, NEXT_TURN)])
-        return Decision()
-    save(blocked, True)
-    return decision
+    return apply_prose_strike(event, cfg, decision, block, blocked, strikes_file)
 
 
 def queue_warnings(session_id: str, warnings: list[str]) -> None:

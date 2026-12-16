@@ -424,7 +424,7 @@ class GuardTest(RepoCase):
         with mock.patch.object(prose, "score", return_value=failed):
             decision, _ = prose.check("Run the test, and if it fails, check the log.", "strata score -", ".")
         self.assertEqual(decision.action, "deny")
-        self.assertIn("reshaped it to pass", decision.reason)
+        self.assertIn("suggested a reshape", decision.reason)
         self.assertIn("  - and if it fails,", decision.reason)
 
     def test_approves_only_exact_gate_and_draft_commands(self):
@@ -507,8 +507,22 @@ class GuardTest(RepoCase):
         self.write(".agents/guard.toml", 'ask = ["sub/deploy.sh"]\n')
         self.assertTrue(allow.rule_reason("cd sub && ./deploy.sh", cwd))
         self.write(".agents/guard.toml", 'disable = ["ask"]\n')
-        self.assertEqual(allow.runner("python other.py", cwd), "")
-        self.assertEqual(allow.runner("node a.js", cwd), "")
+        self.assertEqual(allow.rule_reason("cd sub && ./deploy.sh", cwd), "")
+        self.assertEqual(allow.runner("python other.py", cwd), "python")
+        self.assertEqual(decide(Event("bash", command="python other.py", cwd=cwd)).action, "ask")
+
+    def test_powershell_writes_check_every_path(self):
+        cwd = str(self.repo)
+        for command in ("Set-Content a.md,.agents/guard.toml x", "Set-Content -Value 'a','b' .agents/guard.toml",
+                        "New-Item a.md,.agents/guard.toml -Force"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
+
+    def test_powershell_item_and_transfer_targets(self):
+        cwd = str(self.repo)
+        self.write("tests/a.txt", "x")
+        self.assertEqual(decide(Event("bash", command="New-Item -Path tests -Name demo.rs -ItemType File", cwd=cwd)).action, "force_ask")
+        self.assertEqual(decide(Event("bash", command="Rename-Item -Path tests/a.txt -NewName demo.rs", cwd=cwd)).action, "force_ask")
+        self.assertEqual(decide(Event("bash", command="Copy-Item -LiteralPath tests/a.txt -Filter *.txt -Destination out.txt", cwd=cwd)).action, "pass")
 
 
 class IdentityTest(unittest.TestCase):

@@ -54,7 +54,10 @@ def detail(args: list[str]) -> str:
 
 def reshaped(result: dict) -> str:
     fixed = result.get("fixed")
-    return f"\nstrata reshaped it to pass; use or adapt:\n{fixed}" if isinstance(fixed, str) and fixed.strip() else ""
+    if not isinstance(fixed, str) or not fixed.strip():
+        return ""
+    lead = "strata reshaped it to pass; use or adapt:" if result.get("fixed_passed") is True else "strata suggested a reshape (unverified; adapt and recheck):"
+    return f"\n{lead}\n{fixed}"
 
 
 def score(reply: str, args: list[str], cwd) -> dict:
@@ -72,15 +75,17 @@ def score(reply: str, args: list[str], cwd) -> dict:
     return result if isinstance(result, dict) else {"error": out.stderr.strip() or "strata gave no valid result"}
 
 
-def check(reply: str, command: str, cwd) -> tuple[Decision, dict]:
+def check(reply: str, command: str, cwd) -> tuple[Decision, dict | None]:
     if not command or not reply.strip():
-        return Decision(), {}
+        return Decision(), None
     args = split(command)
     result = score(reply, args, cwd)
     if result.get("error"):
-        return Decision(warnings=[f"{UNSCORED} {result['error']}"]), {}
+        return Decision(warnings=[f"{UNSCORED} {result['error']}"]), None
+    if not isinstance(result.get("passed"), bool):
+        return Decision(), None
     limits = result.get("limits")
     limits = limits if isinstance(limits, dict) else {}
-    if result.get("passed", True):
+    if result["passed"]:
         return Decision(), limits
     return Decision("deny", f"{SUBSTRATE}\n{result.get('report', '')}{reshaped(result)}{detail(args)}"), limits

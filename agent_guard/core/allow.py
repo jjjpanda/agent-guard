@@ -16,6 +16,7 @@ from .shell import (
     operands,
     segments,
     split_outside,
+    strip_redirects,
     tokens,
     without_redirects,
 )
@@ -110,7 +111,7 @@ def lexed(stage: str) -> list[list[str]]:
 
 def invocations(command: str) -> Iterator[str | list[str]]:
     for stage in stages(command):
-        for words in lexed(stage):
+        for words in lexed(strip_redirects(stage)):
             yield from command_heads(words)
 
 
@@ -281,7 +282,7 @@ def assigns(command: str) -> bool:
 
 def runner(command: str, cwd: str) -> str:
     found = (runner_name(words[0]) for text in dict.fromkeys((command, expanded(command)))
-             for words, here in located(text, cwd) if asking(text, here) is not None)
+             for words, _ in located(text, cwd))
     return next((name for name in found if name), "")
 
 
