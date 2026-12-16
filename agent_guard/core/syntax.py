@@ -43,8 +43,11 @@ REASONS = {
     "wrap": "This command uses a shell or wrapper",
     "malformed": "The shell input could not be parsed reliably",
 }
-UNTRUSTED = ("Verification can run code from an untrusted repository. Review it before approving this run "
-             "or adding the exact repository root to trusted_repos in ~/.agents/guard.toml.")
+FIXED_REASONS = {
+    "piece": "Part of this chain is missing from the allow list.",
+    "gate_exec": "Verification can run code from an untrusted repository. Review it before approving this run "
+                 "or adding the exact repository root to trusted_repos in ~/.agents/guard.toml.",
+}
 
 
 def word_kinds(command: str) -> set[str]:
@@ -142,8 +145,8 @@ def policy(words: list[str], here: str, kind: str, table: dict | None, allow_ena
 
 
 def reason(key: str, runner: str, level: str) -> str:
-    if key == "gate_exec":
-        return UNTRUSTED
+    if key in FIXED_REASONS:
+        return FIXED_REASONS[key]
     subject = f"{runner} is not allow-listed" if key == "runner" else REASONS.get(key, f"This command uses {key} syntax")
     return f"{subject}. [syntax] in guard.toml sets {key} to {level}."
 
@@ -155,6 +158,11 @@ def verdict(values: dict, approved: bool, runner: str = "") -> Decision | None:
             details = " ".join(reason(k, runner, level) for k in flagged)
             return Decision(action, f"agent-guard: {details}")
     return Decision("allow") if approved else None
+
+
+def listing(table: dict, approved: bool, runner: str, chained: bool) -> dict:
+    key = "plain" if approved else "runner" if runner else "unlisted"
+    return {"piece": "ask"} if chained and key == "unlisted" and table[key] == "yes" else {key: table[key]}
 
 
 def decide(command: str, cwd: str, table: dict | None, allow_enabled: bool = True, session_id: str = "") -> Decision | None:
@@ -174,6 +182,4 @@ def decide(command: str, cwd: str, table: dict | None, allow_enabled: bool = Tru
         return Decision("ask", message) if (message := allow.runner_reason(command, cwd)) else None
     approved = bool(parts) and all(parts)
     runner = "" if approved else allow.runner(command, cwd)
-    key = "plain" if approved else "runner" if runner else "unlisted"
-    values[key] = table.get(key, "ask" if key != "unlisted" else "yes")
-    return verdict(values, approved, runner)
+    return verdict(values | listing(table, approved, runner, "chain" in values), approved, runner)

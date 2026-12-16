@@ -39,7 +39,7 @@ DEFAULTS = {
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
     "prose_coref": True,
     "syntax": {
-        "plain": "yes", "chain": "ask", "pipe": "yes", "group": "ask", "quote": "yes", "nullout": "yes",
+        "plain": "yes", "chain": "yes", "pipe": "yes", "group": "ask", "quote": "yes", "nullout": "yes",
         "fileout": "ask", "envpre": "ask", "argvar": "ask", "cmdvar": "ask", "subst": "ask", "heredoc": "ask",
         "func": "ask", "wrap": "ask", "sudo": "ask", "bg": "ask", "comment": "ask", "malformed": "ask",
         "unlisted": "yes", "runner": "ask", "gate": "yes", "install": "ask", "strata": "yes",

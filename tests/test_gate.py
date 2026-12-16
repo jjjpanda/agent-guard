@@ -446,18 +446,18 @@ class GateTest(RepoCase):
     def test_untrusted_layers_only_tighten(self):
         self.write("../.agents/guard.toml", 'leak_patterns = ["HOMELEAK"]\nleak_patterns_file = "leaks.txt"\n')
         self.write(".agents/guard.toml", 'disable = ["leak", "stop", "seed_tests", "syntax", "commit"]\nseed_tests = 0\n'
-                                         'stop_retries = 0\nleak_patterns = []\nleak_patterns_file = ""\n[syntax]\nchain = "yes"\n')
+                                         'stop_retries = 0\nleak_patterns = []\nleak_patterns_file = ""\n[syntax]\nargvar = "yes"\n')
         self.write("sub/.agents/guard.toml", "max_file_lines = 900\n")
         checks = ("leak", "stop", "seed_tests", "syntax", "commit")
         for root in (self.repo, self.repo / "sub"):
             cfg = load(root)
             self.assertTrue(all(enabled(cfg, check) for check in checks), root)
-            self.assertEqual((cfg["seed_tests"], cfg["stop_retries"], cfg["syntax"]["chain"]), (3, 2, "ask"))
+            self.assertEqual((cfg["seed_tests"], cfg["stop_retries"], cfg["syntax"]["argvar"]), (3, 2, "ask"))
             self.assertEqual((cfg["leak_patterns"], cfg["leak_patterns_file"]), (["HOMELEAK"], str(self.repo.parent / "leaks.txt")))
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo/sub"]\nleak_patterns = ["HOMELEAK"]\n')
         cfg = load(self.repo / "sub")
         self.assertFalse(any(enabled(cfg, check) for check in checks))
-        self.assertEqual((cfg["seed_tests"], cfg["stop_retries"], cfg["syntax"]["chain"], cfg["leak_patterns"]), (0, 0, "yes", []))
+        self.assertEqual((cfg["seed_tests"], cfg["stop_retries"], cfg["syntax"]["argvar"], cfg["leak_patterns"]), (0, 0, "yes", []))
 
     def test_uncovered_extension_warns(self):
         self.write("a.rb", "puts 1 # hi\n")

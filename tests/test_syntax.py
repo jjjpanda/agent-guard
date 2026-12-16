@@ -113,8 +113,19 @@ class SyntaxTest(RepoCase):
         self.write("../.agents/guard.toml", 'allow = ["git status *", "git log *", "head *", "echo *"]\n')
         cases = {"git status": "allow", "git status | head": "allow", "git status 2>&1": "allow",
                  "echo 'a b'": "allow", 'echo "unclosed': "ask", 'echo "a\\"b"': "ask",
-                 "git status && git log": "ask", "git status > out.txt": "ask", "make": "pass", "python a.py": "ask"}
+                 "git status && git log": "allow", "git status > out.txt": "ask", "make": "pass", "python a.py": "ask"}
         self.assertEqual({c: self.action(c) for c in cases}, cases)
+
+    def test_chain_takes_the_strictest_piece(self):
+        self.write("../.agents/guard.toml", 'allow = ["git *", "echo *"]\nask = ["git push *"]\ndeny = ["git reset *"]\n')
+        pieces = {"git log": "allow", "make": "ask", "git push": "ask", "python a.py": "ask", "echo $HOME": "ask",
+                  "echo x > a.txt": "ask", "git reset": "deny"}
+        for joiner in (" && ", " || ", "; ", "\n"):
+            for piece, expected in pieces.items():
+                for command in (f"git status{joiner}{piece}", f"{piece}{joiner}git status"):
+                    self.assertEqual(self.action(command), expected, command)
+            self.assertEqual(self.action(f"git push{joiner}make{joiner}git reset"), "deny")
+            self.assertEqual(self.action(f"make{joiner}git push"), "ask")
 
     def test_prompt_explains_which_setting_applies(self):
         self.write("../.agents/guard.toml", 'allow = ["git status"]\n[syntax]\nplain = "ask"\nunlisted = "ask"\n')
@@ -172,11 +183,11 @@ class SyntaxTest(RepoCase):
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --repo sub --changed --run-tests"), "ask")
 
     def test_untrusted_repo_cannot_loosen_syntax(self):
-        self.write("../.agents/guard.toml", 'allow = ["git status *", "git log *"]\n')
-        self.write(".agents/guard.toml", '[syntax]\nchain = "yes"\n')
-        self.assertEqual(self.action("git status && git log"), "ask")
-        self.write("../.agents/guard.toml", 'allow = ["git status *", "git log *"]\ntrusted_repos = ["~/repo"]\n')
-        self.assertEqual(self.action("git status && git log"), "allow")
+        self.write("../.agents/guard.toml", 'allow = ["echo *"]\n')
+        self.write(".agents/guard.toml", '[syntax]\nargvar = "yes"\n')
+        self.assertEqual(self.action("echo $HOME"), "ask")
+        self.write("../.agents/guard.toml", 'allow = ["echo *"]\ntrusted_repos = ["~/repo"]\n')
+        self.assertEqual(self.action("echo $HOME"), "allow")
 
     def test_no_beats_other_asks(self):
         self.write("../.agents/guard.toml", 'allow = ["echo *"]\n')
