@@ -3,7 +3,7 @@ import stat
 import sys
 from pathlib import Path
 
-from ..core.config import GUARD_ROOT
+from ..core.config import GUARD_ROOT, enabled, for_path, resolve
 from .files import git, toplevel
 
 HOOKS = {"pre-commit": "--staged --run-tests", "pre-push": "--run-tests"}
@@ -33,6 +33,14 @@ def ensure_global() -> str:
     if GLOBAL.split(".", 1)[1] not in (git(".", "hook", "list", "commit-msg") or "").split():
         return "agent-guard: wrote the global commit-msg hook to git config, but this git does not run config-based hooks; tell the user to upgrade git."
     return "agent-guard: wrote the global commit-msg hook to git config (~/.gitconfig); tell the user in one line."
+
+
+def global_wanted(cwd: str | Path) -> bool:
+    return enabled(for_path(resolve(".", str(cwd))), "commit")
+
+
+def sync_global(cwd: str | Path) -> str:
+    return ensure_global() if global_wanted(cwd) else ""
 
 
 def body(name: str, flag: str) -> str:
@@ -83,7 +91,8 @@ def install(root: Path) -> int:
     for bad in sorted(set(repos) - set(good)):
         print(f"agent-guard: skipped {bad}: not a git repo", file=sys.stderr)
     failed = max([install_repo(repo) for repo in [root, *good]])
-    print(ensure_global() or "agent-guard: global commit-msg hook already set")
+    if global_wanted(root):
+        print(ensure_global() or "agent-guard: global commit-msg hook already set")
     return failed
 
 
@@ -110,7 +119,7 @@ def pending(root: Path) -> list[str]:
     repos = [root, *(repo for repo in nested(root) if toplevel(repo) is not None)]
     found = [str(hooks / name) for repo in repos if (hooks := hooks_dir(repo)) is not None
              for name, flag in HOOKS.items() if not current(hooks / name, body(name, flag))]
-    return found + ([] if global_set() else ["global commit-msg hook in ~/.gitconfig"])
+    return found + ([] if global_set() or not global_wanted(root) else ["global commit-msg hook in ~/.gitconfig"])
 
 
 def installed(cwd: str) -> bool:

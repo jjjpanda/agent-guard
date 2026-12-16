@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ..core import brevity, guard, loop
 from ..core.event import Decision, Event
-from ..gate.install import ensure_global
+from ..gate.install import sync_global
 from . import working_directory
 
 TOOLS = {
@@ -78,7 +78,7 @@ def pre_invocation(payload: dict) -> dict:
     messages = loop.take_warnings(payload.get("conversationId", ""))
     first = payload.get("invocationNum", 0) == 0
     cwd = payload.get("cwd", "")
-    texts = [brevity.session_prompt(cwd), ensure_global(), brevity.prompt(cwd)] if first else []
+    texts = [brevity.session_prompt(cwd), sync_global(cwd), brevity.prompt(cwd)] if first else []
     messages += [text for text in texts if text]
     return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}
 

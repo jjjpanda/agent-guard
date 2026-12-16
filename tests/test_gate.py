@@ -12,7 +12,7 @@ from agent_guard import scanners
 from agent_guard.core import loop, verification
 from agent_guard.core.config import GUARD_ROOT, enabled, load
 from agent_guard.gate import files, main, tools
-from agent_guard.gate.install import check_hooks, current, ensure_global, global_command, installed
+from agent_guard.gate.install import check_hooks, current, ensure_global, global_command, global_set, installed, sync_global
 
 from .helpers import IDENTITY, RepoCase
 
@@ -361,6 +361,18 @@ class GateTest(RepoCase):
         other = global_command().replace(Path(sys.executable).as_posix(), "C:/other/python.exe")
         self.git("config", "--global", "hook.agent-guard-msg.command", other)
         self.assertEqual(ensure_global(), "")
+
+    def test_disabled_commit_skips_global_hook(self):
+        self.gitconfig.unlink()
+        self.write(".agents/guard.toml", 'disable = ["commit"]\n')
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
+        self.assertEqual(sync_global(str(self.repo)), "")
+        self.assertEqual(self.gate("--install-hooks")[0], 0)
+        self.assertFalse(global_set())
+        self.assertTrue(installed(str(self.repo)))
+        self.write("../.agents/guard.toml", "")
+        self.assertFalse(installed(str(self.repo)))
+        self.assertIn("wrote the global commit-msg hook", sync_global(str(self.repo)))
 
     def test_global_commit_hook_blocks_real_commit(self):
         self.write("a.py", "x = 1" + "\n")

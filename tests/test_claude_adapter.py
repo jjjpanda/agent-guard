@@ -36,6 +36,15 @@ class AdapterTest(RepoCase):
                                  "permission_mode": "auto"}))
         self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), "allow")
 
+    def test_arrow_writes_in_bash_only(self):
+        for tool, command, expected in (("Bash", "echo x ->CLAUDE.md", "ask"), ("Bash", "echo x=>CLAUDE.md", "ask"),
+                                        ("Bash", "echo 'x ->CLAUDE.md'", None), ("PowerShell", "echo x ->CLAUDE.md", None),
+                                        ("PowerShell", "echo x=>CLAUDE.md", None), ("PowerShell", "echo x >CLAUDE.md", "ask"),
+                                        ("PowerShell", "$i-->CLAUDE.md", "ask"),
+                                        ("PowerShell", 'bash -c "echo x ->CLAUDE.md"', "ask")):
+            out = claude.handle(pre({"tool_name": tool, "cwd": str(self.repo), "tool_input": {"command": command}}))
+            self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, (tool, command))
+
     def test_edit_payload_denied(self):
         self.write(".agents/guard.toml", 'firewall = ["sealed"]\n')
         payload = pre({"tool_name": "Edit", "cwd": str(self.repo),

@@ -4,7 +4,8 @@ import sys
 from ..core import brevity, guard, loop
 from ..core.event import Decision, Event
 from ..core.rules import MANUAL_ONLY
-from ..gate.install import ensure_global
+from ..core.shell import without_arrows
+from ..gate.install import sync_global
 
 TOOLS = {"Write": "write", "Edit": "edit", "MultiEdit": "edit", "Bash": "bash", "PowerShell": "bash", "Read": "read", "Glob": "read", "Grep": "read",
          "NotebookEdit": "edit"}
@@ -18,11 +19,12 @@ def to_event(payload: dict) -> Event:
     data = payload.get("tool_input") or {}
     tool = TOOLS.get(name, "tool" if name else "")
     pattern = data.get(PATTERN_KEY.get(name, ""))
+    command = data.get("command", "")
     return Event(
         tool=tool,
         name=name,
         path=next((data[k] for k in PATH_KEYS if data.get(k)), ""),
-        command=data.get("command", ""),
+        command=without_arrows(command) if name == "PowerShell" else command,
         patterns=[pattern] if isinstance(pattern, str) else [],
         cwd=payload.get("cwd", ""),
         session_id=payload.get("session_id", ""),
@@ -47,7 +49,7 @@ def pre_output(decision: Decision) -> dict:
 
 def context(event_name: str, cwd: str, session_id: str = "") -> dict:
     if event_name == "SessionStart":
-        texts = [brevity.session_prompt(cwd), ensure_global()]
+        texts = [brevity.session_prompt(cwd), sync_global(cwd)]
     else:
         texts = [*loop.take_warnings(session_id), brevity.prompt(cwd)]
     text = "\n".join(t for t in texts if t)

@@ -3,7 +3,7 @@ import sys
 
 from ..core import brevity, guard, loop, patch
 from ..core.event import Decision, Event, strongest
-from ..gate.install import ensure_global
+from ..gate.install import sync_global
 from . import working_directory
 
 TOOLS = {"edit": "edit", "write": "write", "shell": "bash", "bash": "bash", "read": "read", "glob": "read", "grep": "read"}
@@ -43,7 +43,7 @@ def pre_output(decision: Decision) -> dict:
 def context(payload: dict) -> dict:
     cwd = payload.get("cwd", "")
     warnings = loop.take_warnings(payload.get("session", ""))
-    texts = [brevity.session_prompt(cwd), ensure_global()] if payload.get("first") else []
+    texts = [brevity.session_prompt(cwd), sync_global(cwd)] if payload.get("first") else []
     return {"text": "\n".join(t for t in [*warnings, *texts, brevity.prompt(cwd)] if t)}
 
 

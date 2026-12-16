@@ -18,12 +18,13 @@ COPY_LIMIT = 128
 DOTNET_WRITER = re.compile(r"\b(?:writealltext|appendalltext|writealllines|appendalllines|writeallbytes)\b", re.I)
 IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compile(r"^-[A-Za-z]*i")}
 FD_REDIRECT = r"[<>]&\s*(?:\d+|-)(?=[\s;|&<>()`]|$)"
-FILE_REDIRECT = r"(?:<>|(?<![-=<])>[>|&]?)"
+FILE_REDIRECT = r"(?:<>|(?<!<)>[>|&]?)"
 INPUT_REDIRECT = r"(?<![-<])<(?![<&(])\s*(?:\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)"
 REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:(?<!\S)\d+)?"
                       rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+))")
 ANY_REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:(?<!\S)\d+)?"
                           rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(?:\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)|{INPUT_REDIRECT})")
+PS_ARROW = re.compile(r"(?<!\S)([\w.:\\/]*[-=])>(?![>&|])")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
 GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
 GIT_VALUE_OPTS = {"-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
@@ -103,6 +104,12 @@ def masked(command: str) -> str | None:
             out.append(command[i])
             i += 1
     return "".join(out)
+
+
+def without_arrows(text: str) -> str:
+    mask = masked(text) or ""
+    arrows = {m.end() - 1 for m in PS_ARROW.finditer(mask)}
+    return "".join(ch for i, ch in enumerate(text) if i not in arrows)
 
 
 def split_outside(pattern: re.Pattern, text: str) -> list[str]:
