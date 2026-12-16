@@ -1,11 +1,10 @@
-import glob
 import os
 import re
 import shlex
 from itertools import islice
 
 from . import seed
-from .config import GLOB, enabled, for_path, matches, plain, resolve, sealed_below, sealed_under
+from .config import enabled, for_path, matches, resolve, sealed_below
 from .event import Decision
 from .rules import protected
 
@@ -16,8 +15,6 @@ WRITERS = TRANSFERS | {"set-content", "add-content", "out-file", "tee-object", "
                        "rename-item", "remove-item", "rm", "rmdir", "del", "erase", "ren", "touch", "ni",
                        "rni", "ri", "truncate", "patch"}
 COPY_LIMIT = 128
-RECURSIVE_COPY = re.compile(r"^(?:-[a-z]*[ra]|--[ra])", re.I)
-GLOB_LIMIT = 2000
 DOTNET_WRITER = re.compile(r"\b(?:writealltext|appendalltext|writealllines|appendalllines|writeallbytes)\b", re.I)
 IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compile(r"^-[A-Za-z]*i")}
 FD_REDIRECT = r"[<>]&\s*(?:\d+|-)(?=[\s;|&<>()`]|$)"
@@ -26,16 +23,6 @@ REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:(?<!\S)\d+)?"
                       rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+))")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
 GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
-GIT_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
-CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool", "--list", "-l", "-h"}
-CONFIG_VALUES = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value", "--url"}
-CONFIG_CHANGE = re.compile(r"^(?:-e|--(?:uns|rem|ren|rep|ad|ed)[a-z-]*)$")
-EMPTY = re.compile(r"(?<!\S)(?:\"\"|'')(?!\S)")
-PART = re.compile(r"""(?P<gap>[ \t\r]+)|(?P<mark>[();<>|&\n]+)|\\(?P<escape>.)|'(?P<single>[^']*)'"""
-                  r"""|"(?P<double>(?:[^"\\]|\\.)*)"|(?P<bare>[^\s\\'"();<>|&]+|.)""", re.S)
-CHAR_CLASS = re.compile(r"\[(?:[^\[\]]|\[([:.=])[^\]]+\1\])*\[([:.=])[^\]]+\2\](?:[^\[\]]|\[([:.=])[^\]]+\3\])*\]")
-ANY_DEPTH = re.compile(r"(?:^|/)\*\*(?:/|$)")
-GLOB_START = re.compile(r"[*?\[{]")
 CHDIR = {"cd", "chdir", "set-location", "sl", "pushd", "push-location"}
 TOKEN = re.compile(r'"([^"]+)"|\'([^\']+)\'|([^\s"\'<>|;&(),]+)')
 SEGMENTS = re.compile(r";|&&|\|\||\n")
@@ -194,91 +181,12 @@ def git_help(stage: str) -> bool:
     return name == "git" and ("--help" in args or any(a == "help" for a in args[:1]))
 
 
-def git_config_write(stage: str) -> bool:
-    name, args = command(EMPTY.sub("x", without_redirects(stage)))
-    i = 0
-    while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in GIT_VALUES else 1
-    if name != "git" or args[i:i + 1] != ["config"]:
-        return False
-    rest = args[i + 1:]
-    kept = [a for a, before in zip(rest, ["", *rest]) if before not in CONFIG_VALUES]
-    words = operands(kept)
-    if any(CONFIG_CHANGE.match(a) for a in kept) or words == ["edit"]:
-        return True
-    return len(words) > 1 and not (set(kept) & CONFIG_READS or words[0] in ("get", "list"))
-
-
 class Configs(dict):
     def of(self, path: str) -> dict:
         directory = path if os.path.isdir(path) else os.path.dirname(path)
         if directory not in self:
             self[directory] = for_path(path)
         return self[directory]
-
-
-def fixed_part(pattern: str) -> str:
-    found = GLOB_START.search(pattern)
-    return pattern if found is None else os.path.dirname(pattern[:found.start()]) or "."
-
-
-def spelled(text: str):
-    raw = literal = pattern = ""
-    wild = False
-    for m in PART.finditer(text):
-        kind, value = m.lastgroup, m[m.lastgroup]
-        if kind in ("gap", "mark"):
-            if raw:
-                yield raw, literal, pattern if wild else ""
-            yield m[0], None, ""
-            raw, literal, pattern, wild = "", "", "", False
-            continue
-        if kind == "double":
-            value = re.sub(r'\\(["\\$`])', r"\1", value)
-        raw, literal = raw + m[0], literal + value
-        pattern += value if kind == "bare" else glob.escape(value)
-        wild = wild or (kind == "bare" and GLOB.search(value) is not None)
-    if raw:
-        yield raw, literal, pattern if wild else ""
-
-
-def guarded(path: str, configs: "Configs") -> bool:
-    cfg = configs.of(path)
-    sealed = enabled(cfg, "firewall") and (matches(path, cfg["firewall"]) or sealed_below(path, cfg["firewall"]))
-    return bool(sealed) or (enabled(cfg, "protected") and protected(path, cfg))
-
-
-def found_by(pattern: str, cwd: str, limit: int) -> list[str]:
-    pattern = CHAR_CLASS.sub("?", plain(pattern)).replace("[^", "[!")
-    return list(islice(glob.iglob(pattern, root_dir=cwd or None), limit))
-
-
-def globbed(pattern: str, cwd: str, copies: bool) -> list[str]:
-    hits, configs = found_by(pattern, cwd, GLOB_LIMIT), Configs()
-    risky = dict.fromkeys(hit for hit in hits if guarded(resolve(hit, cwd), configs))
-    return [*risky, *[hit for hit in hits if hit not in risky][:COPY_LIMIT + 1 if copies else 1]]
-
-
-def respelled(text: str, cwd: str) -> str:
-    parts = list(spelled(text))
-    copies = any(literal and os.path.basename(literal).lower() in TRANSFERS for _, literal, _ in parts)
-    out, first = [], True
-    for raw, literal, pattern in parts:
-        if literal is None:
-            first = not set(raw) & set("<>") if raw.strip() else first
-            out.append(raw)
-            continue
-        hits = globbed(pattern, cwd, copies) if pattern and not first else []
-        out.append(shlex.join(hits) if hits else raw if literal == raw else shlex.quote(literal))
-        first = False
-    return "".join(out)
-
-
-def respellings(text: str, cwd: str) -> list[str]:
-    found = [text, respelled(text, cwd)]
-    if os.name == "nt" and "\\" in text and GLOB.search(text):
-        found.append(respelled(text.replace("\\", "/"), cwd))
-    return list(dict.fromkeys(found))
 
 
 def without_redirects(segment: str) -> str:
@@ -309,14 +217,6 @@ def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
             yield Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
         elif path in targets and (decision := written_path(path, cfg)):
             yield decision
-
-
-def wide_globs(segment: str, cwd: str):
-    for _, _, pattern in spelled(segment):
-        if pattern and len(found_by(pattern, cwd, GLOB_LIMIT + 1)) > GLOB_LIMIT:
-            yield Decision("ask", f"agent-guard: {pattern} matches over {GLOB_LIMIT} paths; confirm before running.")
-        if ANY_DEPTH.search(pattern) and (sealed := sealed_under(resolve(fixed_part(pattern), cwd))):
-            yield Decision("ask", f"agent-guard: {pattern} reaches {', '.join(sealed)}; confirm before running.")
 
 
 def destinations(name: str, args: list[str]) -> tuple[list[str], str, bool]:
@@ -362,11 +262,9 @@ def transfer_edits(name: str, args: list[str], cwd: str) -> list[str]:
 def landed(segment: str, cwd: str):
     pending = []
     for stage in pipes(without_redirects(segment)):
-        name, args = command(stage)
-        flat = name in ("cp", "install") and not any(RECURSIVE_COPY.match(a) for a in args)
-        for source, dest in transfer(name, args, cwd):
+        for source, dest in transfer(*command(stage), cwd):
             yield dest
-            if not flat and os.path.isdir(source):
+            if os.path.isdir(source):
                 pending.append((source, dest))
     while pending:
         source, dest = pending.pop()
@@ -389,9 +287,6 @@ def seeding(targets: set[str], configs: Configs):
 def check_segment(segment: str, cwd: str):
     if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in pipes(segment)):
         yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.")
-    if any(git_config_write(stage) for stage in pipes(segment)):
-        yield Decision("force_ask", "agent-guard: git config can make git run commands; manual review required.")
-    yield from wide_globs(segment, cwd)
     targets, configs = write_set(segment, cwd), Configs()
     for decision in touched(segment, cwd, targets, configs):
         yield decision

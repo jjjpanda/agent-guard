@@ -2,7 +2,7 @@ import os
 import re
 
 from . import allow, seed, shell, syntax
-from .config import GLOB, enabled, for_path, matches, remembered, repo_root, resolve, sealed_below, sealed_under, under
+from .config import GLOB, enabled, for_path, matches, remembered, repo_root, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import protected
 
@@ -24,8 +24,9 @@ def check_read(event: Event) -> Decision:
     paths = [base] + [os.path.join(base, p) for p in event.patterns]
     decisions = [check_file(Event("read", path=p, cwd=event.cwd)) for p in paths]
     root = resolve(base, event.cwd)
-    roots = [root] + [r for p in paths[1:] if not under(r := resolve(shell.fixed_part(p), event.cwd), root)]
-    if sealed := [entry for r in dict.fromkeys(roots) for entry in sealed_under(r)]:
+    cfg = for_path(root)
+    sealed = sealed_below(root, cfg["firewall"]) if enabled(cfg, "firewall") else []
+    if sealed:
         decisions.append(Decision("ask", f"agent-guard: search of {root} reaches firewalled path(s) {', '.join(sealed)}; "
                                          "confirm it skips them."))
     return strongest(decisions)
@@ -33,7 +34,6 @@ def check_read(event: Event) -> Decision:
 
 DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 REMOTE = re.compile(r"^(?!file:)[a-z][a-z0-9+.-]+://", re.I)
-QUOTED_GLOB = re.compile(r"""(['"])([^'"\n]*[*?\[][^'"\n]*)\1""")
 
 
 def operand_paths(token: str, here: str) -> list[str]:
@@ -50,17 +50,14 @@ def operand_paths(token: str, here: str) -> list[str]:
 
 
 def sealed_reach(command: str, cwd: str) -> str:
-    deep = {}
     for words, here in allow.located(command, cwd):
-        folder = resolve(".", here)
-        paths = [p for token in words[1:] for p in operand_paths(token, here)] + [folder]
+        paths = [p for token in words[1:] for p in operand_paths(token, here)]
+        paths.append(resolve(".", here))
         for path in paths:
-            for cfg in (for_path(path), for_path(folder)):
+            for cfg in (for_path(path), for_path(resolve(".", here))):
                 if enabled(cfg, "firewall") and (matches(path, cfg["firewall"]) or sealed_below(path, cfg["firewall"])):
-                    return f"command reaches firewalled path {path}"
-        if allow.searches(words):
-            deep |= dict.fromkeys(paths[allow.leading_pattern(words):])
-    return next((f"search of {path} reaches {', '.join(sealed)}" for path in deep if (sealed := sealed_under(path))), "")
+                    return path
+    return ""
 
 
 def permit(decision: Decision, event: Event) -> Decision:
@@ -76,8 +73,8 @@ def permit(decision: Decision, event: Event) -> Decision:
         return decision
     if reason := allow.rule_reason(event.command, event.cwd):
         return Decision("ask", reason, decision.warnings)
-    if found.action == "allow" and (reach := sealed_reach(event.command, event.cwd)):
-        return Decision("ask", f"agent-guard: {reach}; confirm before running.", decision.warnings)
+    if found.action == "allow" and (path := sealed_reach(event.command, event.cwd)):
+        return Decision("ask", f"agent-guard: command reaches firewalled path {path}; confirm before running.", decision.warnings)
     return Decision(found.action, found.reason, decision.warnings)
 
 
@@ -92,11 +89,8 @@ def denied(command: str, cwd: str) -> list[Decision]:
 
 
 def screen(event: Event) -> Decision:
-    commands = [event.command]
-    if event.name.lower() == "powershell":
-        commands.append(QUOTED_GLOB.sub(lambda m: m[2].replace(" ", "?"), event.command))
     with remembered():
-        return strongest([d for c in dict.fromkeys(commands) for d in check_shell(c, event.cwd)] + denied(event.command, event.cwd))
+        return strongest(check_shell(event.command, event.cwd) + denied(event.command, event.cwd))
 
 
 def decide(event: Event) -> Decision:

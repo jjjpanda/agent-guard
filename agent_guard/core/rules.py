@@ -1,6 +1,5 @@
 import fnmatch
 import os
-from functools import lru_cache
 from pathlib import Path
 
 from .config import GUARD_ROOT, draft, home, matches, same, state_dir, under
@@ -19,11 +18,6 @@ CONFIG = {
 HOME_FILES = (home() / ".claude.json", home() / ".gitconfig")
 HOME_DIRS = (home() / ".claude" / "scripts", home() / ".codex", home() / ".config" / "opencode")
 MANUAL_ONLY = "agent-guard: protected file. Halt and ask the user to make this edit by hand, or to approve it in manual mode."
-
-
-@lru_cache
-def real(path: str) -> str:
-    return os.path.normcase(os.path.realpath(path))
 
 
 def config_file(name: str, parent: str) -> bool:
@@ -52,7 +46,7 @@ def agent_file(path: str) -> bool:
 
 
 def home_file(path: str) -> bool:
-    return any(os.path.normcase(path) == real(str(f)) for f in HOME_FILES) or any(under(path, d) for d in HOME_DIRS)
+    return any(same(path, f) for f in HOME_FILES) or any(under(path, d) for d in HOME_DIRS)
 
 
 def guard_file(path: str, cfg: dict) -> bool:

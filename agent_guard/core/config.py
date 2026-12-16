@@ -14,9 +14,7 @@ ENTRY = (GUARD_ROOT / "guard.py").as_posix()
 HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 GLOB = re.compile(r"[*?\[]")
-FOLDER_LIMIT = 20000
 MEMO = {"depth": 0, "roots": {}, "loaded": {}, "sealed": {}}
-SKIPPED = {".git", "node_modules", "__pycache__", "venv", ".venv"}
 DEFAULTS = {
     "disable": [],
     "protected": [],
@@ -238,34 +236,6 @@ def relative(path: str, root: Path | None) -> str | None:
 def sealed_below(path: str, patterns: list[tuple[Path, str]]) -> list[str]:
     found = (os.path.normpath(os.path.join(base, pattern.strip("/\\"))) for base, pattern in patterns)
     return [entry for entry in found if reaches(path, entry)]
-
-
-def nested_repos(path: str) -> list[Path] | None:
-    found = []
-    for count, (folder, dirs, files) in enumerate(os.walk(path)):
-        if count >= FOLDER_LIMIT:
-            return None
-        if folder != path and ".git" in dirs + files:
-            found.append(Path(folder))
-        dirs[:] = [d for d in dirs if d not in SKIPPED]
-    return found
-
-
-def sealed_under(path: str) -> list[str]:
-    return recall("sealed", path, find_sealed)
-
-
-def find_sealed(path: str) -> list[str]:
-    repos = nested_repos(path)
-    found = [] if repos is not None else [f"{path} (too many folders to check)"]
-    for root in dict.fromkeys((repo_root(path), *(repos or []))):
-        try:
-            cfg = recall("loaded", root, load)
-        except (OSError, ValueError):
-            found.append(f"{root} (unreadable guard.toml)")
-            continue
-        found += sealed_below(path, cfg["firewall"]) if enabled(cfg, "firewall") else []
-    return list(dict.fromkeys(found))
 
 
 def reaches(path: str, entry: str) -> bool:
