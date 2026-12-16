@@ -6,7 +6,7 @@ from ..core.event import Decision, Event
 from ..core.rules import MANUAL_ONLY
 from ..gate.install import ensure_global
 
-TOOLS = {"Write": "write", "Edit": "edit", "MultiEdit": "edit", "Bash": "bash", "Read": "read", "Glob": "read", "Grep": "read",
+TOOLS = {"Write": "write", "Edit": "edit", "MultiEdit": "edit", "Bash": "bash", "PowerShell": "bash", "Read": "read", "Glob": "read", "Grep": "read",
          "NotebookEdit": "edit"}
 VERDICT = {"deny": "deny", "allow": "allow"}
 PATTERN_KEY = {"Glob": "pattern", "Grep": "glob"}

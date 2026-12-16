@@ -3,6 +3,7 @@ import getpass
 import os
 import re
 import tomllib
+from contextlib import contextmanager
 from pathlib import Path
 
 GUARD_ROOT = Path(__file__).resolve().parents[2]
@@ -13,6 +14,9 @@ ENTRY = (GUARD_ROOT / "guard.py").as_posix()
 HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 GLOB = re.compile(r"[*?\[]")
+FOLDER_LIMIT = 20000
+MEMO = {"depth": 0, "roots": {}, "loaded": {}, "sealed": {}}
+SKIPPED = {".git", "node_modules", "__pycache__", "venv", ".venv"}
 DEFAULTS = {
     "disable": [],
     "protected": [],
@@ -52,6 +56,10 @@ OUTSIDE = "outside:"
 PLACEMENT = "{path}: outside the folders .agents/guard.toml allows for this file type (placement)"
 
 
+def home() -> Path:
+    return Path(os.path.realpath(Path.home()))
+
+
 def user() -> str:
     try:
         return getpass.getuser()
@@ -68,11 +76,13 @@ def draft() -> Path:
     return state_dir() / "draft.md"
 
 
-def resolve(path: str, cwd: str) -> str:
+def plain(path: str) -> str:
     path = os.path.expanduser(HOME_VAR.sub("~", path.strip().strip("\"'")))
-    if os.name == "nt":
-        path = DRIVE.sub(r"\1:", path)
-    return os.path.realpath(os.path.join(cwd or os.getcwd(), path))
+    return DRIVE.sub(r"\1:", path) if os.name == "nt" else path
+
+
+def resolve(path: str, cwd: str) -> str:
+    return os.path.realpath(os.path.join(cwd or os.getcwd(), plain(path)))
 
 
 def under(path, root) -> bool:
@@ -111,12 +121,12 @@ def merge_syntax(current: dict, incoming: dict, tighten_only) -> dict:
 
 
 def bases(root: Path | None) -> list[Path]:
-    home, chain = Path.home(), []
+    top, chain = home(), []
     for folder in (root, *root.parents) if root else ():
-        if folder == home:
+        if same(folder, top):
             break
         chain.append(folder)
-    return [home, *reversed(chain)]
+    return [top, *reversed(chain)]
 
 
 def trusted_repo(cfg: dict) -> bool:
@@ -147,8 +157,35 @@ def restrict(cfg: dict, data: dict, locks: list[str], trusted: bool) -> None:
         data.pop("leak_patterns_file", None)
 
 
-def tighten_only(home: bool, trusted: bool) -> tuple:
-    return () if home else USER_ONLY_SYNTAX if trusted else tuple(DEFAULTS["syntax"])
+def tighten_only(own: bool, trusted: bool) -> tuple:
+    return () if own else USER_ONLY_SYNTAX if trusted else tuple(DEFAULTS["syntax"])
+
+
+def parsed(path: Path) -> dict:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise ValueError(f"cannot read {path}: {error}") from error
+
+
+@contextmanager
+def remembered():
+    MEMO["depth"] += 1
+    try:
+        yield
+    finally:
+        MEMO["depth"] -= 1
+        if not MEMO["depth"]:
+            for key in ("roots", "loaded", "sealed"):
+                MEMO[key].clear()
+
+
+def recall(kind: str, key, find):
+    if not MEMO["depth"]:
+        return find(key)
+    if key not in MEMO[kind]:
+        MEMO[kind][key] = find(key)
+    return MEMO[kind][key]
 
 
 def load(root: Path | None) -> dict:
@@ -156,11 +193,11 @@ def load(root: Path | None) -> dict:
     for base in bases(root):
         if not (base / CONFIG).is_file():
             continue
-        home = same(base, Path.home())
-        data = tomllib.loads((base / CONFIG).read_text(encoding="utf-8"))
+        own = same(base, home())
+        data = parsed(base / CONFIG)
         merge(cfg, data, base)
-        trusted = home or trusted_repo(dict(cfg, root=root))
-        if not home:
+        trusted = own or trusted_repo(dict(cfg, root=root))
+        if not own:
             locks = locked_on(cfg, root) if locks is None else locks
             restrict(cfg, data, locks, trusted)
         if data.get("placement"):
@@ -168,7 +205,7 @@ def load(root: Path | None) -> dict:
         if "plugins" in data:
             data["plugins"] = [local_plugin(base, p) if p.endswith(".py") else p for p in data["plugins"]]
         if "syntax" in data:
-            data["syntax"] = merge_syntax(cfg["syntax"], data["syntax"], tighten_only(home, trusted))
+            data["syntax"] = merge_syntax(cfg["syntax"], data["syntax"], tighten_only(own, trusted))
         if data.get("leak_patterns_file"):
             data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
         cfg.update(data)
@@ -177,7 +214,7 @@ def load(root: Path | None) -> dict:
 
 
 def for_path(path: str) -> dict:
-    return load(repo_root(path))
+    return recall("loaded", recall("roots", path, repo_root), load)
 
 
 def misplaced(path: str, cfg: dict) -> bool:
@@ -201,6 +238,34 @@ def relative(path: str, root: Path | None) -> str | None:
 def sealed_below(path: str, patterns: list[tuple[Path, str]]) -> list[str]:
     found = (os.path.normpath(os.path.join(base, pattern.strip("/\\"))) for base, pattern in patterns)
     return [entry for entry in found if reaches(path, entry)]
+
+
+def nested_repos(path: str) -> list[Path] | None:
+    found = []
+    for count, (folder, dirs, files) in enumerate(os.walk(path)):
+        if count >= FOLDER_LIMIT:
+            return None
+        if folder != path and ".git" in dirs + files:
+            found.append(Path(folder))
+        dirs[:] = [d for d in dirs if d not in SKIPPED]
+    return found
+
+
+def sealed_under(path: str) -> list[str]:
+    return recall("sealed", path, find_sealed)
+
+
+def find_sealed(path: str) -> list[str]:
+    repos = nested_repos(path)
+    found = [] if repos is not None else [f"{path} (too many folders to check)"]
+    for root in dict.fromkeys((repo_root(path), *(repos or []))):
+        try:
+            cfg = recall("loaded", root, load)
+        except (OSError, ValueError):
+            found.append(f"{root} (unreadable guard.toml)")
+            continue
+        found += sealed_below(path, cfg["firewall"]) if enabled(cfg, "firewall") else []
+    return list(dict.fromkeys(found))
 
 
 def reaches(path: str, entry: str) -> bool:

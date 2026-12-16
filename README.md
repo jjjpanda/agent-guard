@@ -67,7 +67,7 @@ def load(path: Path) -> list[dict]:
 - **opencode (v2):** copy [opencode.sample.js](opencode.sample.js) into `~/.config/opencode/plugins/` (uses `@opencode/plugin` / `Plugin.define`) and set its guard path.
   - In `~/.config/opencode/opencode.json`, set `permissions` rules for `edit` and `shell` to `ask` (e.g., `[{"action": "edit", "resource": "*", "effect": "ask"}, {"action": "shell", "resource": "*", "effect": "ask"}]`); the plugin then allows, asks or denies each call.
 - **Config:** copy [guard.sample.toml](guard.sample.toml) to `~/.agents/guard.toml`.
-  - Repo configuration can customize checks. It cannot grant trust, remove inherited path protections or override inherited ask and deny rules.
+  - Repo configuration can customize checks. It cannot grant trust, add `allow` rules while untrusted, remove inherited path protections or override inherited ask and deny rules.
   - Keys and defaults live in `DEFAULTS` in `agent_guard/core/config.py`.
 - **Tools:** `uv tool install pygments lizard ruff`.
 - **Git hooks:** `python -I -S guard.py gate --install-hooks`.

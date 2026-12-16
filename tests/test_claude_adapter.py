@@ -62,6 +62,8 @@ class AdapterTest(RepoCase):
                 self.assertTrue(specific["permissionDecisionReason"].startswith(MANUAL_ONLY))
 
     def test_plain_ask_stays_ask_in_auto_mode(self):
+        powershell = pre({"tool_name": "PowerShell", "cwd": str(self.repo), "tool_input": {"command": "Set-Content CLAUDE.md x"}})
+        self.assertNotEqual(claude.handle(powershell), {})
         payload = pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": "echo x > a.py"}, "permission_mode": "auto"})
         self.assertEqual(claude.handle(payload)["hookSpecificOutput"]["permissionDecision"], "ask")
 

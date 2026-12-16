@@ -4,9 +4,8 @@ import re
 import shlex
 import sys
 from collections.abc import Iterator
-from pathlib import Path
 
-from .config import ENTRY, enabled, for_path, resolve, same
+from .config import ENTRY, enabled, for_path, home, resolve, same, trusted_repo
 from .shell import (
     ASSIGNMENT,
     CHDIR,
@@ -15,6 +14,7 @@ from .shell import (
     expanded,
     lex_words,
     operands,
+    respellings,
     segments,
     split_outside,
     tokens,
@@ -36,6 +36,11 @@ LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox
              "go", "gradle", "gradlew", "mvn", "mvnw", "ant", "dotnet", "cmake", "ctest", "ninja", "meson", "bazel",
              "jest", "vitest", "mocha", "bundle", "rails", "composer", "mix", "sbt", "swift", "stack", "cabal", "uv",
              "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke", "pip", "pip3", "pipx"}
+SEARCHERS = {"rg", "ag", "ack", "find", "fd", "tree", "rgrep", "tar"}
+MAYBE_SEARCHERS = {"grep", "egrep", "fgrep", "zgrep", "ls", "dir", "diff", "cp", "zip", "get-childitem", "gci"}
+RECURSE = re.compile(r"^(?:-[a-z]*r|--rec|--dereference-r|--d[a-z-]*=rec|recurse$|/s$)", re.I)
+PATTERN_FIRST = {"rg", "ag", "ack", "grep", "egrep", "fgrep", "zgrep", "rgrep"}
+PATTERN_FLAG = re.compile(r"^(?:-[a-zA-Z]*[ef]|--regexp|--file)")
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
 
 
@@ -133,14 +138,28 @@ def located(command: str, cwd: str):
             here = resolve(dirs[-1], here)
 
 
+def searches(words: list[str]) -> bool:
+    found = names(words[0])
+    return (bool(found & SEARCHERS) or any(w.startswith("--recurse-submodules") for w in words)
+            or (bool(found & MAYBE_SEARCHERS) and any(RECURSE.match(w) for w in words[1:])))
+
+
+def leading_pattern(words: list[str]) -> int:
+    return int(bool(names(words[0]) & PATTERN_FIRST) and bool(operands(words[1:])) and not any(map(PATTERN_FLAG.match, words)))
+
+
 def write_commands(command: str, cwd: str) -> Iterator[tuple[str, str]]:
+    joined = command.replace("\\\n", "")
+    if joined != command:
+        yield from write_commands(joined, cwd)
     for segment, here in segments(command, cwd):
-        yield segment, here
-        for item in invocations(without_redirects(segment)):
-            if isinstance(item, str):
-                yield from write_commands(item, here)
-            else:
-                yield shlex.join(item), here
+        for text in respellings(segment, here):
+            yield text, here
+            for item in invocations(without_redirects(text)):
+                if isinstance(item, str):
+                    yield from write_commands(item, here)
+                else:
+                    yield shlex.join(item), here
 
 
 def shell_heads(args: list[str]):
@@ -241,15 +260,15 @@ def script(words: list[str]) -> bool:
             or (bool(words) and git_config(words)))
 
 
-def trusted(base, key: str, words: list[str]) -> bool:
-    return key != "allow" or same(base, Path.home()) or not script(words)
+def trusted(base, cfg: dict, key: str, words: list[str]) -> bool:
+    return key != "allow" or same(base, home()) or (trusted_repo(cfg) and not script(words))
 
 
 def ruled(words: list[str], cwd: str, key: str) -> bool:
     if (cfg := asking(" ".join(words), cwd, key)) is None:
         return False
     return any(matches_rule(words, p, str(base), cwd, key == "allow") for base, p in cfg[key]
-               if trusted(base, key, words))
+               if trusted(base, cfg, key, words))
 
 
 def rule_hits(command: str, cwd: str, key: str) -> list[bool]:

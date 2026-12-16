@@ -27,4 +27,4 @@ def strongest(decisions) -> Decision:
     items = list(decisions)
     best = max(items, key=lambda d: RANK[d.action], default=Decision())
     reasons = [d.reason for d in items if d.action == best.action and d.reason]
-    return Decision(best.action, " ".join(reasons), [w for d in items for w in d.warnings])
+    return Decision(best.action, " ".join(dict.fromkeys(reasons)), [w for d in items for w in d.warnings])

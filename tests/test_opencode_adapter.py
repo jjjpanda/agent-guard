@@ -152,7 +152,7 @@ class AdapterTest(RepoCase):
         source = source.replace("export default Plugin.define", "const plugin = Plugin.define")
         source = source.replace('"/path/to/agent-guard/guard.py"', json.dumps(str(ENTRY)))
         source = source.replace('["python",', "[" + json.dumps(sys.executable) + ",")
-        self.write(".agents/guard.toml", 'allow = ["git status *"]\n')
+        self.write("../.agents/guard.toml", 'allow = ["git status *"]\n')
         script = source + """
 const hooks = {}
 const hook = (name, fn) => { hooks[name] = fn }

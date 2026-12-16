@@ -303,6 +303,114 @@ class GuardTest(RepoCase):
         cfg = load(self.repo)
         self.assertEqual((cfg["prose_command"], cfg["prose_strikes"]), ("python ok.py", 9))
 
+    def test_untrusted_repo_allow_rules_are_ignored(self):
+        self.write(".agents/guard.toml", 'allow = ["rm *", "curl *"]\n')
+        for command in ("rm x", "curl http://x"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "pass", command)
+
+    def test_search_from_parent_loads_nested_firewall(self):
+        self.write("../.agents/guard.toml", 'allow = ["grep *"]\n')
+        self.write(".agents/guard.toml", 'firewall = ["data/sealed"]\n')
+        parent = str(self.repo.parent)
+        self.assertEqual(decide(Event("read", path=".", cwd=parent)).action, "ask")
+        self.assertEqual(decide(Event("bash", command="grep -r x .", cwd=parent)).action, "ask")
+        for command in ("grep --recurs x .", "grep -d recurse x .", "grep --directories=recurse x .", "grep --dereference-recursive x ."):
+            self.assertEqual(decide(Event("bash", command=command, cwd=parent)).action, "ask", command)
+        self.write(".agents/guard.toml", "")
+        self.assertEqual(decide(Event("read", path=".", cwd=parent)).action, "pass")
+        with mock.patch("agent_guard.core.config.FOLDER_LIMIT", 1):
+            self.assertEqual(decide(Event("read", path=".", cwd=parent)).action, "ask")
+
+    def test_escapes_and_globs_cannot_bypass_firewall(self):
+        self.write(".agents/guard.toml", 'firewall = ["data/sealed", "data/two words"]\n')
+        self.write("data/sealed/x.csv", "k\n")
+        self.write("data/open.csv", "k\n")
+        self.write("CLAUDE.md", "x\n")
+        cases = {"cat data/seal\\ed/x.csv": "deny", "cat data/sea?ed/x.csv": "deny", "cat data/s*/x.csv": "deny",
+                 "cat data/two\\ words/x.csv": "deny", "cat <data/seal\\ed/x.csv": "deny", "rm data/[s]ealed/x.csv": "deny",
+                 "cd data\ncat seal\\ed/x.csv": "deny", "cat data/sea\\\nled/x.csv": "deny",
+                 "rm CLAUD?.md": "force_ask", "rm CLAUDE\\.md": "force_ask", "cat data/*.csv": "pass", "head data/[^x]ealed/x.csv": "deny", "head data/[[:lower:]]ealed/x.csv": "deny",
+                 "rm CLAUDE.[^x]d": "force_ask", "cat **/x.csv": "ask", 'bash -c "rm CLAUD?.md"': "force_ask", "sudo rm CLAUD?.md": "force_ask"}
+        self.assertEqual({c: decide(Event("bash", command=c, cwd=str(self.repo))).action for c in cases}, cases)
+
+    def test_globs_and_quotes_spare_plain_commands(self):
+        self.write("../.agents/guard.toml", 'allow = ["cut *", "tr *"]\n')
+        self.write(".agents/guard.toml", 'firewall = [".env"]\n')
+        for rel in (".env", "a.txt", "CLAUDE.md", "assets/foo.txt", *(f"data/{i}.json" for i in range(200))):
+            self.write(rel, "x\n")
+        for command in ("wc -l *", "find . -name '*' -type f", "expr 2 \\* 3", "ls data/*.json",
+                        "rg x -g '*'", "grep -n '>' CLAUDE.md | tr -d '\\r'", "git add *", "cp a.txt assets/*"):
+            self.assertEqual(screen(Event("bash", command=command, cwd=str(self.repo))).action, "pass", command)
+        with mock.patch.object(shell, "GLOB_LIMIT", 2):
+            self.assertEqual(screen(Event("bash", command="cat data/*", cwd=str(self.repo))).action, "ask")
+        self.write(".agents/guard.toml", "")
+        for command in ("cp assets/* .", "mv assets/* ."):
+            self.assertEqual(screen(Event("bash", command=command, cwd=str(self.repo))).action, "pass", command)
+        with mock.patch("agent_guard.core.config.FOLDER_LIMIT", 1):
+            for command in ("cut -d / -f 1 a.txt", "tr / _", "tr http://host/x _"):
+                self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "allow", command)
+
+    def test_powershell_expands_quoted_globs(self):
+        self.write(".agents/guard.toml", 'firewall = ["data/sealed"]\n')
+        self.write("data/sealed/x y.csv", "k\n")
+        self.write("CLAUDE.md", "x\n")
+        cases = {"Get-Content 'data/s?aled/x y.csv'": "deny", 'Get-Content "data\\s*\\x*"': "deny", "Remove-Item 'CLAUD?.md'": "force_ask"}
+        if os.name != "nt":
+            del cases['Get-Content "data\\s*\\x*"']
+        for command, action in cases.items():
+            self.assertEqual(screen(Event("bash", name="PowerShell", command=command, cwd=str(self.repo))).action, action, command)
+
+    def test_short_copy_flags_still_scan(self):
+        self.write(".agents/guard.toml", 'protected = ["keep.txt"]\n')
+        self.write("evil/keep.txt", "x\n")
+        for flag in ("--recurs", "--arch", "-a", "--recursive"):
+            self.assertEqual(screen(Event("bash", command=f"cp {flag} evil/. .", cwd=str(self.repo))).action, "force_ask", flag)
+
+    def test_long_heredoc_loads_each_config_once(self):
+        body = "\n".join(f"v{i} = other[{i}], 'x'" for i in range(50))
+        with mock.patch("agent_guard.core.config.load", wraps=load) as loads:
+            decide(Event("bash", command=f"cat > a.txt <<'EOF'\n{body}\nEOF", cwd=str(self.repo)))
+        self.assertLessEqual(loads.call_count, 3)
+
+    def test_search_patterns_outside_base_and_broken_nested_config_ask(self):
+        self.write(".agents/guard.toml", 'firewall = ["data/sealed"]\n')
+        self.write("../other/a.txt", "x\n")
+        other = str(self.repo.parent / "other")
+        for pattern in ("../**/*.csv", "../repo/data/**", "../repo/data/seale?/x.csv", "../{repo,x}/data/*"):
+            self.assertEqual(decide(Event("read", patterns=[pattern], cwd=other)).action, "ask", pattern)
+        self.assertEqual(decide(Event("read", patterns=["*.txt"], cwd=other)).action, "pass")
+        self.write(".agents/guard.toml", "firewall = [")
+        found = decide(Event("read", path=".", cwd=str(self.repo.parent)))
+        self.assertEqual(found.action, "ask")
+        self.assertIn("unreadable guard.toml", found.reason)
+
+    def test_git_metadata_needs_review(self):
+        cwd = str(self.repo)
+        for rel in (".git/config", ".git/hooks/pre-commit"):
+            self.assertEqual(self.write_event(rel).action, "force_ask", rel)
+        cases = {"cp x .git/config": "force_ask", "git config core.fsmonitor x": "force_ask",
+                 "git -C . config --unset core.pager": "force_ask", "git config set core.pager x": "force_ask",
+                 "git config edit": "force_ask", "git config --file get a.b c": "force_ask", 'git config core.pager ""': "force_ask",
+                 "git config --unset-a a.b": "force_ask", "git config user.name 2>/dev/null": "pass",
+                 "git config -f .gitmodules submodule.x.path": "pass", "git config --type bool core.bare": "pass",
+                 "git config user.name": "pass", "git config --get core.pager": "pass", "git config get core.pager": "pass",
+                 "git add config x": "pass", "cat .git/config": "pass"}
+        self.assertEqual({c: screen(Event("bash", command=c, cwd=cwd)).action for c in cases}, cases)
+
+    def test_linked_home_keeps_firewall(self):
+        home, link = self.repo.parent / "home", self.repo.parent / "link"
+        self.write("../home/.agents/guard.toml", 'firewall = ["private"]\n')
+        try:
+            os.symlink(home, link, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                self.skipTest("symlinks not permitted")
+            import _winapi
+
+            _winapi.CreateJunction(str(home), str(link))
+        with mock.patch("pathlib.Path.home", return_value=link):
+            self.assertEqual(decide(Event("read", path=str(link / "private/x"), cwd=str(self.repo))).action, "deny")
+
     def test_repo_disable_loosens_but_keeps_firewall(self):
         self.write("../.agents/guard.toml", 'firewall = ["*/sealed/*"]\nprotected = ["*/rules.md"]\n')
         self.write(".agents/guard.toml", 'disable = ["syntax", "firewall", "protected"]\n')
