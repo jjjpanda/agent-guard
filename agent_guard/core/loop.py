@@ -1,5 +1,6 @@
 import subprocess
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from ..gate.files import toplevel
@@ -175,17 +176,25 @@ def buffer_delta(buf: Path, message_id: str, index: int, delta: str) -> None:
     update(buf, {}, add)
 
 
+def clear_buffer(buf: Path, message_id: str) -> None:
+    with suppress(OSError):
+        if load(buf, {}).get("id") == message_id:
+            save(buf, {})
+
+
 def will_reject(session_id: str, cwd: str, text: str) -> bool:
     holding, command, root = will_prose_block(session_id, cwd)
     if not holding or not text.strip():
         return False
-    args = split(command)
+    configured_args = split(command)
+    args = [arg for arg in configured_args if arg != "--ask"]
     result = score(text, args, root)
-    save(session_file(session_id, "prose_cache"), {"reply": text, "command": command, "result": result})
-    if evaluate(result, args)[0].action != "deny":
-        return False
-    save(session_file(session_id, "hidden"), text)
-    return True
+    rejected = evaluate(result, args)[0].action == "deny"
+    reusable = rejected or args == configured_args
+    save(session_file(session_id, "prose_cache"), {"reply": text, "command": command, "result": result} if reusable else {})
+    if rejected:
+        save(session_file(session_id, "hidden"), text)
+    return rejected
 
 
 def display(session_id: str, cwd: str, message_id: str, index: int, final: bool, delta: str) -> str | None:
@@ -207,13 +216,18 @@ def display_batch(session_id: str, cwd: str, message_id: str, index: int, final:
     chunks = held["chunks"] if held.get("id") == message_id else {}
     if index and not chunks:
         return None
+    chunks = {**chunks, str(index): delta}
+    text = "".join(chunks[k] for k in sorted(chunks, key=int))
     if not final:
         if not index and not will_prose_block(session_id, cwd)[0]:
             return None
-        buffer_delta(buf, message_id, index, delta)
+        try:
+            buffer_delta(buf, message_id, index, delta)
+        except Exception:
+            clear_buffer(buf, message_id)
+            return text
         return ""
-    chunks = {**chunks, str(index): delta}
-    text = "".join(chunks[k] for k in sorted(chunks, key=int))
+    clear_buffer(buf, message_id)
     try:
         rejected = will_reject(session_id, cwd, text)
     except Exception:

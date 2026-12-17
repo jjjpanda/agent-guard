@@ -326,6 +326,51 @@ class AdapterTest(RepoCase):
             with mock.patch.object(loop, name, side_effect=OSError("disk")):
                 self.assertEqual(self._shown("m2", 0, False, "c"), "a\nb\n\nc", name)
 
+    def test_message_display_flushes_held_prefix_when_buffer_write_fails(self):
+        self._hold({"passed": False})
+        self.assertEqual(self._shown("m1", 1, False, "b\n"), "")
+        with mock.patch.object(loop, "buffer_delta", side_effect=OSError("disk")):
+            self.assertEqual(self._shown("m1", 2, False, "c\n"), "a\nb\nc\n")
+        self.assertFalse(session_file("s1", "display").exists())
+        self.assertIsNone(self._shown("m1", 3, False, "d\n"))
+        self.assertIsNone(self._shown("m1", 4, True, "e"))
+
+    def test_message_display_flushes_when_buffer_write_and_clear_fail(self):
+        self._hold({"passed": False})
+        with mock.patch.object(loop, "update", side_effect=TimeoutError("busy")), \
+                mock.patch.object(loop, "save", side_effect=OSError("disk")):
+            self.assertEqual(self._shown("m1", 1, False, "b\n"), "a\nb\n")
+
+    def test_message_display_clears_only_matching_buffer_after_final_batch(self):
+        buffer = session_file("s1", "display")
+        for passed, shown in ((True, "a\nb"), (False, loop.REWRITING)):
+            self._hold({"passed": passed})
+            self.assertTrue(buffer.exists())
+            self.assertEqual(self._shown("m1", 1, True, "b"), shown)
+            self.assertFalse(buffer.exists())
+            save(session_file("s1", "hidden"), "")
+        other = {"id": "m2", "chunks": {"0": "x"}}
+        save(buffer, other)
+        self.assertEqual(self._shown("m3", 0, True, "c"), loop.REWRITING)
+        self.assertEqual(load(buffer, {}), other)
+
+    def test_message_display_scores_without_ask_and_stop_asks_only_on_visible_replies(self):
+        stop = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "a\nb"}
+        for passed, shown, calls in ((True, "a\nb", ["quiet", "ask"]), (False, loop.REWRITING, ["quiet"])):
+            self.write("../.agents/guard.toml", 'prose_command = "python check.py --ask"\nprose_strikes = 1\n')
+            self.write("calls.txt", "")
+            self.write("check.py",
+                       "import json, sys\n"
+                       "with open('calls.txt', 'a') as f:\n"
+                       "    f.write('ask\\n' if '--ask' in sys.argv else 'quiet\\n')\n"
+                       f"print(json.dumps({{'passed': {passed}}}))\n")
+            save(session_file("s1", "prose_cache"), {"reply": "a\nb", "command": "stale", "result": {"passed": True}})
+            self.assertEqual(self._shown("m1", 0, False, "a\n"), "")
+            self.assertEqual(self._shown("m1", 1, True, "b"), shown)
+            self.assertEqual(session_file("s1", "prose_cache").exists(), not passed)
+            self.assertEqual(claude.handle(stop).get("decision"), None if passed else "block")
+            self.assertEqual((self.repo / "calls.txt").read_text().split(), calls)
+
     def test_user_prompt_resets_stale_display_state(self):
         self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 1\n')
         self.write("check.py", "import json\nprint(json.dumps({'passed': True}))\n")
