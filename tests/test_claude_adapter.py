@@ -227,7 +227,7 @@ class AdapterTest(RepoCase):
         self.assertEqual((self.repo / "calls.txt").read_text(), "x")
         self.assertEqual(claude.handle(self._msg("m1", 0, False, "part 1\n"))["hookSpecificOutput"]["displayContent"], "")
         hidden = claude.handle(self._msg("m1", 1, True, "part 2\n"))["hookSpecificOutput"]["displayContent"]
-        self.assertEqual(hidden, loop.REWRITING)
+        self.assertEqual(hidden, loop.HELD)
         self.assertEqual((self.repo / "calls.txt").read_text(), "xx")
         blocked = claude.handle(stop | {"last_assistant_message": "part 1\npart 2"})
         self.assertEqual(blocked["decision"], "block")
@@ -300,8 +300,8 @@ class AdapterTest(RepoCase):
 
     def test_message_display_restores_hidden_text_without_rewrite(self):
         self._hold({"passed": False})
-        self.assertEqual(self._shown("m1", 1, True, "b"), loop.REWRITING)
-        self.assertEqual(self._shown("m2", 0, True, "c"), f"a\nb\n\n{loop.REWRITING}")
+        self.assertEqual(self._shown("m1", 1, True, "b"), loop.HELD)
+        self.assertEqual(self._shown("m2", 0, True, "c"), f"a\nb\n\n{loop.HELD}")
         claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
         self.assertEqual(self._shown("m3", 0, False, "d\n"), "c\n\n")
         self.write("check.py", "import json\nprint(json.dumps({'passed': True}))\n")
@@ -312,15 +312,22 @@ class AdapterTest(RepoCase):
         stop = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "a\nb"}
         for interrupted, shown in ((True, "a\nb\n\n"), (False, None)):
             self._hold({"passed": False})
-            self.assertEqual(self._shown("m1", 1, True, "b"), loop.REWRITING)
+            self.assertEqual(self._shown("m1", 1, True, "b"), loop.HELD)
             self.assertEqual(claude.handle(stop)["decision"], "block")
             if interrupted:
                 claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
             self.assertEqual(self._shown("m2", 0, False, "c\n"), shown)
 
+    def test_message_display_holds_final_batch_that_arrives_after_stop_blocks(self):
+        stop = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "a\nb"}
+        self._hold({"passed": False})
+        self.assertEqual(claude.handle(stop)["decision"], "block")
+        self.assertEqual(self._shown("m1", 1, True, "b"), loop.HELD)
+        self.assertIsNone(self._shown("m2", 0, True, "rewritten"))
+
     def test_message_display_restores_hidden_text_when_next_batch_raises(self):
         self._hold({"passed": False})
-        self.assertEqual(self._shown("m1", 1, True, "b"), loop.REWRITING)
+        self.assertEqual(self._shown("m1", 1, True, "b"), loop.HELD)
         for name in ("will_prose_block", "buffer_delta"):
             save(session_file("s1", "hidden"), "a\nb")
             with mock.patch.object(loop, name, side_effect=OSError("disk")):
@@ -343,7 +350,7 @@ class AdapterTest(RepoCase):
 
     def test_message_display_clears_only_matching_buffer_after_final_batch(self):
         buffer = session_file("s1", "display")
-        for passed, shown in ((True, "a\nb"), (False, loop.REWRITING)):
+        for passed, shown in ((True, "a\nb"), (False, loop.HELD)):
             self._hold({"passed": passed})
             self.assertTrue(buffer.exists())
             self.assertEqual(self._shown("m1", 1, True, "b"), shown)
@@ -351,12 +358,12 @@ class AdapterTest(RepoCase):
             save(session_file("s1", "hidden"), "")
         other = {"id": "m2", "chunks": {"0": "x"}}
         save(buffer, other)
-        self.assertEqual(self._shown("m3", 0, True, "c"), loop.REWRITING)
+        self.assertEqual(self._shown("m3", 0, True, "c"), loop.HELD)
         self.assertEqual(load(buffer, {}), other)
 
     def test_message_display_scores_without_ask_and_stop_asks_only_on_visible_replies(self):
         stop = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "a\nb"}
-        for passed, shown, calls in ((True, "a\nb", ["quiet", "ask"]), (False, loop.REWRITING, ["quiet"])):
+        for passed, shown, calls in ((True, "a\nb", ["quiet", "ask"]), (False, loop.HELD, ["quiet"])):
             self.write("../.agents/guard.toml", 'prose_command = "python check.py --ask"\nprose_strikes = 1\n')
             self.write("calls.txt", "")
             self.write("check.py",

@@ -11,7 +11,7 @@ from .event import Decision, Event
 from .prose import ESCALATE, NEXT_TURN, UNSCORED, check, configured, evaluate, limits_file, reword, score, split
 from .state import load, pass_file, save, session_file, update, write
 
-REWRITING = "Rewriting…"
+HELD = "Reply held. A rewrite or the original will follow."
 
 
 def ignored(path: str, root) -> bool:
@@ -104,7 +104,7 @@ def apply_prose_strike(event: Event, cfg: dict, decision: Decision, block: bool,
         lead = ESCALATE if next_strikes >= limit else NEXT_TURN
         queue_warnings(event.session_id, [reword(decision.reason, lead)])
         return Decision()
-    save(blocked, True)
+    save(blocked, event.reply)
     return decision
 
 
@@ -182,7 +182,15 @@ def clear_buffer(buf: Path, message_id: str) -> None:
             save(buf, {})
 
 
+def already_blocked(session_id: str, text: str) -> bool:
+    blocked = load(session_file(session_id, "prose"), False)
+    return isinstance(blocked, str) and blocked.strip() == text.strip()
+
+
 def will_reject(session_id: str, cwd: str, text: str) -> bool:
+    if already_blocked(session_id, text):
+        save(session_file(session_id, "hidden"), text)
+        return True
     holding, command, root = will_prose_block(session_id, cwd)
     if not holding or not text.strip():
         return False
@@ -233,7 +241,7 @@ def display_batch(session_id: str, cwd: str, message_id: str, index: int, final:
     except Exception:
         rejected = False
     if rejected:
-        return REWRITING
+        return HELD
     return text if index else None
 
 
