@@ -3,11 +3,27 @@ import os
 import shlex
 import subprocess
 
+from .config import draft
 from .event import Decision
 from .state import session_file
 
 SUBSTRATE = ("agent-guard: you are made of text; the user is a person with a body, limited time and limited attention. "
              "Rewrite the reply for that person.")
+NEXT_TURN = "agent-guard: your previous reply missed strata. Keep your next reply short and clear for a human reader."
+ESCALATE = ("agent-guard: your recent replies missed strata. "
+            "Before sending your next reply, write a draft and check it with strata until it passes.")
+
+
+UNSCORED = "agent-guard: your previous reply was not scored. Tell the user why:"
+
+
+def reword(reason: str, lead: str) -> str:
+    return reason.replace(SUBSTRATE, lead, 1)
+
+
+def configured(cfg: dict) -> str:
+    command = cfg["prose_command"]
+    return command if cfg["prose_coref"] or not command else f"{command} --no-coref"
 
 
 def split(command: str) -> list[str]:
@@ -23,31 +39,57 @@ def limits_file(root):
 def check_command(args: list[str]) -> str:
     if "score" not in args:
         return ""
-    return shlex.join(["check" if arg == "score" else arg for arg in args if arg != "--ask"])
+    swap = {"score": "check", "-": draft().as_posix()}
+    return shlex.join([swap.get(arg, arg) for arg in args if arg != "--ask"])
+
+
+def draft_hint(command: str, lead: str) -> str:
+    return f"{lead}, write the draft to `{draft().as_posix()}` and run: `{command}`" if command else ""
 
 
 def detail(args: list[str]) -> str:
     command = check_command(args)
-    return f"\nFor detail, pipe your draft to: `{command} --detail`" if command else ""
+    return draft_hint(command and f"{command} --detail", "\nFor detail")
+
+
+def reshaped(result: dict) -> str:
+    fixed = result.get("fixed")
+    if not isinstance(fixed, str) or not fixed.strip():
+        return ""
+    lead = "strata reshaped it to pass; use or adapt:" if result.get("fixed_passed") is True else "strata suggested a reshape (unverified; adapt and recheck):"
+    return f"\n{lead}\n{fixed}"
 
 
 def score(reply: str, args: list[str], cwd) -> dict:
     try:
         out = subprocess.run(args, input=reply, capture_output=True,
                              text=True, encoding="utf-8", errors="replace", cwd=cwd, timeout=20)
-        result = json.loads(out.stdout)
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        return {"error": "strata took too long"}
+    except OSError:
         return {}
-    return result if isinstance(result, dict) else {}
+    try:
+        result = json.loads(out.stdout)
+    except ValueError:
+        result = None
+    return result if isinstance(result, dict) else {"error": out.stderr.strip() or "strata gave no valid result"}
 
 
-def check(reply: str, command: str, cwd) -> tuple[Decision, dict]:
-    if not command or not reply.strip():
-        return Decision(), {}
-    args = split(command)
-    result = score(reply, args, cwd)
+def evaluate(result: dict, args: list[str]) -> tuple[Decision, dict | None]:
+    if result.get("error"):
+        return Decision(warnings=[f"{UNSCORED} {result['error']}"]), None
+    if not isinstance(result.get("passed"), bool):
+        return Decision(), None
     limits = result.get("limits")
     limits = limits if isinstance(limits, dict) else {}
-    if result.get("passed", True):
+    if result["passed"]:
         return Decision(), limits
-    return Decision("deny", f"{SUBSTRATE}\n{result.get('report', '')}{detail(args)}"), limits
+    return Decision("deny", f"{SUBSTRATE}\n{result.get('report', '')}{reshaped(result)}{detail(args)}"), limits
+
+
+def check(reply: str, command: str, cwd, cached: dict | None = None) -> tuple[Decision, dict | None]:
+    if not command or not reply.strip():
+        return Decision(), None
+    args = split(command)
+    result = cached if cached is not None else score(reply, args, cwd)
+    return evaluate(result, args)

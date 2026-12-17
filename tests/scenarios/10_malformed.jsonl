@@ -3,6 +3,6 @@
 {"step":"malformed","kind":"not_json","expect":"ask"}
 {"step":"malformed","kind":"array","expect":"ask"}
 {"step":"malformed","kind":"pre_missing_tool","expect":"ask"}
-{"step":"malformed","kind":"pre_bad_edits","expect":"ask"}
+{"step":"malformed","kind":"pre_bad_path","expect":"ask"}
 {"step":"malformed","kind":"stop_bad_session","retry":false,"expect":"block"}
-{"step":"malformed","kind":"stop_bad_session","retry":true,"expect":"allow"}
+{"step":"malformed","kind":"stop_bad_session","retry":true,"expect":"pass"}

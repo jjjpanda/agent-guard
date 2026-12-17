@@ -1,21 +1,23 @@
-from .config import GUARD_ROOT, enabled, for_path
 from . import prose
+from .config import GUARD_ROOT, enabled, for_path, trusted_repo
 from .state import load
 
 PROMPT = (
     "agent-guard: before you reply, ask yourself: Is this too much text? Will this confuse the user? "
     "Will this overwhelm the user? If yes, cut it down to what the user needs."
 )
-SELF_CHECK = "\nDraft the reply in your thinking first. Check each line against these Stop hook rules and fix it before you send:"
+SELF_CHECK = "\nDraft the reply in your thinking first. Aim for short, clear, scannable lines (strata warns on misses and blocks after repeats):"
 RULES = {
     "reply_words": "Use at most {} words.",
     "hard_words": "Keep rare words of 3+ syllables under {:.0%} of all words.",
     "sentence_words": "Keep each sentence to {} words or fewer.",
+    "breath_words": "Pause within {} words, as if read aloud. Commas, new lines and bullets are pauses.",
     "line_ideas": "Put at most {} clauses on one line. Split with new lines or bullets.",
     "idea_words": "Use at most {} words per clause on average. Cut filler.",
     "gap": "Keep each word within {} words of the word it modifies.",
     "block_words": "Keep each paragraph or list to {} words.",
     "block_lines": "Keep each paragraph or list to {} lines. Separate them with blank lines.",
+    "peak_live": "Keep at most {} topics active at once. Finish one before starting another.",
 }
 MANTRAS = (
     "\nMantras that support these axioms (context only; do not translate):\n"
@@ -44,6 +46,9 @@ def self_prompt() -> str:
 
 
 SELF = self_prompt()
+LEAK_CLAUSE = "; personal data never enters git tracking"
+UNTRUSTED = ("agent-guard: {root} is not in trusted_repos, so verification that runs repository code asks first. "
+             "Before you edit, ask the user whether to add it to trusted_repos in ~/.agents/guard.toml.")
 
 
 def rules(limits: dict) -> str:
@@ -58,10 +63,13 @@ def prompt(cwd: str) -> str:
     limits = load(prose.limits_file(cfg["root"]), {}) if enabled(cfg, "prose") else {}
     if not limits or not isinstance(limits, dict):
         return PROMPT
-    command = prose.check_command(prose.split(cfg["prose_command"]))
-    tail = f"\n\nFor a long reply, preemptively pipe the draft to: `{command}`" if command else ""
+    command = prose.check_command(prose.split(prose.configured(cfg)))
+    tail = prose.draft_hint(command, "\n\nRun strata freely as needed; for a long reply")
     return f"{PROMPT}\n{SELF_CHECK}\n{rules(limits)}{tail}"
 
 
 def session_prompt(cwd: str) -> str:
-    return SELF if enabled(for_path(cwd or "."), "self") else ""
+    cfg = for_path(cwd or ".")
+    text = SELF if enabled(cfg, "leak") else SELF.replace(LEAK_CLAUSE, "")
+    note = UNTRUSTED.format(root=cfg["root"].as_posix()) if cfg["root"] and not trusted_repo(cfg) else ""
+    return "\n".join(t for t in (text if enabled(cfg, "self") else "", note) if t)

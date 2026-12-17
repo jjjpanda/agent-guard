@@ -1,6 +1,6 @@
 import sys
 
-USAGE = "usage: guard.py claude | antigravity | gate [--changed|--staged] [--run-tests] [--install-hooks] [--repo PATH | --dirty SESSION]"
+USAGE = "usage: guard.py claude | antigravity | codex | opencode | gate [--changed|--staged] [--run-tests] [--install-hooks] [--repo PATH | --dirty SESSION]"
 
 
 def main(argv: list[str]) -> int:
@@ -12,6 +12,14 @@ def main(argv: list[str]) -> int:
         from .adapters import antigravity
 
         return antigravity.main()
+    if argv[:1] == ["codex"]:
+        from .adapters import codex
+
+        return codex.main()
+    if argv[:1] == ["opencode"]:
+        from .adapters import opencode
+
+        return opencode.main()
     if argv[:1] == ["gate"]:
         from .gate import main as gate
 

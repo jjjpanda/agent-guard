@@ -1,13 +1,13 @@
 {"layout":"super","description":"Edit child-a: stop blocks only child-a, failing gate keeps block, passing gate clears, second edit blocks again"}
-{"step":"pre","tool":"edit","path":"child-a/a.py","edits":[{"old":"a = 1","new":"a = 2"}],"expect":"allow"}
+{"step":"pre","tool":"edit","path":"child-a/a.py","edits":[{"old":"a = 1","new":"a = 2"}],"expect":"pass"}
 {"step":"fs","write":"child-a/a.py","content":"a = 2\n"}
 {"step":"post","tool":"edit","path":"child-a/a.py"}
 {"step":"stop","expect":"block","lists":["child-a"]}
 {"step":"gate","stub_exit":1,"expect_exit":1,"expect_calls":[{"repo":"child-a","cmd":"child-a-tests"}]}
 {"step":"stop","expect":"block","lists":["child-a"]}
 {"step":"gate","stub_exit":0,"expect_exit":0,"expect_calls":[{"repo":"child-a","cmd":"child-a-tests"}]}
-{"step":"stop","expect":"allow"}
-{"step":"pre","tool":"edit","path":"child-a/a.py","edits":[{"old":"a = 2","new":"a = 3"}],"expect":"allow"}
+{"step":"stop","expect":"pass"}
+{"step":"pre","tool":"edit","path":"child-a/a.py","edits":[{"old":"a = 2","new":"a = 3"}],"expect":"pass"}
 {"step":"fs","write":"child-a/a.py","content":"a = 3\n"}
 {"step":"post","tool":"edit","path":"child-a/a.py"}
 {"step":"stop","expect":"block","lists":["child-a"]}

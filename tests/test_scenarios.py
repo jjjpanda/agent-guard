@@ -8,6 +8,7 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent_guard.core.allow import verify_command
 
 from . import workspace as ws
 
@@ -41,6 +42,12 @@ def expand_content(step: dict) -> str:
     return step.get("content", "")
 
 
+def expand_command(step: dict, session_id: str) -> dict:
+    if "command" not in step:
+        return step
+    return step | {"command": step["command"].replace("{verify}", verify_command(session_id))}
+
+
 def format_path(rel: str, cwd_dir: Path, style: str = "rel") -> str:
     if not rel or style == "rel":
         return rel
@@ -66,6 +73,16 @@ def run_guard(args: list[str], stdin: bytes, env: dict[str, str], cwd: Path) -> 
         cwd=cwd,
         timeout=30,
     )
+
+
+CLAUDE_TOOLS = {
+    "bash": lambda step, path: ("Bash", {"command": step["command"]}),
+    "notebook": lambda step, path: ("NotebookEdit", {"notebook_path": path, "new_source": step.get("content", "")}),
+}
+ANTIGRAVITY_TOOLS = {
+    "bash": lambda step, path, cwd_dir: ("run_command", {"CommandLine": step["command"], "Cwd": str(cwd_dir)}),
+    "notebook": lambda step, path, cwd_dir: ("notebook_edit", {"NotebookPath": path, "Action": "edit"}),
+}
 
 
 def claude_payload(step: dict, cwd_dir: Path, session_id: str, mode: str) -> dict:
@@ -102,8 +119,8 @@ def claude_payload(step: dict, cwd_dir: Path, session_id: str, mode: str) -> dic
                     for e in edits
                 ],
             }
-    elif tool == "bash":
-        name, data = "Bash", {"command": step["command"]}
+    elif tool in CLAUDE_TOOLS:
+        name, data = CLAUDE_TOOLS[tool](step, path)
     elif "patterns" in step:
         name, data = "Glob", {"path": path, "pattern": step["patterns"][0]}
     else:
@@ -149,8 +166,8 @@ def antigravity_payload(step: dict, cwd_dir: Path, session_id: str) -> dict:
         else:
             name = "edit_file"
             args = {"Path": path, "Edits": [{"Target": e["old"], "Replacement": e["new"]} for e in edits]}
-    elif tool == "bash":
-        name, args = "run_command", {"CommandLine": step["command"], "Cwd": str(cwd_dir)}
+    elif tool in ANTIGRAVITY_TOOLS:
+        name, args = ANTIGRAVITY_TOOLS[tool](step, path, cwd_dir)
     elif "patterns" in step:
         name, args = "find_by_name", {"SearchDirectory": path, "Includes": step["patterns"]}
     else:
@@ -174,14 +191,14 @@ def malformed_stdin(step: dict, target: Target, cwd_dir: Path, session_id: str) 
     if target.harness == "claude":
         if kind == "pre_missing_tool":
             obj = {"hook_event_name": "PreToolUse"}
-        elif kind == "pre_bad_edits":
+        elif kind == "pre_bad_path":
             obj = {
                 "hook_event_name": "PreToolUse",
                 "tool_name": "Edit",
                 "cwd": str(cwd_dir),
                 "session_id": session_id,
                 "permission_mode": target.mode,
-                "tool_input": {"file_path": "app.py", "edits": "bad"},
+                "tool_input": {"file_path": ["bad"]},
             }
         elif kind == "stop_bad_session":
             obj = {"hook_event_name": "Stop", "session_id": ["bad"], "stop_hook_active": bool(step.get("retry", False))}
@@ -190,12 +207,12 @@ def malformed_stdin(step: dict, target: Target, cwd_dir: Path, session_id: str) 
         return json.dumps(obj).encode("utf-8")
     if kind == "pre_missing_tool":
         obj = {"hookEventName": "PreToolUse"}
-    elif kind == "pre_bad_edits":
+    elif kind == "pre_bad_path":
         obj = {
             "hookEventName": "PreToolUse",
             "conversationId": session_id,
             "cwd": str(cwd_dir),
-            "toolCall": {"name": "edit_file", "args": {"Path": "app.py", "Edits": "bad"}},
+            "toolCall": {"name": "edit_file", "args": {"Path": ["bad"]}},
         }
     elif kind == "stop_bad_session":
         obj = {
@@ -210,8 +227,11 @@ def malformed_stdin(step: dict, target: Target, cwd_dir: Path, session_id: str) 
 
 
 def check_claude_pre(expect: str, target: Target, raw: str, out: dict, index: int) -> None:
-    if expect == "allow":
-        assert raw.strip() == "", f"step {index}: expected empty output, got {raw!r}"
+    if expect == "pass":
+        specific = out.get("hookSpecificOutput", {})
+        assert not out or ("permissionDecision" not in specific and "additionalContext" in specific), (
+            f"step {index}: expected pass, got {raw!r}"
+        )
         return
     specific = out.get("hookSpecificOutput", {})
     decision = specific.get("permissionDecision")
@@ -230,26 +250,30 @@ def check_claude_pre(expect: str, target: Target, raw: str, out: dict, index: in
         raise ValueError(f"unknown expect: {expect}")
 
 
+def check_allow(target: Target, out: dict, index: int) -> None:
+    verdict = out.get("hookSpecificOutput", {}).get("permissionDecision") if target.harness == "claude" else out.get("decision")
+    assert verdict == "allow", f"step {index}: expected allow, got {out!r}"
+
+
 def check_pre(step: dict, target: Target, raw: str, index: int) -> None:
     expect = step["expect"]
     out = json.loads(raw) if raw.strip() else {}
+    if expect == "allow":
+        check_allow(target, out, index)
+        return
     if target.harness == "claude":
         check_claude_pre(expect, target, raw, out, index)
         return
     decision = out.get("decision")
     reason = out.get("reason", "")
-    if expect == "allow":
+    if expect == "pass":
         assert out == {"decision": "ask"}, f"step {index}: expected neutral ask, got {out!r}"
     elif expect == "deny":
         assert decision == "deny" and reason, f"step {index}: expected deny with reason, got {out!r}"
     elif expect == "ask":
         assert decision == "force_ask" and reason, f"step {index}: expected force_ask with reason, got {out!r}"
     elif expect == "force_ask":
-        if step.get("tool") in ("edit", "write"):
-            assert decision == "deny", f"step {index}: expected deny for protected edit/write, got {out!r}"
-            assert reason.startswith(MANUAL_ONLY), f"step {index}: expected MANUAL_ONLY reason, got {reason!r}"
-        else:
-            assert decision == "force_ask" and reason, f"step {index}: expected force_ask, got {out!r}"
+        assert decision == "force_ask" and reason, f"step {index}: expected force_ask, got {out!r}"
     else:
         raise ValueError(f"unknown expect: {expect}")
 
@@ -257,7 +281,7 @@ def check_pre(step: dict, target: Target, raw: str, index: int) -> None:
 def check_stop(step: dict, target: Target, raw: str, workspace: Path, session_id: str, index: int) -> None:
     expect = step["expect"]
     out = json.loads(raw) if raw.strip() else {}
-    if expect == "allow":
+    if expect == "pass":
         if target.harness == "claude":
             assert raw.strip() == "", f"step {index}: expected empty stop output, got {raw!r}"
         else:
@@ -282,7 +306,10 @@ def check_stop(step: dict, target: Target, raw: str, workspace: Path, session_id
         assert step["absent"] not in reason, f"step {index}: unexpected {step['absent']!r} in {reason!r}"
 
 
-def apply_fs(step: dict, workspace: Path) -> None:
+def apply_fs(step: dict, workspace: Path, home: Path | None = None) -> None:
+    if "home_write" in step:
+        ws.write_file(home or workspace, step["home_write"], expand_content(step))
+        return
     if "write" in step:
         ws.write_file(workspace, step["write"], expand_content(step))
         return
@@ -322,6 +349,17 @@ def load_scenarios() -> list[tuple[str, dict, list[dict]]]:
     return items
 
 
+def run_malformed_step(step, target, env, cwd_dir, workspace, session_id, index) -> None:
+    stdin = malformed_stdin(step, target, cwd_dir, session_id)
+    res = run_guard([target.harness], stdin, env, cwd_dir)
+    assert res.returncode == 0, f"step {index}: hook exit {res.returncode}: {res.stderr.decode()}"
+    raw = res.stdout.decode("utf-8")
+    if step["kind"].startswith("stop"):
+        check_stop(step, target, raw, workspace, session_id, index)
+    else:
+        check_pre(step, target, raw, index)
+
+
 def execute_scenario(cache: ws.TemplateCache, name: str, header: dict, steps: list[dict], target: Target) -> str | None:
     sandbox = Path(tempfile.mkdtemp(prefix="ag-sim-run-")).resolve()
     try:
@@ -337,6 +375,8 @@ def execute_scenario(cache: ws.TemplateCache, name: str, header: dict, steps: li
                 "TEMP": str(tmp_dir),
                 "TMP": str(tmp_dir),
                 "TMPDIR": str(tmp_dir),
+                "HOME": str(sandbox),
+                "USERPROFILE": str(sandbox),
                 "GUARD_STUB": str(stub_path),
                 "GUARD_STUB_LOG": str(stub_log),
             }
@@ -347,22 +387,16 @@ def execute_scenario(cache: ws.TemplateCache, name: str, header: dict, steps: li
                 continue
             kind = step["step"]
             if kind == "fs":
-                apply_fs(step, workspace)
+                apply_fs(step, workspace, sandbox)
                 continue
             if kind == "gate":
                 run_gate_step(step, workspace, env, stub_log, session_id, index)
                 continue
             cwd_dir = (workspace / step.get("cwd", ".")).resolve()
             if kind == "malformed":
-                stdin = malformed_stdin(step, target, cwd_dir, session_id)
-                res = run_guard([target.harness], stdin, env, cwd_dir)
-                assert res.returncode == 0, f"step {index}: hook exit {res.returncode}: {res.stderr.decode()}"
-                raw = res.stdout.decode("utf-8")
-                if step["kind"].startswith("stop"):
-                    check_stop(step, target, raw, workspace, session_id, index)
-                else:
-                    check_pre(step, target, raw, index)
+                run_malformed_step(step, target, env, cwd_dir, workspace, session_id, index)
                 continue
+            step = expand_command(step, session_id)
             if target.harness == "claude":
                 payload = claude_payload(step, cwd_dir, session_id, target.mode or "default")
             else:
