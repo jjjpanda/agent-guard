@@ -8,7 +8,7 @@ from unittest import mock
 from agent_guard.adapters import claude
 from agent_guard.core import brevity, loop, prose
 from agent_guard.core.rules import MANUAL_ONLY
-from agent_guard.core.state import load, session_file
+from agent_guard.core.state import load, save, session_file
 
 from .helpers import RepoCase
 
@@ -266,10 +266,69 @@ class AdapterTest(RepoCase):
                        "tool_input": {"file_path": "a.py", "content": "x = 1\n"}})
         self.assertEqual(claude.handle(self._msg("m1", 0, False, "wait")), {})
 
+    def _hold(self, result: dict) -> None:
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 1\n')
+        self.write("check.py", f"import json\nprint(json.dumps({result!r}))\n")
+        self.assertEqual(self._shown("m1", 0, False, "a\n"), "")
+
+    def _shown(self, *message) -> str | None:
+        return claude.handle(self._msg(*message)).get("hookSpecificOutput", {}).get("displayContent")
+
+    def test_message_display_flushes_when_edit_lands_mid_message(self):
+        self._hold({"passed": False})
+        claude.handle({"hook_event_name": "PostToolUse", "tool_name": "Write", "session_id": "s1", "cwd": str(self.repo),
+                       "tool_input": {"file_path": "a.py", "content": "x = 1\n"}})
+        self.assertEqual(self._shown("m1", 1, False, "b\n"), "")
+        self.assertEqual(self._shown("m1", 2, True, ""), "a\nb\n")
+
+    def test_message_display_stays_visible_when_holding_starts_mid_message(self):
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
+        self.assertIsNone(self._shown("m1", 0, False, "a\n"))
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 1\n')
+        self.assertIsNone(self._shown("m1", 1, False, "b\n"))
+        self.assertIsNone(self._shown("m1", 2, True, "c"))
+
+    def test_message_display_flushes_when_scoring_or_caching_raises(self):
+        for name in ("score", "save", "split"):
+            self._hold({"passed": False})
+            with mock.patch.object(loop, name, side_effect=OSError("disk")):
+                self.assertEqual(self._shown("m1", 1, True, "b"), "a\nb", name)
+
+    def test_message_display_flushes_unscored_failure(self):
+        self._hold({"passed": False, "error": "not ready"})
+        self.assertEqual(self._shown("m1", 1, True, "b"), "a\nb")
+
+    def test_message_display_restores_hidden_text_without_rewrite(self):
+        self._hold({"passed": False})
+        self.assertEqual(self._shown("m1", 1, True, "b"), loop.REWRITING)
+        self.assertEqual(self._shown("m2", 0, True, "c"), f"a\nb\n\n{loop.REWRITING}")
+        claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
+        self.assertEqual(self._shown("m3", 0, False, "d\n"), "c\n\n")
+        self.write("check.py", "import json\nprint(json.dumps({'passed': True}))\n")
+        self.assertEqual(self._shown("m3", 1, True, "e"), "d\ne")
+        self.assertIsNone(self._shown("m4", 0, True, "f"))
+
+    def test_message_display_restores_blocked_reply_when_rewrite_is_interrupted(self):
+        stop = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "a\nb"}
+        for interrupted, shown in ((True, "a\nb\n\n"), (False, None)):
+            self._hold({"passed": False})
+            self.assertEqual(self._shown("m1", 1, True, "b"), loop.REWRITING)
+            self.assertEqual(claude.handle(stop)["decision"], "block")
+            if interrupted:
+                claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
+            self.assertEqual(self._shown("m2", 0, False, "c\n"), shown)
+
+    def test_message_display_restores_hidden_text_when_next_batch_raises(self):
+        self._hold({"passed": False})
+        self.assertEqual(self._shown("m1", 1, True, "b"), loop.REWRITING)
+        for name in ("will_prose_block", "buffer_delta"):
+            save(session_file("s1", "hidden"), "a\nb")
+            with mock.patch.object(loop, name, side_effect=OSError("disk")):
+                self.assertEqual(self._shown("m2", 0, False, "c"), "a\nb\n\nc", name)
+
     def test_user_prompt_resets_stale_display_state(self):
         self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 1\n')
         self.write("check.py", "import json\nprint(json.dumps({'passed': True}))\n")
-        from agent_guard.core.state import save
         save(session_file("s1", "prose"), True)
         save(session_file("s1", "display"), {"id": "stale", "chunks": {"0": "old"}})
         claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})

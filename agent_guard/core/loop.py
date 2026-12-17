@@ -7,7 +7,7 @@ from . import allow, shell
 from .allow import verify_command
 from .config import enabled, for_path, resolve
 from .event import Decision, Event
-from .prose import ESCALATE, NEXT_TURN, UNSCORED, check, configured, limits_file, reword, score, split
+from .prose import ESCALATE, NEXT_TURN, UNSCORED, check, configured, evaluate, limits_file, reword, score, split
 from .state import load, pass_file, save, session_file, update, write
 
 REWRITING = "Rewriting…"
@@ -175,33 +175,52 @@ def buffer_delta(buf: Path, message_id: str, index: int, delta: str) -> None:
     update(buf, {}, add)
 
 
-def assemble_message(buf: Path, message_id: str, index: int, delta: str) -> str | None:
-    old = update(buf, {}, lambda _: {})
-    same_msg = old.get("id") == message_id
-    if index > 0 and not same_msg:
-        return None
-    chunks = dict(old["chunks"]) if same_msg else {}
-    chunks[str(index)] = delta
-    return "".join(chunks[k] for k in sorted(chunks, key=int))
+def will_reject(session_id: str, cwd: str, text: str) -> bool:
+    holding, command, root = will_prose_block(session_id, cwd)
+    if not holding or not text.strip():
+        return False
+    args = split(command)
+    result = score(text, args, root)
+    save(session_file(session_id, "prose_cache"), {"reply": text, "command": command, "result": result})
+    if evaluate(result, args)[0].action != "deny":
+        return False
+    save(session_file(session_id, "hidden"), text)
+    return True
 
 
 def display(session_id: str, cwd: str, message_id: str, index: int, final: bool, delta: str) -> str | None:
-    holding, command, root = will_prose_block(session_id, cwd)
+    restored = "" if index else update(session_file(session_id, "hidden"), "", lambda _: "")
+    if load(session_file(session_id, "prose"), False):
+        restored = ""
+    try:
+        shown = display_batch(session_id, cwd, message_id, index, final, delta)
+    except Exception:
+        shown = None
+    if not restored:
+        return shown
+    return f"{restored.rstrip()}\n\n{delta if shown is None else shown}"
+
+
+def display_batch(session_id: str, cwd: str, message_id: str, index: int, final: bool, delta: str) -> str | None:
     buf = session_file(session_id, "display")
-    if not holding:
-        save(buf, {})
+    held = load(buf, {}) if index else {}
+    chunks = held["chunks"] if held.get("id") == message_id else {}
+    if index and not chunks:
         return None
     if not final:
+        if not index and not will_prose_block(session_id, cwd)[0]:
+            return None
         buffer_delta(buf, message_id, index, delta)
         return ""
-    text = assemble_message(buf, message_id, index, delta)
-    if text is None or not text.strip():
-        return None if index == 0 else text
-    result = score(text, split(command), root)
-    save(session_file(session_id, "prose_cache"), {"reply": text, "command": command, "result": result})
-    if result.get("passed") is False:
+    chunks = {**chunks, str(index): delta}
+    text = "".join(chunks[k] for k in sorted(chunks, key=int))
+    try:
+        rejected = will_reject(session_id, cwd, text)
+    except Exception:
+        rejected = False
+    if rejected:
         return REWRITING
-    return None if index == 0 else text
+    return text if index else None
 
 
 def take_prose_cache(session_id: str, reply: str, command: str) -> dict | None:
