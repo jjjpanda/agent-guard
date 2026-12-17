@@ -23,7 +23,7 @@ from .shell import (
 
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
-SUBSTAGE = re.compile(r"&&|\|\||[;|\n`]|(?<![<>])&|&(?!(?:\d+|-)(?:[\s;|&<>()`]|$))|[$<>]\(")
+SUBSTAGE = re.compile(r"&&|\|\||[;|\r\n`]|(?<![<>])&|&(?!(?:\d+|-)(?:[\s;|&<>()`]|$))|[$<>]\(")
 EXTS = (".exe", ".cmd", ".bat")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "parallel", "iex",
           "invoke-expression", "trap", "su", "runuser", "script", "flock", "taskset", "chrt", "source", "."}

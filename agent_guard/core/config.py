@@ -48,7 +48,8 @@ DEFAULTS = {
 LISTS = ("protected", "firewall", "ask", "deny", "allow")
 LOCKED = ("protected", "firewall", "ask", "deny")
 USER_ONLY_SYNTAX = ("runner", "gate", "strata")
-TRUST_TO_DISABLE = ("leak", "leak_email", "leak_home", "leak_user", "commit", "stop", "tests", "seed_tests", "syntax")
+TRUST_TO_DISABLE = ("protected", "leak", "leak_email", "leak_home", "leak_user", "commit", "stop", "tests", "seed_tests",
+                    "syntax")
 SYNTAX_RANK = {"yes": 0, "ask": 1, "no": 2}
 OUTSIDE = "outside:"
 PLACEMENT = "{path}: outside the folders .agents/guard.toml allows for this file type (placement)"

@@ -42,7 +42,7 @@ POSIX_VALUE_FLAGS = {
 }
 CHDIR = {"cd", "chdir", "set-location", "sl", "pushd", "push-location"}
 TOKEN = re.compile(r'"([^"]+)"|\'([^\']+)\'|([^\s"\'<>|;&(),]+)')
-SEGMENTS = re.compile(r";|&&|\|\||\n")
+SEGMENTS = re.compile(r";|&&|\|\||[\r\n]")
 PIPE = re.compile(r"\|")
 VARIABLE = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
 ASSIGNED = re.compile(r"^\s*(?:export\s+|set\s+|\$)?([A-Za-z_]\w*)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;|&]*)\s*$", re.I)

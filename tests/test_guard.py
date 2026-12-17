@@ -345,6 +345,19 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("read", path="sealed/a.txt", cwd=cwd)).action, "deny")
         self.assertEqual(self.write_event("rules.md").action, "force_ask")
 
+    def test_untrusted_repo_keeps_builtin_protection(self):
+        for check in ("protected", "all"):
+            self.write(".agents/guard.toml", f'disable = ["{check}"]\n')
+            for rel in ("CLAUDE.md", ".git/hooks/pre-commit", ".agents/guard.toml"):
+                self.assertEqual(self.write_event(rel).action, "force_ask", (check, rel))
+
+    def test_carriage_return_splits_commands(self):
+        self.write("../.agents/guard.toml", 'allow = ["echo *"]\ndeny = ["rm *"]\nask = ["git push *"]\n')
+        for command, action in (("rm -rf /", "deny"), ("git push --force", "ask"), ("python evil.py", "ask"),
+                                ("Set-Content CLAUDE.md evil", "force_ask"), ("echo two", "allow")):
+            event = Event("bash", command=f"echo ok\r{command}", cwd=str(self.repo))
+            self.assertEqual(decide(event).action, action, command)
+
     def test_global_config_applies_outside_home_chain(self):
         home = self.repo.parent / "home"
         self.write("../home/.agents/guard.toml", 'deny = ["shred *"]\n')

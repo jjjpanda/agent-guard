@@ -117,4 +117,4 @@ def content(root: Path, rel: str, staged: bool) -> str | None:
             data = (root / rel).read_bytes()
         except OSError:
             return None
-    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    return data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")

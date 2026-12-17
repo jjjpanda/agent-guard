@@ -86,7 +86,7 @@ trusted_repos = ["~/projects/example"]
 Use absolute paths or `~/`. Paths resolve to their canonical location. Nested repositories and separate worktrees each need their own entry.
 Trust covers configured and discovered tests, local Python plugins and configured Node linters. These can execute arbitrary code from the checkout, including future changes.
 Explicit ask and deny rules still apply. A combined Stop gate asks if any repository needs approval.
-Untrusted repositories cannot disable `leak`, `commit`, `stop`, `tests`, `seed_tests` or `syntax`, and sessions in them start with a note to ask for trust.
+Untrusted repositories cannot disable `protected`, `leak`, `commit`, `stop`, `tests`, `seed_tests` or `syntax`, and sessions in them start with a note to ask for trust.
 
 For a single verification, approve the gate in the harness or run `python -I -S guard.py gate --changed --run-tests` yourself.
 The installed pre-commit and pre-push hooks block when verification needs approval or a saved `.local` hook would run in an untrusted repository.

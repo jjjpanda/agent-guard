@@ -47,6 +47,14 @@ class GateTest(RepoCase):
         for needle in ("comment is banned", "debug leftover", "leaks"):
             self.assertIn(needle, out)
 
+    def test_byte_order_mark_keeps_pragmas_and_lines(self):
+        self.write("a.py", "\ufeffx = 1  # noqa\n")
+        self.write("a.ps1", "\ufeff# requires -Version 5.1\n")
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 0, out)
+        self.write("a.py", "\ufeffx = 1\n# old\n")
+        self.assertIn("a.py:2: ", self.gate("--changed")[1])
+
     def test_placement_flags_new_files_at_commit(self):
         self.write(".agents/guard.toml", 'placement = { ".md" = ["notes/**", "README.md"] }\n')
         self.write("src/old.md", "x\n")
