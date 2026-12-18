@@ -1,0 +1,170 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const GUARD = fileURLToPath(new URL("guard.py", import.meta.url));
+const PYTHON = process.env.AGENT_GUARD_PYTHON || "python";
+const TIMEOUT_MS = 30000;
+const ACTION = { bash: "shell", write: "edit", patch: "edit", apply_patch: "edit" };
+const READS = new Set(["read", "glob", "grep"]);
+const EDITS = new Set(["edit", "write", "patch", "apply_patch"]);
+const SHELLS = new Set(["shell", "bash"]);
+
+function runGuard(payload, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(PYTHON, ["-I", "-S", GUARD, "opencode"], { cwd, windowsHide: true });
+    const timer = setTimeout(() => child.kill(), TIMEOUT_MS);
+    let out = "";
+    child.stdout.on("data", (chunk) => (out += chunk));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(`agent-guard exited with ${code}`));
+      try {
+        resolve(JSON.parse(out));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    child.stdin.end(JSON.stringify(payload));
+  });
+}
+
+function isGuarded(tool) {
+  return READS.has(tool) || EDITS.has(tool) || SHELLS.has(tool);
+}
+
+function sessionInfo(state, sessionID) {
+  return Promise.resolve()
+    .then(() => state.ctx.session.get({ sessionID }))
+    .catch(() => null);
+}
+
+async function sessionCwd(state, sessionID) {
+  const info = await sessionInfo(state, sessionID);
+  return info?.location?.directory || state.cwd;
+}
+
+async function rootSession(state, sessionID) {
+  if (!state.roots.has(sessionID)) {
+    const lookup = sessionInfo(state, sessionID).then((info) =>
+      info?.parentID ? rootSession(state, info.parentID) : sessionID,
+    );
+    state.roots.set(sessionID, lookup);
+  }
+  return state.roots.get(sessionID);
+}
+
+function verdict(result) {
+  const decision = result?.decision ?? "ask";
+  return { decision, reason: result?.reason || `agent-guard: ${decision}` };
+}
+
+function failedPre(error) {
+  return { decision: "ask", reason: `agent-guard: hook failed (${error.message}); manual review required.` };
+}
+
+async function pre(state, event) {
+  if (!isGuarded(event.tool)) return;
+  const cwd = await sessionCwd(state, event.sessionID);
+  const payload = { event: "pre", tool: event.tool, args: event.input ?? {}, session: event.sessionID, cwd };
+  const result = await runGuard(payload, cwd).catch(failedPre);
+  const { decision, reason } = verdict(result);
+  if (decision === "deny") throw new Error(reason);
+  const action = ACTION[event.tool] ?? event.tool;
+  if (decision === "allow") state.pending.set(event.id, { action, effect: "allow", reason });
+  else if (decision === "ask" || decision === "force_ask") state.pending.set(event.id, { action, effect: "ask", reason });
+}
+
+function evaluatePermission(state, event) {
+  if (event.source?.type !== "tool" || event.effect === "deny") return;
+  const entry = state.pending.get(event.source.id);
+  if (!entry || (entry.effect === "allow" && event.action !== entry.action)) return;
+  event.effect = entry.effect;
+  if (entry.effect !== "allow" && entry.reason) event.message = entry.reason;
+}
+
+async function post(state, event) {
+  state.pending.delete(event.id);
+  const error = event.status !== "completed";
+  if (!SHELLS.has(event.tool) && (error || !EDITS.has(event.tool))) return;
+  const session = await rootSession(state, event.sessionID);
+  const cwd = await sessionCwd(state, event.sessionID);
+  const payload = { event: "post", tool: event.tool, args: event.input ?? {}, session, cwd, error };
+  await runGuard(payload, cwd).catch(() => {});
+}
+
+async function addContext(state, event) {
+  const first = !state.seen.has(event.sessionID);
+  state.seen.add(event.sessionID);
+  const cwd = await sessionCwd(state, event.sessionID);
+  const payload = { event: "context", session: event.sessionID, cwd, first };
+  const result = await runGuard(payload, cwd).catch(() => ({}));
+  if (result?.text) event.system.push({ type: "text", text: result.text });
+}
+
+function textOf(message) {
+  if (typeof message?.content === "string") return message.content;
+  return (message?.content ?? [])
+    .filter((part) => part.type === "text")
+    .map((part) => part.text)
+    .join("\n");
+}
+
+async function lastReply(ctx, sessionID) {
+  const data = await ctx.session.context({ sessionID });
+  const messages = Array.isArray(data) ? data : (data?.messages ?? []);
+  return textOf(messages.filter((message) => message.type === "assistant").at(-1));
+}
+
+function failedStop(error, retry) {
+  return retry ? {} : { block: true, reason: `agent-guard: hook failed (${error.message}); manual review required.` };
+}
+
+async function stop(state, event) {
+  if ((event.background ?? []).some((item) => item.sessionID === event.sessionID)) return;
+  if ((await rootSession(state, event.sessionID)) !== event.sessionID) return;
+  const retry = state.blocked.has(event.sessionID);
+  const cwd = await sessionCwd(state, event.sessionID);
+  const reply = await lastReply(state.ctx, event.sessionID).catch(() => "");
+  const payload = { event: "stop", session: event.sessionID, cwd, reply, retry };
+  const result = await runGuard(payload, cwd).catch((error) => failedStop(error, retry));
+  if (!result?.block) {
+    state.blocked.delete(event.sessionID);
+    return;
+  }
+  state.blocked.add(event.sessionID);
+  await state.ctx.session.synthetic({ sessionID: event.sessionID, text: result.reason });
+}
+
+function watchInterrupts(state, controller) {
+  void (async () => {
+    for await (const event of state.ctx.event.subscribe({
+      types: ["session.execution.interrupted"],
+      signal: controller.signal,
+    })) {
+      state.blocked.delete(event?.data?.sessionID);
+    }
+  })().catch(() => {});
+}
+
+export const plugin = {
+  id: "agent-guard",
+  async setup(ctx) {
+    const state = {
+      ctx,
+      cwd: ctx.location.directory,
+      roots: new Map(),
+      pending: new Map(),
+      seen: new Set(),
+      blocked: new Set(),
+    };
+    const controller = new AbortController();
+    watchInterrupts(state, controller);
+    await ctx.tool.hook("execute.before", (event) => pre(state, event));
+    await ctx.permission.hook("evaluate", (event) => evaluatePermission(state, event));
+    await ctx.tool.hook("execute.after", (event) => post(state, event));
+    await ctx.session.hook("context", (event) => addContext(state, event));
+    await ctx.session.hook("experimental.idle", (event) => stop(state, event));
+    return () => controller.abort();
+  },
+};
