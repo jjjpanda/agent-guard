@@ -432,13 +432,12 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("bash", command="mv .claude .claude.bak", cwd=cwd)).action, "force_ask")
         self.assertEqual(decide(Event("bash", command="rm -rf data", cwd=cwd)).action, "deny")
 
-    def test_prose_block_carries_the_reshape(self):
-        failed = {"passed": False, "report": "FAIL", "limits": {}, "fixed": "- Run the test,\n  - and if it fails,"}
+    def test_prose_block_carries_the_clause_list(self):
+        failed = {"passed": False, "report": "FAIL", "limits": {}, "outline": "1. L1 main 3w: Run the test"}
         with mock.patch.object(prose, "score", return_value=failed):
             decision, _ = prose.check("Run the test, and if it fails, check the log.", "strata score -", ".")
         self.assertEqual(decision.action, "deny")
-        self.assertIn("suggested a reshape", decision.reason)
-        self.assertIn("  - and if it fails,", decision.reason)
+        self.assertIn(f"{prose.OUTLINE}\n1. L1 main 3w: Run the test", decision.reason)
 
     def test_approves_only_exact_gate_and_draft_commands(self):
         cwd = str(self.repo)

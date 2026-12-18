@@ -172,12 +172,9 @@ class AdapterTest(RepoCase):
         self.assertEqual(load(session_file("s1", "prose_strikes"), 0), 0)
         self.assertFalse(any(w.startswith(prose.UNSCORED) for w in load(session_file("s1", "warnings"), [])))
 
-    def test_reshaped_distinguishes_unverified_and_passed(self):
-        self.assertIn("suggested a reshape", prose.reshaped({"fixed": "short reply"}))
-        self.assertNotIn("reshaped it to pass", prose.reshaped({"fixed": "short reply"}))
-        self.assertIn("reshaped it to pass", prose.reshaped({"fixed": "short reply", "fixed_passed": True}))
-        self.assertNotIn("suggested a reshape", prose.reshaped({"fixed": "short reply", "fixed_passed": True}))
-        self.assertEqual(prose.reshaped({"fixed": "   "}), "")
+    def test_outlined_needs_text(self):
+        for outline in (None, 3, "   "):
+            self.assertEqual(prose.outlined({"outline": outline}), "")
 
     def test_self_on_session_start(self):
         payload = {"hook_event_name": "SessionStart", "session_id": "s1", "cwd": str(self.repo)}

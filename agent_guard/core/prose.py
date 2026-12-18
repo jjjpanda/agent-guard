@@ -13,7 +13,8 @@ NEXT_TURN = "agent-guard: your previous reply missed strata. Keep your next repl
 ESCALATE = ("agent-guard: your recent replies missed strata. "
             "Before sending your next reply, write a draft and check it with strata until it passes.")
 
-
+OUTLINE = ("strata read these clauses. Each row: number, line, role, words, ->parent clause, [topics shared with other clauses]. "
+           "Cut, merge or move clauses; do not send this list:")
 UNSCORED = "agent-guard: your previous reply was not scored. Tell the user why:"
 
 
@@ -52,12 +53,9 @@ def detail(args: list[str]) -> str:
     return draft_hint(command and f"{command} --detail", "\nFor detail")
 
 
-def reshaped(result: dict) -> str:
-    fixed = result.get("fixed")
-    if not isinstance(fixed, str) or not fixed.strip():
-        return ""
-    lead = "strata reshaped it to pass; use or adapt:" if result.get("fixed_passed") is True else "strata suggested a reshape (unverified; adapt and recheck):"
-    return f"\n{lead}\n{fixed}"
+def outlined(result: dict) -> str:
+    outline = result.get("outline")
+    return f"\n{OUTLINE}\n{outline}" if isinstance(outline, str) and outline.strip() else ""
 
 
 def score(reply: str, args: list[str], cwd) -> dict:
@@ -84,7 +82,7 @@ def evaluate(result: dict, args: list[str]) -> tuple[Decision, dict | None]:
     limits = limits if isinstance(limits, dict) else {}
     if result["passed"]:
         return Decision(), limits
-    return Decision("deny", f"{SUBSTRATE}\n{result.get('report', '')}{reshaped(result)}{detail(args)}"), limits
+    return Decision("deny", f"{SUBSTRATE}\n{result.get('report', '')}{outlined(result)}{detail(args)}"), limits
 
 
 def check(reply: str, command: str, cwd, cached: dict | None = None) -> tuple[Decision, dict | None]:
