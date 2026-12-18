@@ -186,3 +186,53 @@ await hooks["execute.after"]({ id: "5", sessionID: "o4", status: "completed", to
         self.assertEqual(len(loop.dirty("o2")), 1)
         self.assertEqual(len(loop.dirty("o3")), 1)
         self.assertEqual(len(loop.dirty("o4")), 1)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_clears_blocked_on_interrupt_and_failure(self):
+        self.write("a.py", "x = 1\n")
+        self.write("../.agents/guard.toml", "stop_retries = 1\n")
+        out = self._run_plugin_node("""
+const hooks = {}
+const hook = (name, fn) => { hooks[name] = fn }
+const events = []
+let notify = null
+const emit = (ev) => { events.push(ev); if (notify) { const r = notify; notify = null; r() } }
+const event = {
+  subscribe({ signal }) {
+    return {
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            while (!events.length) {
+              if (signal.aborted) return { done: true }
+              await new Promise((resolve) => {
+                notify = resolve
+                signal.addEventListener("abort", resolve, { once: true })
+              })
+            }
+            return { value: events.shift(), done: false }
+          }
+        }
+      }
+    }
+  }
+}
+const session = {
+  hook,
+  context: async () => [],
+  synthetic: async () => { console.log("blocked") },
+}
+const cleanup = await plugin.setup({
+  tool: { hook }, permission: { hook }, session, event, location: { directory: process.cwd() }
+})
+await hooks["execute.after"]({ id: "1", sessionID: "s1", status: "completed", tool: "shell", input: { command: "echo x > a.py" } })
+await hooks["experimental.idle"]({ sessionID: "s1", background: [] })
+emit({ type: "session.execution.failed", data: { sessionID: "s1" } })
+await new Promise((r) => setTimeout(r, 20))
+await hooks["experimental.idle"]({ sessionID: "s1", background: [] })
+emit({ type: "session.execution.interrupted", data: { sessionID: "s1" } })
+await new Promise((r) => setTimeout(r, 20))
+await hooks["experimental.idle"]({ sessionID: "s1", background: [] })
+await cleanup()
+""")
+        self.assertEqual(out, ["blocked", "blocked", "blocked"])

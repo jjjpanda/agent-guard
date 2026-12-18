@@ -139,7 +139,7 @@ async function stop(state, event) {
 function watchInterrupts(state, controller) {
   void (async () => {
     for await (const event of state.ctx.event.subscribe({
-      types: ["session.execution.interrupted"],
+      types: ["session.execution.interrupted", "session.execution.failed"],
       signal: controller.signal,
     })) {
       state.blocked.delete(event?.data?.sessionID);
