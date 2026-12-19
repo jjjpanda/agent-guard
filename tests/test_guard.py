@@ -2,10 +2,11 @@ import getpass
 import os
 import unittest
 
+from pathlib import Path
 from unittest import mock
 
 from agent_guard.core import allow, leak, loop, prose, shell
-from agent_guard.core.config import DEFAULTS, GUARD_ROOT, draft, load, state_dir
+from agent_guard.core.config import DEFAULTS, GUARD_ROOT, draft, host_temp, load, state_dir
 from agent_guard.core.event import Event
 from agent_guard.core.rules import HOME_FILES
 from agent_guard.core.guard import decide, screen
@@ -471,6 +472,16 @@ class GuardTest(RepoCase):
     def test_state_dir_falls_back_per_user(self):
         with mock.patch.dict(os.environ, {"TMPDIR": "", "TEMP": "", "TMP": ""}):
             self.assertEqual(state_dir().name, f"agent-guard-{getpass.getuser()}")
+
+    def test_state_dir_unwraps_appcontainer_temp(self):
+        sandbox = r"C:\Users\alice\AppData\Local\Packages\sandbox.{1234}\AC\Temp"
+        self.assertEqual(host_temp(sandbox), r"C:\Users\alice\AppData\Local\Temp")
+        self.assertEqual(host_temp(r"C:\Users\alice\AppData\Local\Temp"), r"C:\Users\alice\AppData\Local\Temp")
+        if os.name == "nt":
+            with mock.patch.dict(os.environ, {"TMPDIR": "", "TEMP": sandbox, "TMP": sandbox}):
+                self.assertEqual(state_dir(), Path(os.path.realpath(r"C:\Users\alice\AppData\Local\Temp\agent-guard")))
+            with mock.patch.dict(os.environ, {"TMPDIR": sandbox, "TEMP": sandbox}):
+                self.assertEqual(state_dir(), Path(os.path.realpath(sandbox + r"\agent-guard")))
 
     def test_ask_runners_and_custom_rules(self):
         cwd = str(self.repo)

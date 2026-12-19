@@ -64,7 +64,13 @@ def load(path: Path) -> list[dict]:
 - **Claude Code:** merge [hooks.sample.json](hooks.sample.json) into `~/.claude/settings.json`.
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
 - **Codex:** merge [hooks.codex.sample.json](hooks.codex.sample.json) into `~/.codex/hooks.json`. Asks become denies. Allowed calls keep Codex's native approval behavior.
-- **opencode (v2):** copy [opencode.sample.js](opencode.sample.js) into `~/.config/opencode/plugins/` (uses `@opencode/plugin` / `Plugin.define`) and set its guard path.
+- **opencode (v2):** add a plugin in `~/.config/opencode/plugins/` that wraps [opencode.js](opencode.js):
+  ```js
+  import { Plugin } from "@opencode/plugin";
+  import { plugin } from "file:///path/to/agent-guard/opencode.js";
+  export default Plugin.define(plugin);
+  ```
+  Set `AGENT_GUARD_PYTHON` if `python` is not on `PATH`.
   - In `~/.config/opencode/opencode.json`, set `permissions` rules for `edit` and `shell` to `ask` (e.g., `[{"action": "edit", "resource": "*", "effect": "ask"}, {"action": "shell", "resource": "*", "effect": "ask"}]`); the plugin then allows, asks or denies each call.
 - **Config:** copy [guard.sample.toml](guard.sample.toml) to `~/.agents/guard.toml`.
   - Repo configuration can customize checks. It cannot grant trust, add `allow` rules while untrusted, remove inherited path protections or override inherited ask and deny rules.

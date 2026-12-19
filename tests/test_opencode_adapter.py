@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from agent_guard.core.event import Decision
 from .helpers import RepoCase
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
-SAMPLE = ENTRY.parent / "opencode.sample.js"
+PLUGIN = ENTRY.parent / "opencode.js"
 
 
 class AdapterTest(RepoCase):
@@ -137,21 +138,18 @@ class AdapterTest(RepoCase):
         self.assertTrue(run({"event": "stop", "session": ["bad"]})["block"])
         self.assertEqual(run({"event": "stop", "session": ["bad"], "retry": True}), {})
 
-    def test_sample_v2_wiring(self):
-        text = SAMPLE.read_text(encoding="utf-8")
-        for needle in ('"@opencode/plugin"', "Plugin.define", "guard.py", '"opencode"',
+    def test_plugin_v2_wiring(self):
+        text = PLUGIN.read_text(encoding="utf-8")
+        for needle in ("export const plugin", "guard.py", '"opencode"',
                        'ctx.tool.hook("execute.before"', 'ctx.permission.hook("evaluate"',
                        'ctx.tool.hook("execute.after"', 'ctx.session.hook("context"',
                        'ctx.session.hook("experimental.idle"', "ctx.session.synthetic"):
             self.assertIn(needle, text)
 
     def _run_plugin_node(self, body: str) -> list[str]:
-        source = SAMPLE.read_text(encoding="utf-8")
-        source = source.replace('import { Plugin } from "@opencode/plugin"', 'const Plugin = { define: x => x }')
-        source = source.replace("export default Plugin.define", "const plugin = Plugin.define")
-        source = source.replace('"/path/to/agent-guard/guard.py"', json.dumps(str(ENTRY)))
-        source = source.replace('["python",', "[" + json.dumps(sys.executable) + ",")
-        run = subprocess.run(["node", "--input-type=module"], input=source + "\n" + body,
+        source = f"import {{ plugin }} from {json.dumps(PLUGIN.as_uri())}\n" + body
+        env = os.environ | {"AGENT_GUARD_PYTHON": sys.executable}
+        run = subprocess.run(["node", "--input-type=module"], input=source, env=env,
                              cwd=self.repo, capture_output=True, text=True, check=True)
         return run.stdout.splitlines()
 
@@ -163,13 +161,13 @@ const hooks = {}
 const hook = (name, fn) => { hooks[name] = fn }
 await plugin.setup({ tool: { hook }, permission: { hook }, session: { hook }, location: { directory: process.cwd() } })
 await hooks["execute.before"]({ id: "1", tool: "shell", input: { command: "git status" } })
-for (const action of ["external_directory", "shell"]) {
-  const event = { source: { type: "tool", id: "1" }, action, effect: "ask" }
+for (const [action, effect] of [["external_directory", "ask"], ["shell", "ask"], ["shell", "deny"]]) {
+  const event = { source: { type: "tool", id: "1" }, action, effect }
   hooks.evaluate(event)
   console.log(event.effect)
 }
 """)
-        self.assertEqual(out, ["ask", "allow"])
+        self.assertEqual(out, ["ask", "allow", "deny"])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_execute_after_error_records_shell_only(self):
@@ -182,7 +180,59 @@ await hooks["execute.after"]({ id: "1", sessionID: "o1", status: "error", tool: 
 await hooks["execute.after"]({ id: "2", sessionID: "o1", status: "error", tool: "edit", input: { filePath: "a.py", oldString: "x = 1", newString: "x = 2" } })
 await hooks["execute.after"]({ id: "3", sessionID: "o2", status: "error", tool: "shell", input: { command: "echo x > a.py" } })
 await hooks["execute.after"]({ id: "4", sessionID: "o3", status: "error", tool: "bash", input: { command: "echo x > a.py" } })
+await hooks["execute.after"]({ id: "5", sessionID: "o4", status: "completed", tool: "shell", input: { command: "echo x > a.py" } })
 """)
         self.assertEqual(loop.dirty("o1"), [])
         self.assertEqual(len(loop.dirty("o2")), 1)
         self.assertEqual(len(loop.dirty("o3")), 1)
+        self.assertEqual(len(loop.dirty("o4")), 1)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_clears_blocked_on_interrupt_and_failure(self):
+        self.write("a.py", "x = 1\n")
+        self.write("../.agents/guard.toml", "stop_retries = 1\n")
+        out = self._run_plugin_node("""
+const hooks = {}
+const hook = (name, fn) => { hooks[name] = fn }
+const events = []
+let notify = null
+const emit = (ev) => { events.push(ev); if (notify) { const r = notify; notify = null; r() } }
+const event = {
+  subscribe({ signal }) {
+    return {
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            while (!events.length) {
+              if (signal.aborted) return { done: true }
+              await new Promise((resolve) => {
+                notify = resolve
+                signal.addEventListener("abort", resolve, { once: true })
+              })
+            }
+            return { value: events.shift(), done: false }
+          }
+        }
+      }
+    }
+  }
+}
+const session = {
+  hook,
+  context: async () => [],
+  synthetic: async () => { console.log("blocked") },
+}
+const cleanup = await plugin.setup({
+  tool: { hook }, permission: { hook }, session, event, location: { directory: process.cwd() }
+})
+await hooks["execute.after"]({ id: "1", sessionID: "s1", status: "completed", tool: "shell", input: { command: "echo x > a.py" } })
+await hooks["experimental.idle"]({ sessionID: "s1", background: [] })
+emit({ type: "session.execution.failed", data: { sessionID: "s1" } })
+await new Promise((r) => setTimeout(r, 20))
+await hooks["experimental.idle"]({ sessionID: "s1", background: [] })
+emit({ type: "session.execution.interrupted", data: { sessionID: "s1" } })
+await new Promise((r) => setTimeout(r, 20))
+await hooks["experimental.idle"]({ sessionID: "s1", background: [] })
+await cleanup()
+""")
+        self.assertEqual(out, ["blocked", "blocked", "blocked"])

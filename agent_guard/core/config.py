@@ -66,8 +66,18 @@ def user() -> str:
         return str(os.getuid()) if hasattr(os, "getuid") else "user"
 
 
+def host_temp(base: str) -> str:
+    lower = base.replace("/", "\\").rstrip("\\").lower()
+    marker = "\\appdata\\local\\packages\\"
+    if marker in lower and lower.endswith("\\ac\\temp"):
+        return base[:lower.index(marker)] + "\\AppData\\Local\\Temp"
+    return base
+
+
 def state_dir() -> Path:
     base = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP")
+    if base and os.name == "nt" and not os.environ.get("TMPDIR"):
+        base = host_temp(base)
     return Path(os.path.realpath(Path(base) / "agent-guard" if base else Path("/tmp") / f"agent-guard-{user()}"))
 
 
