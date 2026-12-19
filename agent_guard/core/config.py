@@ -15,11 +15,26 @@ HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 GLOB = re.compile(r"[*?\[]")
 MEMO = {"depth": 0, "roots": {}, "loaded": {}, "sealed": {}}
+RISKY = [
+    "rm *", "del *", "erase *", "rmdir *", "Remove-Item *", "unlink *", "shred *", "srm *", "truncate *", "dd *",
+    "find * -delete *", "git reset --hard *", "git reset * --hard *", "git clean *", "git restore *", "git checkout -- *",
+    "git checkout * -- *", "git checkout . *", "git checkout -f *", "git stash drop *", "git stash clear *",
+    "git branch -D *", "git worktree remove *", "git push *", "gh pr create *", "gh pr merge *", "gh pr close *",
+    "gh pr comment *", "gh pr edit *", "gh pr review *", "gh issue create *", "gh issue close *", "gh issue comment *",
+    "gh issue edit *", "gh release *", "gh repo create *", "gh repo edit *", "gh repo delete *", "gh api -X *",
+    "gh api * -X *", "gh api --method *", "gh api * --method *", "npm publish *", "cargo publish *", "twine upload *",
+    "uv publish *", "docker push *", "format *", "diskpart *", "shutdown *", "reg delete *", "terraform destroy *",
+]
+PRIVATE = [
+    ".ssh", ".aws", ".gnupg", ".netrc", ".git-credentials", ".config/gh", "AppData/Roaming/GitHub CLI",
+    ".codex/auth.json", ".claude/.credentials.json", ".gemini/oauth_creds.json", ".env", "*/.env",
+]
 DEFAULTS = {
     "disable": [],
     "protected": [],
     "firewall": [],
-    "ask": [],
+    "private": PRIVATE,
+    "ask": RISKY,
     "allow": [],
     "trusted_repos": [],
     "deny": [],
@@ -39,18 +54,18 @@ DEFAULTS = {
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
     "prose_coref": True,
     "syntax": {
-        "plain": "yes", "chain": "yes", "pipe": "yes", "group": "ask", "quote": "yes", "nullout": "yes",
-        "fileout": "ask", "envpre": "ask", "argvar": "ask", "cmdvar": "ask", "subst": "ask", "heredoc": "ask",
-        "func": "ask", "wrap": "ask", "sudo": "ask", "bg": "ask", "comment": "ask", "malformed": "ask",
-        "unlisted": "yes", "runner": "ask", "gate": "yes", "install": "ask", "strata": "yes",
+        "plain": "yes", "chain": "yes", "pipe": "yes", "group": "pass", "quote": "yes", "nullout": "yes",
+        "fileout": "pass", "envpre": "pass", "argvar": "pass", "cmdvar": "pass", "subst": "pass", "heredoc": "pass",
+        "func": "pass", "wrap": "pass", "sudo": "ask", "bg": "pass", "comment": "pass", "malformed": "pass",
+        "unlisted": "yes", "runner": "pass", "gate": "yes", "install": "ask", "strata": "yes",
     },
 }
-LISTS = ("protected", "firewall", "ask", "deny", "allow")
-LOCKED = ("protected", "firewall", "ask", "deny")
+LISTS = ("protected", "firewall", "private", "ask", "deny", "allow")
+LOCKED = ("protected", "firewall", "private", "ask", "deny")
 USER_ONLY_SYNTAX = ("runner", "gate", "strata")
 TRUST_TO_DISABLE = ("protected", "leak", "leak_email", "leak_home", "leak_user", "commit", "stop", "tests", "seed_tests",
                     "syntax")
-SYNTAX_RANK = {"yes": 0, "ask": 1, "no": 2}
+SYNTAX_RANK = {"yes": 0, "pass": 1, "ask": 2, "no": 3}
 OUTSIDE = "outside:"
 PLACEMENT = "{path}: outside the folders .agents/guard.toml allows for this file type (placement)"
 
@@ -197,13 +212,23 @@ def recall(kind: str, key, find):
     return MEMO[kind][key]
 
 
+def builtin() -> dict:
+    return DEFAULTS | {key: [(home(), pattern) for pattern in DEFAULTS[key]] for key in LISTS}
+
+
+def replaced(data: dict) -> dict:
+    return {key: [] for key in LISTS if key in data or {key, "all"} & {*data.get("disable", ())}}
+
+
 def load(root: Path | None) -> dict:
-    cfg, locks = dict(DEFAULTS), None
+    cfg, locks = builtin(), None
     for base in bases(root):
         if not (base / CONFIG).is_file():
             continue
         own = same(base, home())
         data = parsed(base / CONFIG)
+        if own:
+            cfg |= replaced(data)
         merge(cfg, data, base)
         trusted = own or trusted_repo(dict(cfg, root=root))
         if not own:

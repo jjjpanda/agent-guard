@@ -24,7 +24,8 @@ class AdapterTest(RepoCase):
         cases = {
             ("Bash", "git status"): None,
             ("Bash", "ls"): None,
-            ("Bash", "python x.py"): "deny",
+            ("Bash", "python x.py"): None,
+            ("Bash", "rm x.py"): "deny",
             ("apply_patch", patch): None,
             ("apply_patch", "garbage"): "deny",
             ("mcp__x__read", ""): None,

@@ -37,6 +37,7 @@ LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox
              "jest", "vitest", "mocha", "bundle", "rails", "composer", "mix", "sbt", "swift", "stack", "cabal", "uv",
              "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke", "pip", "pip3", "pipx"}
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
+SHORT_FLAG = re.compile(r"-[A-Za-z]")
 
 
 def verify_command(session_id: str) -> str:
@@ -66,6 +67,8 @@ def path_args(words: list[str], base: str) -> list[str]:
 
 
 def folded(text: str, i: int, loose: bool) -> str:
+    if SHORT_FLAG.fullmatch(text):
+        return text
     return os.path.normcase(text) if loose or i == 0 or ("/" in text and not text.startswith("-")) else text
 
 
@@ -262,7 +265,7 @@ def rule_hit(command: str, cwd: str, key: str) -> bool:
 
 def rule_reason(command: str, cwd: str) -> str:
     if rule_hit(command, cwd, "ask"):
-        return "agent-guard: command matches ask rule in .agents/guard.toml; confirm before running."
+        return "agent-guard: command matches an ask rule (built in, or from .agents/guard.toml); confirm before running."
     return ""
 
 
@@ -284,9 +287,3 @@ def runner(command: str, cwd: str) -> str:
     found = (runner_name(words[0]) for text in dict.fromkeys((command, expanded(command)))
              for words, _ in located(text, cwd))
     return next((name for name in found if name), "")
-
-
-def runner_reason(command: str, cwd: str) -> str:
-    if not (name := runner(command, cwd)):
-        return ""
-    return f"agent-guard: {name} is not allow-listed; confirm before running."

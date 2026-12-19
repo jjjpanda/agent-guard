@@ -74,10 +74,10 @@ class AdapterTest(RepoCase):
             ("write", json.dumps({"filePath": "CLAUDE.md", "content": "x\n"})): "force_ask",
             ("shell", json.dumps({"command": "git status"})): "allow",
             ("shell", json.dumps({"command": "ls"})): "pass",
-            ("shell", json.dumps({"command": "python a.py"})): "ask",
+            ("shell", json.dumps({"command": "python a.py"})): "pass",
             ("shell", json.dumps({"command": "rm -rf /tmp/x"})): "deny",
             ("bash", json.dumps({"command": "git status"})): "allow",
-            ("bash", json.dumps({"command": "python a.py"})): "ask",
+            ("bash", json.dumps({"command": "git push"})): "ask",
             ("other_write", "{}"): "pass",
         }
         found = {k: self.call("pre", k[0], json.loads(k[1]))["decision"] for k in cases}
@@ -297,7 +297,7 @@ console.log(await before({ tool: "write", input: { filePath: "a.py", content: "x
     def test_plugin_code_mode_throws_on_ask(self):
         self.write("CLAUDE.md", "rules\n")
         out = self._run_plugin_node(SETUP + """
-console.log(await before({ codemode: true, tool: "shell", input: { command: "python a.py" } }))
+console.log(await before({ codemode: true, tool: "shell", input: { command: "git push" } }))
 console.log(await before({ codemode: true, tool: "write", input: { filePath: "CLAUDE.md", content: "x" } }))
 console.log(await before({ codemode: true, tool: "shell", input: { command: "ls" } }))
 """)

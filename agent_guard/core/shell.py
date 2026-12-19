@@ -6,7 +6,7 @@ from itertools import islice
 from . import seed
 from .config import enabled, for_path, matches, resolve, sealed_below
 from .event import Decision
-from .rules import protected
+from .rules import private, protected
 
 MOVES = {"mv", "move", "move-item", "mi"}
 TARGET_DIRECTORY = {"cp", "mv", "install", "ln"}
@@ -363,6 +363,8 @@ def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
         if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
             yield Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
         elif path in targets and (decision := written_path(path, cfg)):
+            yield decision
+        elif (decision := private(path, cfg)).action != "pass":
             yield decision
 
 

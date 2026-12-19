@@ -83,7 +83,7 @@ class SyntaxTest(RepoCase):
         for entries in ('"~/repo"', '["repo"]', '["~"]', '["~/repo/*"]'):
             self.write("../.agents/guard.toml", f"trusted_repos = {entries}\n")
             self.assertEqual(self.action(gate), "ask")
-        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo/./"]\n')
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo/./"]\n[syntax]\nrunner = "ask"\n')
         self.assertEqual(self.action(gate), "allow")
         self.assertEqual(self.action("python other.py"), "ask")
         self.git("init", "-q", "child")
@@ -112,14 +112,14 @@ class SyntaxTest(RepoCase):
     def test_default_policy(self):
         self.write("../.agents/guard.toml", 'allow = ["git status *", "git log *", "head *", "echo *"]\n')
         cases = {"git status": "allow", "git status | head": "allow", "git status 2>&1": "allow",
-                 "echo 'a b'": "allow", 'echo "unclosed': "ask", 'echo "a\\"b"': "ask",
-                 "git status && git log": "allow", "git status > out.txt": "ask", "make": "pass", "python a.py": "ask"}
+                 "echo 'a b'": "allow", 'echo "unclosed': "pass", 'echo "a\\"b"': "pass",
+                 "git status && git log": "allow", "git status > out.txt": "pass", "make": "pass", "python a.py": "pass"}
         self.assertEqual({c: self.action(c) for c in cases}, cases)
 
     def test_chain_takes_the_strictest_piece(self):
         self.write("../.agents/guard.toml", 'allow = ["git *", "echo *"]\nask = ["git push *"]\ndeny = ["git reset *"]\n')
-        pieces = {"git log": "allow", "make": "pass", "git push": "ask", "python a.py": "ask", "echo $HOME": "ask",
-                  "echo x > a.txt": "ask", "git reset": "deny"}
+        pieces = {"git log": "allow", "make": "pass", "git push": "ask", "python a.py": "pass", "echo $HOME": "pass",
+                  "echo x > a.txt": "pass", "git reset": "deny"}
         for joiner in (" && ", " || ", "; ", "\n"):
             for piece, expected in pieces.items():
                 for command in (f"git status{joiner}{piece}", f"{piece}{joiner}git status"):
@@ -128,7 +128,7 @@ class SyntaxTest(RepoCase):
             self.assertEqual(self.action(f"make{joiner}git push"), "ask")
 
     def test_prompt_explains_which_setting_applies(self):
-        self.write("../.agents/guard.toml", 'allow = ["git status"]\n[syntax]\nplain = "ask"\nunlisted = "ask"\n')
+        self.write("../.agents/guard.toml", 'allow = ["git status"]\n[syntax]\nplain = "ask"\nunlisted = "ask"\nrunner = "ask"\n')
         self.write(".agents/guard.toml", 'test_command = "pytest"\n')
         for command, detail in (("git status", "allow-listed"), ("python app.py", "python is not allow-listed"),
                                 ("ls", "missing from the allow list"), (loop.verify_command("s1"), "trusted_repos")):
@@ -144,6 +144,7 @@ class SyntaxTest(RepoCase):
         self.assertEqual({c: self.action(c) for c in cases}, cases)
 
     def test_own_commands(self):
+        self.write("../.agents/guard.toml", '[syntax]\nrunner = "ask"\n')
         python = sys.executable.replace("\\", "/")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests"), "allow")
         self.assertEqual(self.action(f'"{python}" -I -S "{ENTRY}" gate --changed --run-tests'), "allow")
@@ -161,6 +162,7 @@ class SyntaxTest(RepoCase):
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks --repo ."), "ask")
 
     def test_repo_exec_requires_confirmation(self):
+        self.write("../.agents/guard.toml", '[syntax]\nrunner = "ask"\n')
         python = sys.executable.replace("\\", "/")
         self.write(".agents/guard.toml", 'test_command = "pytest -q"\n')
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --changed --run-tests"), "ask")
@@ -185,7 +187,7 @@ class SyntaxTest(RepoCase):
     def test_untrusted_repo_cannot_loosen_syntax(self):
         self.write("../.agents/guard.toml", 'allow = ["echo *"]\n')
         self.write(".agents/guard.toml", '[syntax]\nargvar = "yes"\n')
-        self.assertEqual(self.action("echo $HOME"), "ask")
+        self.assertEqual(self.action("echo $HOME"), "pass")
         self.write("../.agents/guard.toml", 'allow = ["echo *"]\ntrusted_repos = ["~/repo"]\n')
         self.assertEqual(self.action("echo $HOME"), "allow")
 
@@ -208,6 +210,7 @@ class SyntaxTest(RepoCase):
             self.assertEqual(self.action(command), "deny", command)
 
     def test_strata_and_install_limits(self):
+        self.write("../.agents/guard.toml", '[syntax]\nrunner = "ask"\n')
         python = sys.executable.replace("\\", "/")
         with contextlib.redirect_stdout(io.StringIO()):
             install(self.repo)
@@ -220,7 +223,7 @@ class SyntaxTest(RepoCase):
         for command in ("git status 2>&1", "git status > /dev/null", "git status < /dev/null"):
             self.assertEqual(self.action(command), "deny", command)
         self.write("../.agents/guard.toml", 'allow = ["git *"]\n')
-        self.assertEqual(self.action("git status > out.txt"), "ask")
+        self.assertEqual(self.action("git status > out.txt"), "pass")
         self.write("../.agents/guard.toml", 'allow = ["git status"]\n')
         self.assertEqual(self.action("git status 2>&1"), "allow")
         self.assertNotEqual(self.action("> /dev/null"), "allow")

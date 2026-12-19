@@ -2,7 +2,8 @@ import fnmatch
 import os
 from pathlib import Path
 
-from .config import GUARD_ROOT, draft, home, matches, same, state_dir, under
+from .config import GUARD_ROOT, draft, enabled, home, matches, same, state_dir, under
+from .event import Decision
 
 RULE_FILES = {"agents.md", "claude.md", "gemini.md", "opencode.json", "opencode.jsonc"}
 CONFIG = {
@@ -56,6 +57,12 @@ def guard_file(path: str, cfg: dict) -> bool:
         or under(path, GUARD_ROOT)
         or (under(path, state_dir()) and not same(path, draft()))
     )
+
+
+def private(path: str, cfg: dict) -> Decision:
+    if enabled(cfg, "private") and matches(path, cfg["private"]):
+        return Decision("ask", f"agent-guard: {path} is private; confirm before it is read or changed.")
+    return Decision()
 
 
 def protected(path: str, cfg: dict) -> bool:

@@ -1,5 +1,4 @@
 trusted_repos = []
-ask = ["git push *"]
 leak_patterns_file = ".agents/leaks.local"
 test_timeout = 150
 seed_tests = 3

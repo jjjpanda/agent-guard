@@ -27,7 +27,7 @@ def pre(payload: dict) -> dict:
 
 class AdapterTest(RepoCase):
     def test_gate_command_approved(self):
-        for command, expected in (("git status", None), ("python other.py", "ask"), ("node a.js", "ask")):
+        for command, expected in (("git status", None), ("python other.py", None), ("git push", "ask")):
             out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command},
                                      "permission_mode": "auto"}))
             self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, command)
@@ -74,7 +74,7 @@ class AdapterTest(RepoCase):
     def test_plain_ask_stays_ask_in_auto_mode(self):
         powershell = pre({"tool_name": "PowerShell", "cwd": str(self.repo), "tool_input": {"command": "Set-Content CLAUDE.md x"}})
         self.assertNotEqual(claude.handle(powershell), {})
-        payload = pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": "echo x > a.py"}, "permission_mode": "auto"})
+        payload = pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": "rm a.py"}, "permission_mode": "auto"})
         self.assertEqual(claude.handle(payload)["hookSpecificOutput"]["permissionDecision"], "ask")
 
     def test_warning_goes_to_additional_context(self):

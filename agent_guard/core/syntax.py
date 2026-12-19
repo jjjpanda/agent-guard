@@ -154,7 +154,7 @@ def verdict(values: dict, approved: bool, runner: str = "") -> Decision | None:
         if flagged:
             details = " ".join(reason(k, runner, level) for k in flagged)
             return Decision(action, f"agent-guard: {details}")
-    return Decision("allow") if approved else None
+    return Decision("allow") if approved and "pass" not in values.values() else None
 
 
 def decide(command: str, cwd: str, table: dict | None, allow_enabled: bool = True, session_id: str = "") -> Decision | None:
@@ -169,9 +169,7 @@ def decide(command: str, cwd: str, table: dict | None, allow_enabled: bool = Tru
     if table is None:
         if values:
             return verdict(values, False)
-        if allow_enabled and owned and all(owned):
-            return Decision("allow")
-        return Decision("ask", message) if (message := allow.runner_reason(command, cwd)) else None
+        return Decision("allow") if allow_enabled and owned and all(owned) else None
     approved = bool(parts) and all(parts)
     runner = "" if approved else allow.runner(command, cwd)
     key = "plain" if approved else "runner" if runner else "unlisted"

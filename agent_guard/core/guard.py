@@ -4,7 +4,7 @@ import re
 from . import allow, seed, shell, syntax
 from .config import GLOB, enabled, for_path, matches, remembered, repo_root, resolve, sealed_below
 from .event import Decision, Event, strongest
-from .rules import protected
+from .rules import private, protected
 
 
 def check_file(event: Event) -> Decision:
@@ -13,10 +13,10 @@ def check_file(event: Event) -> Decision:
     if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
         return Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
     if event.tool == "read":
-        return Decision()
+        return private(path, cfg)
     if enabled(cfg, "protected") and protected(path, cfg):
         return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
-    return seed.check(path, cfg) if enabled(cfg, "seed_tests") else Decision()
+    return strongest([private(path, cfg), seed.check(path, cfg) if enabled(cfg, "seed_tests") else Decision()])
 
 
 def check_read(event: Event) -> Decision:

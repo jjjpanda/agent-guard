@@ -169,8 +169,8 @@ class GuardTest(RepoCase):
         for command in ("cat .agents/hooks.json 2>/dev/null", "cat CLAUDE.md 2>&1", "type CLAUDE.md >NUL",
                         "cat CLAUDE.md > $null", 'echo "print(1 > 0)" CLAUDE.md', "echo 'a > CLAUDE.md'"):
             self.assertEqual(screen(Event("bash", command=command, cwd=cwd)).action, "pass", command)
-        self.assertEqual(decide(Event("bash", command='python -c "print(1 > 0)" CLAUDE.md', cwd=cwd)).action, "ask")
-        self.assertEqual(decide(Event("bash", command="echo x > a.py", cwd=cwd)).action, "ask")
+        self.assertEqual(decide(Event("bash", command='python -c "print(1 > 0)" CLAUDE.md', cwd=cwd)).action, "pass")
+        self.assertEqual(decide(Event("bash", command="echo x > a.py", cwd=cwd)).action, "pass")
 
     def test_firewall_ancestor_search_asks(self):
         self.write(".agents/guard.toml", 'firewall = ["data/sealed"]\n')
@@ -261,28 +261,28 @@ class GuardTest(RepoCase):
         self.write("../.agents/guard.toml", 'allow = ["git status *", "echo *", "git branch -d *"]\n')
         self.write(".agents/guard.toml", 'deny = ["cat /dev/null *"]\n')
         cwd = str(self.repo)
-        cases = {"git status -s": "allow", "echo hi && git status": "allow", "echo hi && rm x": "pass",
+        cases = {"git status -s": "allow", "echo hi && git status": "allow", "echo hi && rm x": "ask",
                  "echo $(rm x)": "ask", "echo x > CLAUDE.md": "force_ask", "cat /dev/null > a.txt": "deny",
                  "git status; cat /dev/null": "deny", "git -C /etc status": "pass", "git --exec-path=/x status": "pass",
-                 'git -c "core.fsmonitor=sh x" status': "pass", "echo x >> ~/.bashrc": "ask", "echo hi > /dev/null": "allow",
-                 "./evil/git status": "pass", "evil/git status": "pass", "PATH=./evil git status": "ask",
-                 "PATH=./evil; git status": "ask", "GIT_CONFIG_COUNT=1 git status": "ask",
-                 "git status 2>&1": "allow", "echo hi >& a.txt": "ask", "echo a \\ #; cat /dev/null x": "deny",
-                 "echo ${x:- #}; cat /dev/null x": "deny", "echo payload >& git status": "ask", "echo a >&2": "allow",
-                 "git branch -d f": "allow", "git branch -D f": "pass", "echo x >& CLAUDE.md": "force_ask",
+                 'git -c "core.fsmonitor=sh x" status': "pass", "echo x >> ~/.bashrc": "pass", "echo hi > /dev/null": "allow",
+                 "./evil/git status": "pass", "evil/git status": "pass", "PATH=./evil git status": "pass",
+                 "PATH=./evil; git status": "pass", "GIT_CONFIG_COUNT=1 git status": "pass",
+                 "git status 2>&1": "allow", "echo hi >& a.txt": "pass", "echo a \\ #; cat /dev/null x": "deny",
+                 "echo ${x:- #}; cat /dev/null x": "deny", "echo payload >& git status": "pass", "echo a >&2": "allow",
+                 "git branch -d f": "allow", "git branch -D f": "ask", "echo x >& CLAUDE.md": "force_ask",
                  "C=cat; $C /dev/null x": "deny", "f() { cat /dev/null x; }; f": "deny", "coproc cat /dev/null x": "deny",
                  "trap 'cat /dev/null x' EXIT": "deny", "coproc N { cat /dev/null x; }": "deny",
                  "function f { cat /dev/null x; }; f": "deny", "setsid cat /dev/null x": "deny",
                  "flock /tmp/l cat /dev/null x": "deny", 'su -c "cat /dev/null x"': "deny",
                  'script -qc "cat /dev/null x" /dev/null': "deny", "echo a <# #> ; cat /dev/null x": "deny",
-                 "echo a <# # #> ; cat /dev/null x": "deny", "echo a #> ; git status": "ask",
+                 "echo a <# # #> ; cat /dev/null x": "deny", "echo a #> ; git status": "pass",
                  "echo <<echo\necho '\necho\ncat /dev/null x\necho <<echo\necho '\necho": "deny",
                  "echo <<echo\necho '\necho\nprintf x > CLAUDE.md\necho <<echo\necho '\necho": "force_ask"}
         found = {c: decide(Event("bash", command=c, cwd=cwd)).action for c in cases}
         self.assertEqual(found, cases)
 
     def test_repo_config_loosens_except_scripts(self):
-        self.write("../.agents/guard.toml", 'allow = ["git status *"]\ntrusted_repos = ["~/repo"]\n'
+        self.write("../.agents/guard.toml", 'allow = ["git status *"]\ntrusted_repos = ["~/repo"]\nask = []\n'
                                              'prose_command = "python ok.py"\nprose_strikes = 3\n'
                                              '[syntax]\nsudo = "no"\nfileout = "ask"\npipe = "yes"\nrunner = "ask"\n')
         self.write(".agents/guard.toml", 'allow = ["rm *", "python *", "bash *", "./run.sh *", "make *", "pytest *", "git *",'
@@ -305,8 +305,8 @@ class GuardTest(RepoCase):
         self.assertEqual((cfg["prose_command"], cfg["prose_strikes"]), ("python ok.py", 9))
 
     def test_untrusted_repo_allow_rules_are_ignored(self):
-        self.write(".agents/guard.toml", 'allow = ["rm *", "curl *"]\n')
-        for command in ("rm x", "curl http://x"):
+        self.write(".agents/guard.toml", 'allow = ["touch *", "curl *"]\n')
+        for command in ("touch x", "curl http://x"):
             self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "pass", command)
 
     def test_long_heredoc_loads_each_config_once(self):
@@ -337,11 +337,12 @@ class GuardTest(RepoCase):
             self.assertEqual(decide(Event("read", path=str(link / "private/x"), cwd=str(self.repo))).action, "deny")
 
     def test_repo_disable_loosens_but_keeps_firewall(self):
-        self.write("../.agents/guard.toml", 'firewall = ["*/sealed/*"]\nprotected = ["*/rules.md"]\n')
+        self.write("../.agents/guard.toml", 'firewall = ["*/sealed/*"]\nprotected = ["*/rules.md"]\n[syntax]\nsubst = "ask"\n')
         self.write(".agents/guard.toml", 'disable = ["syntax", "firewall", "protected"]\n')
         cwd = str(self.repo)
         self.assertEqual(decide(Event("bash", command="echo $(id)", cwd=cwd)).action, "ask")
-        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\nfirewall = ["*/sealed/*"]\nprotected = ["*/rules.md"]\n')
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\nfirewall = ["*/sealed/*"]\nprotected = ["*/rules.md"]\n'
+                                             '[syntax]\nsubst = "ask"\n')
         self.assertEqual(decide(Event("bash", command="echo $(id)", cwd=cwd)).action, "pass")
         self.assertEqual(decide(Event("read", path="sealed/a.txt", cwd=cwd)).action, "deny")
         self.assertEqual(self.write_event("rules.md").action, "force_ask")
@@ -354,7 +355,7 @@ class GuardTest(RepoCase):
 
     def test_carriage_return_splits_commands(self):
         self.write("../.agents/guard.toml", 'allow = ["echo *"]\ndeny = ["rm *"]\nask = ["git push *"]\n')
-        for command, action in (("rm -rf /", "deny"), ("git push --force", "ask"), ("python evil.py", "ask"),
+        for command, action in (("rm -rf /", "deny"), ("git push --force", "ask"), ("python evil.py", "pass"),
                                 ("Set-Content CLAUDE.md evil", "force_ask"), ("echo two", "allow")):
             event = Event("bash", command=f"echo ok\r{command}", cwd=str(self.repo))
             self.assertEqual(decide(event).action, action, command)
@@ -483,7 +484,40 @@ class GuardTest(RepoCase):
             with mock.patch.dict(os.environ, {"TMPDIR": sandbox, "TEMP": sandbox}):
                 self.assertEqual(state_dir(), Path(os.path.realpath(sandbox + r"\agent-guard")))
 
+    def test_default_asks_cover_risky_commands(self):
+        def found(commands):
+            return {c: decide(Event("bash", command=c, cwd=str(self.repo))).action for c in commands}
+        risky = ("rm x", "find . -delete", "git reset HEAD~1 --hard", "git -C sub reset --hard", "git clean -fd", "git checkout .",
+                 "git checkout main -- a.txt", "git stash drop", "git branch -D x", "git push", "for r in a b; do git -C $r push; done",
+                 "gh pr merge 1", "gh api -X DELETE repos/a/b", "npm publish", "sudo ls")
+        plain = ("git add a.txt", "git commit -m x", "git checkout main", "git reset --soft HEAD~1", "git branch -d x", "git stash",
+                 "python a.py", "find . -name a", "mv a b", "for f in a b; do echo $f; done", "echo hi > a.txt", "npm start &")
+        self.assertEqual(found(risky), dict.fromkeys(risky, "ask"))
+        self.assertEqual(found(plain), dict.fromkeys(plain, "pass"))
+        self.write(".agents/guard.toml", 'disable = ["ask", "private"]\nask = []\nprivate = []\n')
+        self.assertEqual(found(risky), dict.fromkeys(risky, "ask"))
+        self.write("../.agents/guard.toml", 'ask = ["make deploy"]\n')
+        self.assertEqual(found(["rm x", "make deploy"]), {"rm x": "pass", "make deploy": "ask"})
+        self.write("../.agents/guard.toml", 'disable = ["ask"]\n')
+        self.assertEqual(found(["rm x"]), {"rm x": "pass"})
+
+    def test_private_files_ask_without_blocking_their_parents(self):
+        cwd, home = str(self.repo), str(self.repo.parent)
+        for tool in ("read", "edit"):
+            for path in ("~/.ssh/id_rsa", "~/.codex/auth.json", ".env", "sub/.env"):
+                wanted = "force_ask" if tool == "edit" and "auth.json" in path else "ask"
+                self.assertEqual(decide(Event(tool, path=path, cwd=cwd)).action, wanted, (tool, path))
+        for command in ("cat ~/.ssh/id_rsa", "cat .env | head", "python -c \"open('.env')\"", "echo x > .env"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
+        for command in ("ls ~", "cat .env.example", "echo $HOME"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "pass", command)
+        self.assertEqual(decide(Event("read", path=home, cwd=cwd)).action, "pass")
+        self.write("../.agents/guard.toml", 'private = ["notes"]\n')
+        self.assertEqual(decide(Event("read", path="~/.ssh/id_rsa", cwd=cwd)).action, "pass")
+        self.assertEqual(decide(Event("read", path="~/notes/a.md", cwd=cwd)).action, "ask")
+
     def test_ask_runners_and_custom_rules(self):
+        self.write("../.agents/guard.toml", '[syntax]\nrunner = "ask"\n')
         cwd = str(self.repo)
         def bash(command):
             return decide(Event("bash", command=command, cwd=cwd)).action

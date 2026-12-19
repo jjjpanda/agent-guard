@@ -478,7 +478,7 @@ class GateTest(RepoCase):
         for root in (self.repo, self.repo / "sub"):
             cfg = load(root)
             self.assertTrue(all(enabled(cfg, check) for check in checks), root)
-            self.assertEqual((cfg["seed_tests"], cfg["stop_retries"], cfg["syntax"]["argvar"]), (3, 2, "ask"))
+            self.assertEqual((cfg["seed_tests"], cfg["stop_retries"], cfg["syntax"]["argvar"]), (3, 2, "pass"))
             self.assertEqual((cfg["leak_patterns"], cfg["leak_patterns_file"]), (["HOMELEAK"], str(self.repo.parent / "leaks.txt")))
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo/sub"]\nleak_patterns = ["HOMELEAK"]\n')
         cfg = load(self.repo / "sub")

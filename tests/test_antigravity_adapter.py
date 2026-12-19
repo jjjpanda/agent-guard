@@ -60,13 +60,13 @@ class AdapterTest(RepoCase):
 
     def test_ask_maps_to_force_ask(self):
         self.write("a.py", "x = 1\n")
-        out = antigravity.handle(self.pre("run_command", {"CommandLine": "echo y = 2 > a.py"}))
+        out = antigravity.handle(self.pre("run_command", {"CommandLine": "rm a.py"}))
         self.assertEqual(out["decision"], "force_ask")
 
-    def test_runners_force_ask_but_gate_allowed(self):
+    def test_risky_commands_force_ask_but_gate_allowed(self):
         gate = loop.verify_command("c1")
         self.assertEqual(antigravity.handle(self.pre("run_command", {"CommandLine": gate}))["decision"], "allow")
-        for command in ("python other.py", "node a.js"):
+        for command in ("git push", "git reset --hard"):
             self.assertEqual(antigravity.handle(self.pre("run_command", {"CommandLine": command}))["decision"], "force_ask", command)
 
     def test_protected_edit_force_asks(self):

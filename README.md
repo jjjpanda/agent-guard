@@ -122,9 +122,12 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 ## Allowed commands
 
 - `allow`, `ask` and `deny` take patterns like `git status *`.
+- By default, the guard asks only before acts that are hard to undo: deleting, discarding work, pushing, publishing and wiping disks.
+- It also asks before touching `private` files, such as SSH keys, saved logins and `.env`.
+- Everything else goes to the harness, including scripts. The guard cannot see what a script does.
+- Setting `ask` or `private` in `~/.agents/guard.toml` replaces that default list. A repository can only add to it.
 - A command skips the guard prompt only if every part is allowed. Denials take precedence over confirmation requests.
-- Scripts prompt; unlisted commands go to the harness, even inside a chain.
-- `[syntax]` sets `yes`, `ask` or `no` per kind of shell syntax.
+- `[syntax]` sets `yes`, `pass`, `ask` or `no` per kind of shell syntax. `pass` never prompts, and never auto-approves an allowed command.
 
 ## Reply complexity
 
