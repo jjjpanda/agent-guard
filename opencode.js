@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const GUARD = fileURLToPath(new URL("guard.py", import.meta.url));
+const GUARD_DIR = fileURLToPath(new URL(".", import.meta.url));
 const PYTHON = process.env.AGENT_GUARD_PYTHON || "python";
 const TIMEOUT_MS = 30000;
 const ACTION = { bash: "shell", write: "edit", patch: "edit", apply_patch: "edit" };
@@ -9,9 +10,9 @@ const READS = new Set(["read", "glob", "grep"]);
 const EDITS = new Set(["edit", "write", "patch", "apply_patch"]);
 const SHELLS = new Set(["shell", "bash"]);
 
-function runGuard(payload, cwd) {
+function runGuard(payload) {
   return new Promise((resolve, reject) => {
-    const child = spawn(PYTHON, ["-I", "-S", GUARD, "opencode"], { cwd, windowsHide: true });
+    const child = spawn(PYTHON, ["-I", "-S", GUARD, "opencode"], { cwd: GUARD_DIR, windowsHide: true });
     const timer = setTimeout(() => child.kill(), TIMEOUT_MS);
     let out = "";
     child.stdout.on("data", (chunk) => (out += chunk));
@@ -25,6 +26,7 @@ function runGuard(payload, cwd) {
         reject(error);
       }
     });
+    child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify(payload));
   });
 }
@@ -67,12 +69,13 @@ async function pre(state, event) {
   if (!isGuarded(event.tool)) return;
   const cwd = await sessionCwd(state, event.sessionID);
   const payload = { event: "pre", tool: event.tool, args: event.input ?? {}, session: event.sessionID, cwd };
-  const result = await runGuard(payload, cwd).catch(failedPre);
+  const result = await runGuard(payload).catch(failedPre);
   const { decision, reason } = verdict(result);
-  if (decision === "deny") throw new Error(reason);
+  const asks = decision === "ask" || decision === "force_ask";
+  if (decision === "deny" || (asks && event.codemode)) throw new Error(reason);
   const action = ACTION[event.tool] ?? event.tool;
   if (decision === "allow") state.pending.set(event.id, { action, effect: "allow", reason });
-  else if (decision === "ask" || decision === "force_ask") state.pending.set(event.id, { action, effect: "ask", reason });
+  else if (asks) state.pending.set(event.id, { action, effect: "ask", reason });
 }
 
 function evaluatePermission(state, event) {
@@ -90,7 +93,8 @@ async function post(state, event) {
   const session = await rootSession(state, event.sessionID);
   const cwd = await sessionCwd(state, event.sessionID);
   const payload = { event: "post", tool: event.tool, args: event.input ?? {}, session, cwd, error };
-  await runGuard(payload, cwd).catch(() => {});
+  const result = await runGuard(payload).catch(failedPre);
+  if (!result || result.decision) state.unrecorded.set(session, verdict(result).reason);
 }
 
 async function addContext(state, event) {
@@ -98,7 +102,7 @@ async function addContext(state, event) {
   state.seen.add(event.sessionID);
   const cwd = await sessionCwd(state, event.sessionID);
   const payload = { event: "context", session: event.sessionID, cwd, first };
-  const result = await runGuard(payload, cwd).catch(() => ({}));
+  const result = await runGuard(payload).catch(() => ({}));
   if (result?.text) event.system.push({ type: "text", text: result.text });
 }
 
@@ -120,20 +124,28 @@ function failedStop(error, retry) {
   return retry ? {} : { block: true, reason: `agent-guard: hook failed (${error.message}); manual review required.` };
 }
 
+function takeUnrecorded(state, sessionID, retry) {
+  const reason = state.unrecorded.get(sessionID);
+  if (retry || !reason) return "";
+  state.unrecorded.delete(sessionID);
+  return `${reason} An edit may be unrecorded; run \`python -I -S "${GUARD}" gate --changed --run-tests\` in each edited repo before you stop.`;
+}
+
 async function stop(state, event) {
-  if ((event.background ?? []).some((item) => item.sessionID === event.sessionID)) return;
+  if ((event.background ?? []).some((item) => item.kind === "subagent" && item.sessionID === event.sessionID)) return;
   if ((await rootSession(state, event.sessionID)) !== event.sessionID) return;
   const retry = state.blocked.has(event.sessionID);
   const cwd = await sessionCwd(state, event.sessionID);
   const reply = await lastReply(state.ctx, event.sessionID).catch(() => "");
   const payload = { event: "stop", session: event.sessionID, cwd, reply, retry };
-  const result = await runGuard(payload, cwd).catch((error) => failedStop(error, retry));
-  if (!result?.block) {
+  const result = await runGuard(payload).catch((error) => failedStop(error, retry));
+  const reasons = [takeUnrecorded(state, event.sessionID, retry), result?.block ? result.reason : ""].filter(Boolean);
+  if (!reasons.length) {
     state.blocked.delete(event.sessionID);
     return;
   }
   state.blocked.add(event.sessionID);
-  await state.ctx.session.synthetic({ sessionID: event.sessionID, text: result.reason });
+  await state.ctx.session.synthetic({ sessionID: event.sessionID, text: reasons.join("\n") });
 }
 
 function watchInterrupts(state, controller) {
@@ -157,6 +169,7 @@ export const plugin = {
       pending: new Map(),
       seen: new Set(),
       blocked: new Set(),
+      unrecorded: new Map(),
     };
     const controller = new AbortController();
     watchInterrupts(state, controller);

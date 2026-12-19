@@ -15,6 +15,16 @@ from .helpers import RepoCase
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
 PLUGIN = ENTRY.parent / "opencode.js"
+SETUP = """
+const hooks = {}
+const hook = (name, fn) => { hooks[name] = fn }
+const session = { hook, context: async () => [], synthetic: async ({ text }) => console.log(`blocked ${text}`) }
+await plugin.setup({ tool: { hook }, permission: { hook }, session, location: { directory: process.cwd() } })
+const before = (event) => hooks["execute.before"]({ id: "1", sessionID: "s1", ...event }).then(() => "passed", (e) => `threw ${e.message}`)
+const after = (event) => hooks["execute.after"]({ id: "1", sessionID: "s1", status: "completed", ...event })
+const idle = (background = []) => hooks["experimental.idle"]({ sessionID: "s1", background })
+const effect = (action) => { const e = { source: { type: "tool", id: "1" }, action, effect: "none" }; hooks.evaluate(e); return e.effect }
+"""
 
 
 class AdapterTest(RepoCase):
@@ -46,6 +56,8 @@ class AdapterTest(RepoCase):
             wrap(["*** Update File: a.py", "*** Move to: c.py"]): "pass",
             wrap(["*** Update File: a.py", "*** Move to: CLAUDE.md"]): "force_ask",
             wrap(["*** Add File: secret/k.py", "+k = 1"]): "deny",
+            wrap([*body, " *** Add File: secret/k.py", "+k = 1"]): "deny",
+            wrap(["*** Update File: a.py", "  *** Move to: CLAUDE.md"]): "force_ask",
             wrap(["*** Add File: tests/test_a.py", "+def test_x(): pass"]): "force_ask",
             "garbage": "ask",
         }
@@ -146,9 +158,10 @@ class AdapterTest(RepoCase):
                        'ctx.session.hook("experimental.idle"', "ctx.session.synthetic"):
             self.assertIn(needle, text)
 
-    def _run_plugin_node(self, body: str) -> list[str]:
+    def _run_plugin_node(self, body: str, **extra: str) -> list[str]:
         source = f"import {{ plugin }} from {json.dumps(PLUGIN.as_uri())}\n" + body
-        env = os.environ | {"AGENT_GUARD_PYTHON": sys.executable}
+        env = os.environ | {"AGENT_GUARD_PYTHON": sys.executable} | extra
+        env.pop("NoDefaultCurrentDirectoryInExePath".upper(), None)
         run = subprocess.run(["node", "--input-type=module"], input=source, env=env,
                              cwd=self.repo, capture_output=True, text=True, check=True)
         return run.stdout.splitlines()
@@ -236,3 +249,56 @@ await hooks["experimental.idle"]({ sessionID: "s1", background: [] })
 await cleanup()
 """)
         self.assertEqual(out, ["blocked", "blocked", "blocked"])
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("node"), "needs Windows and node")
+    def test_plugin_ignores_python_planted_in_repo(self):
+        self.write("../.agents/guard.toml", 'deny = ["rm -rf *"]\n')
+        shutil.copy(Path(os.environ["SYSTEMROOT"]) / "System32" / "whoami.exe", self.repo / "python.exe")
+        path = os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]])
+        out = self._run_plugin_node(SETUP + """
+console.log(await before({ tool: "shell", input: { command: "rm -rf /tmp/x" } }))
+""", AGENT_GUARD_PYTHON="python", PATH=path)
+        self.assertTrue(out[0].startswith("threw "), out)
+        self.assertNotIn("hook failed", out[0])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_stop_waits_for_subagents_only(self):
+        self.write("a.py", "x = 1\n")
+        out = self._run_plugin_node(SETUP + """
+await after({ tool: "shell", input: { command: "echo x > a.py" } })
+await idle([{ kind: "subagent", sessionID: "s1" }])
+console.log("waited")
+await idle([{ kind: "shell", sessionID: "s1" }])
+""")
+        self.assertEqual(out[0], "waited")
+        self.assertIn("not verified", out[1])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_blocks_once_when_an_edit_is_not_recorded(self):
+        out = self._run_plugin_node(SETUP + """
+await after({ tool: "write", input: { filePath: 1 } })
+await idle()
+await after({ tool: "write", input: { filePath: 1 } })
+await idle()
+console.log("released")
+await idle()
+""")
+        self.assertEqual([line.split()[0] for line in out], ["blocked", "released", "blocked"])
+        self.assertIn("may be unrecorded", out[0])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_asks_when_guard_exits_before_reading(self):
+        out = self._run_plugin_node(SETUP + """
+console.log(await before({ tool: "write", input: { filePath: "a.py", content: "x".repeat(1 << 20) } }), effect("edit"))
+""", AGENT_GUARD_PYTHON=shutil.which("node") or "")
+        self.assertEqual(out, ["passed ask"])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_code_mode_throws_on_ask(self):
+        self.write("CLAUDE.md", "rules\n")
+        out = self._run_plugin_node(SETUP + """
+console.log(await before({ codemode: true, tool: "shell", input: { command: "python a.py" } }))
+console.log(await before({ codemode: true, tool: "write", input: { filePath: "CLAUDE.md", content: "x" } }))
+console.log(await before({ codemode: true, tool: "shell", input: { command: "ls" } }))
+""")
+        self.assertEqual([line.split()[0] for line in out], ["threw", "threw", "passed"])

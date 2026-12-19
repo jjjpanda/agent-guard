@@ -61,9 +61,12 @@ def load(path: Path) -> list[dict]:
 
 ## Setup
 
+On Windows, use a full Python path in hook commands, since `cmd` runs a `python.exe` in the opened repo first.
+
 - **Claude Code:** merge [hooks.sample.json](hooks.sample.json) into `~/.claude/settings.json`.
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
 - **Codex:** merge [hooks.codex.sample.json](hooks.codex.sample.json) into `~/.codex/hooks.json`. Asks become denies. Allowed calls keep Codex's native approval behavior.
+  - Let the sandbox write the state folder: `'~/AppData/Local/Temp/agent-guard' = "write"` in the permission profile's `filesystem` table (Windows).
 - **opencode (v2):** add a plugin in `~/.config/opencode/plugins/` that wraps [opencode.js](opencode.js):
   ```js
   import { Plugin } from "@opencode/plugin";
@@ -72,6 +75,7 @@ def load(path: Path) -> list[dict]:
   ```
   Set `AGENT_GUARD_PYTHON` if `python` is not on `PATH`.
   - In `~/.config/opencode/opencode.json`, set `permissions` rules for `edit` and `shell` to `ask` (e.g., `[{"action": "edit", "resource": "*", "effect": "ask"}, {"action": "shell", "resource": "*", "effect": "ask"}]`); the plugin then allows, asks or denies each call.
+  - A global `edit` ask overrides the read-only Plan and Explore agents. Add an `edit` deny to `permissions` under `agents.plan` and `agents.explore`.
 - **Config:** copy [guard.sample.toml](guard.sample.toml) to `~/.agents/guard.toml`.
   - Repo configuration can customize checks. It cannot grant trust, add `allow` rules while untrusted, remove inherited path protections or override inherited ask and deny rules.
   - Keys and defaults live in `DEFAULTS` in `agent_guard/core/config.py`.
