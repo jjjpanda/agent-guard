@@ -29,6 +29,17 @@ class StopLoopTest(RepoCase):
     def test_clean_session_stops(self):
         self.assertEqual(self.stop(), {})
 
+    def test_deleted_repo_is_dropped_but_broken_git_still_blocks(self):
+        gone, broken = str(self.repo / "gone"), self.repo.parent / "broken"
+        broken.mkdir()
+        loop.record_repo("s1", gone)
+        self.assertFalse(loop.has_unverified_edits("s1", {"stop_retries": 1}))
+        self.assertEqual(self.stop(), {})
+        loop.record_repo("s1", str(broken))
+        self.assertTrue(loop.has_unverified_edits("s1", {"stop_retries": 1}))
+        self.assertEqual(self.stop()["decision"], "block")
+        self.assertNotEqual(gate(["--dirty", "s1"]), 0)
+
     def test_shell_mutations_dirty_the_affected_repos(self):
         def post(command, code=0):
             claude.handle({"hook_event_name": "PostToolUse", "tool_name": "Bash", "session_id": "s1",

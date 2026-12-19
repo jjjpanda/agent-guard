@@ -70,11 +70,15 @@ def last_pass(root) -> float:
         return 0.0
 
 
+def unverified(edits: dict) -> list[str]:
+    return sorted(root for root, at in edits.items() if Path(root).is_dir() and span(at)[1] > last_pass(root))
+
+
 def dirty(session_id: str) -> list[str]:
     kept = []
 
     def fresh(edits: dict) -> dict:
-        kept[:] = sorted(root for root, at in edits.items() if span(at)[1] > last_pass(root))
+        kept[:] = unverified(edits)
         return {root: edits[root] for root in kept}
 
     update(session_file(session_id, "edits"), {}, fresh)
@@ -149,8 +153,7 @@ def reset_turn(session_id: str) -> None:
 def has_unverified_edits(session_id: str, cfg: dict) -> bool:
     if cfg["stop_retries"] <= 0:
         return False
-    edits = load(session_file(session_id, "edits"), {})
-    if not any(span(at)[1] > last_pass(root) for root, at in edits.items()):
+    if not unverified(load(session_file(session_id, "edits"), {})):
         return False
     return load(session_file(session_id, "blocks"), 0) < cfg["stop_retries"]
 
