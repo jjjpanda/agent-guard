@@ -2,7 +2,7 @@ from ..core import guard, loop, patch
 from ..core.event import Decision, Event, strongest
 from . import claude
 
-CANNOT_ASK = "agent-guard: Codex cannot ask, so this is denied; ask the user to run it or to allow it in .agents/guard.toml."
+CANNOT_ASK = "agent-guard: Codex cannot ask, so this is denied; ask the user to run it, or to change the rule in ~/.agents/guard.toml."
 
 
 def events(payload: dict) -> list[Event]:

@@ -21,9 +21,7 @@ function resolvePython(cmd) {
   if (path.isAbsolute(cmd) || cmd.includes("/") || cmd.includes("\\")) {
     return path.resolve(GUARD_DIR, cmd);
   }
-  const exts = process.platform === "win32" && !path.extname(cmd)
-    ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)
-    : [""];
+  const exts = process.platform === "win32" && !/\.(com|exe)$/i.test(cmd) ? [".com", ".exe"] : [""];
   for (const rawDir of (process.env.PATH || "").split(path.delimiter)) {
     const dir = rawDir.replace(/^"|"$/g, "");
     if (!dir || !path.isAbsolute(dir)) continue;

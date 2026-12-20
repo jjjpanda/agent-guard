@@ -33,6 +33,7 @@ class AdapterTest(RepoCase):
         }
         found = {k: self.pre(k[0], {"command": k[1]}) for k in cases}
         self.assertEqual(found, cases)
+        self.assertIn("~/.agents/guard.toml", codex.CANNOT_ASK)
 
     def test_patch_edit_recorded_for_stop(self):
         patch = "*** Begin Patch\n*** Add File: b.py\n+y = 1\n*** End Patch"

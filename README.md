@@ -123,7 +123,7 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 
 - `allow`, `ask` and `deny` take patterns like `git status *`.
 - By default, the guard asks before acts that are hard to undo: deleting, discarding work, pushing, publishing and wiping disks.
-- It also asks before touching `private` files, such as SSH keys, saved logins and `.env`.
+- It also asks before touching `private` files, such as SSH keys, saved logins and `.env`. Folder searches look for them in about the first 2,000 entries only.
 - It also asks before `sudo`, Git hook installs, gate runs that could execute an untrusted repository's code, edits to protected rules and config files, and a repo's first tests.
 - Most other commands go to the harness, including scripts. The guard cannot see what a script does.
 - Setting `ask` or `private` in `~/.agents/guard.toml` replaces that default list. A repository can only add to it.

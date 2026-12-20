@@ -1,9 +1,13 @@
 import os
 
 from . import allow, seed, shell, syntax
-from .config import enabled, for_path, matches, private_below, remembered, resolve, sealed_below
+from .config import enabled, for_path, matches, private_below, remembered, resolve, sealed_below, spellings
 from .event import Decision, Event, strongest
 from .rules import private, protected
+
+
+def private_file(event: Event) -> Decision:
+    return strongest(private(p, for_path(p)) for p in spellings(event.path, event.cwd))
 
 
 def check_file(event: Event) -> Decision:
@@ -12,10 +16,10 @@ def check_file(event: Event) -> Decision:
     if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
         return Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
     if event.tool == "read":
-        return private(path, cfg)
+        return private_file(event)
     if enabled(cfg, "protected") and protected(path, cfg):
         return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
-    return strongest([private(path, cfg), seed.check(path, cfg) if enabled(cfg, "seed_tests") else Decision()])
+    return strongest([private_file(event), seed.check(path, cfg) if enabled(cfg, "seed_tests") else Decision()])
 
 
 def check_read(event: Event) -> Decision:
@@ -52,6 +56,8 @@ def reach(command: str, cwd: str) -> tuple[str, str]:
         explicit = [p for token in words[1:] for p in shell.operand_paths(token, here, collapse_glob=True)]
         if hit := next((p for p in (*explicit, cwd_path) if hits_firewall(p, cwd_cfg)), ""):
             return "firewalled", hit
+        if allow.names(words[0]) & shell.CHDIR:
+            continue
         if hit := next((p for p in explicit if hits_private(p, cwd_cfg)), ""):
             return "private", hit
     return "", ""

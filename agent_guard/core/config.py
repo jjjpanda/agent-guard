@@ -19,8 +19,8 @@ MEMO = {"depth": 0, "roots": {}, "loaded": {}, "sealed": {}}
 RISKY = [
     "rm *", "del *", "erase *", "rmdir *", "rd *", "Remove-Item *", "ri *", "unlink *", "shred *", "srm *",
     "truncate *", "dd *", "find * -delete *", "git reset * --hard *", "git clean *", "git restore *",
-    "git checkout * -- *", "git checkout . *", "git checkout * -f *", "git checkout * --force *",
-    "git switch * -f *", "git switch * --force *", "git switch * --discard-changes *",
+    "git checkout * -- *", "git checkout * . *", "git checkout * ./ *", "git checkout * -f* *", "git checkout * --force *",
+    "git switch * -f* *", "git switch * --force *", "git switch * --discard-changes *",
     "git stash drop *", "git stash clear *", "git branch * -D *", "git branch * --delete *",
     "git branch * -f *", "git branch * --force *", "git branch * -M *", "git worktree remove *",
     "git push *", "gh pr create *", "gh pr merge *", "gh pr close *", "gh pr comment *", "gh pr edit *",
@@ -31,7 +31,8 @@ RISKY = [
     "gh api * --field *", "gh api * --field=* *", "gh api * --raw-field *", "gh api * --raw-field=* *",
     "gh api * --input *", "gh api * --input=* *",
     "npm publish *", "yarn publish *", "pnpm publish *", "cargo publish *", "twine upload *", "uv publish *", "docker push *",
-    "format *", "diskpart *", "shutdown *", "reg delete *", "terraform destroy *",
+    "format * ?: *", "Format-Volume *", "Clear-Disk *", "mkfs* *", "wipefs *", "diskpart *",
+    "shutdown *", "reg delete *", "terraform destroy *",
 ]
 PRIVATE = [
     ".ssh", ".aws", ".gnupg", ".netrc", ".git-credentials", ".config/gh", "AppData/Roaming/GitHub CLI",
@@ -120,6 +121,11 @@ def resolve(path: str, cwd: str) -> str:
     return os.path.realpath(os.path.join(cwd or os.getcwd(), plain(path)))
 
 
+def spellings(path: str, cwd: str) -> list[str]:
+    name, real = os.path.abspath(os.path.join(cwd or os.getcwd(), plain(path))), resolve(path, cwd)
+    return [real] if os.path.normcase(name) == os.path.normcase(real) else [real, name]
+
+
 def under(path, root) -> bool:
     key, base = os.path.normcase(os.path.normpath(path)), os.path.normcase(os.path.normpath(root))
     return key == base or key.startswith(base.rstrip(os.sep) + os.sep)
@@ -131,7 +137,7 @@ def same(a, b) -> bool:
 
 def repo_root(path: str) -> Path | None:
     start = Path(path)
-    return next((d for d in (start, *start.parents) if (d / ".git").exists()), None)
+    return next((d for d in (start, *start.parents) if os.path.exists(d / ".git")), None)
 
 
 def local_plugin(base: Path, name: str) -> str:
@@ -304,7 +310,7 @@ def reaches(path: str, entry: str) -> bool:
 def unanchored_match(path: str, pat: str) -> bool:
     leaf = pat.removeprefix("**/")
     if "/" in leaf:
-        full = path.replace(os.sep, "/")
+        full = "/" + path.replace(os.sep, "/")
         return fnmatch.fnmatch(full, f"*/{leaf}") or fnmatch.fnmatch(full, f"*/{leaf}/*")
     return any(fnmatch.fnmatch(part, leaf) and not (leaf == ".env.*" and part in PUBLIC_ENV) for part in Path(path).parts)
 
@@ -353,7 +359,7 @@ def matches(path: str, patterns: list[tuple[Path | None, str]]) -> bool:
         if rel is None:
             continue
         rel = fold(rel)
-        if pat.startswith("**/") and "/" not in pat[3:]:
+        if pat.startswith("**/"):
             if unanchored_match(rel, pat):
                 return True
             continue

@@ -261,6 +261,17 @@ console.log(await before({ tool: "shell", input: { command: "rm -rf /tmp/x" } })
         self.assertTrue(out[0].startswith("threw "), out)
         self.assertNotIn("hook failed", out[0])
 
+    @unittest.skipUnless(os.name == "nt" and shutil.which("node"), "needs Windows and node")
+    def test_plugin_skips_batch_shims(self):
+        self.write("../.agents/guard.toml", 'deny = ["rm -rf *"]\n')
+        shim = self.write("shim/python.bat", "@echo off\n").parent
+        path = os.pathsep.join([str(shim), str(Path(sys.executable).parent), os.environ["PATH"]])
+        out = self._run_plugin_node(SETUP + """
+console.log(await before({ tool: "shell", input: { command: "rm -rf /tmp/x" } }))
+""", AGENT_GUARD_PYTHON="python", PATH=path)
+        self.assertTrue(out[0].startswith("threw "), out)
+        self.assertNotIn("hook failed", out[0])
+
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_stop_waits_for_subagents_only(self):
         self.write("a.py", "x = 1\n")

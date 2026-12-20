@@ -11,6 +11,7 @@ from .shell import (
     CHDIR,
     NULL_TARGETS,
     REDIRECT,
+    closed,
     expanded,
     lex_words,
     operands,
@@ -30,14 +31,16 @@ SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd
 EXEC_FLAGS = {"-exec", "-execdir", "-ok", "-okdir"}
 WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup", "time", "command", "builtin", "exec",
             "ionice", "watch", "coproc", "setsid", "unbuffer", "if", "then", "else", "elif", "do", "while", "until",
-            "!", "{"}
+            "!"}
+BLOCK = re.compile(r"[\w%-]*\{(?!\})")
 FRONTENDS = {"uv": ("run", ""), "poetry": ("run", ""), "npm": ("exec", "npx")}
 LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox", "nox", "npm", "pnpm", "yarn", "cargo",
              "go", "gradle", "gradlew", "mvn", "mvnw", "ant", "dotnet", "cmake", "ctest", "ninja", "meson", "bazel",
              "jest", "vitest", "mocha", "bundle", "rails", "composer", "mix", "sbt", "swift", "stack", "cabal", "uv",
              "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke", "pip", "pip3", "pipx"}
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
-SHORT_FLAG = re.compile(r"-[A-Za-z]")
+SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
+JS_NAMES = {"import", "export", "const", "let", "var"}
 
 
 def verify_command(session_id: str) -> str:
@@ -67,13 +70,13 @@ def path_args(words: list[str], base: str) -> list[str]:
 
 
 def folded(text: str, i: int, loose: bool) -> str:
-    if SHORT_FLAG.fullmatch(text):
-        return text
     return os.path.normcase(text) if loose or i == 0 or ("/" in text and not text.startswith("-")) else text
 
 
 def word_fits(word: str, pat: str, index: int, loose: bool) -> bool:
-    return fnmatch.fnmatchcase(folded(word, index, loose), folded(pat, index, loose))
+    if not SHORT_FLAG.fullmatch(pat):
+        word, pat = folded(word, index, loose), folded(pat, index, loose)
+    return fnmatch.fnmatchcase(word, pat)
 
 
 def fits(words: list[str], pattern: list[str], loose: bool = False) -> bool:
@@ -132,10 +135,24 @@ def lexed(stage: str) -> list[list[str]]:
     return groups
 
 
+def blocks(words: list[str]) -> Iterator[list[str]]:
+    if (head := closed(words)) != words:
+        yield head
+    for j, word in enumerate(words):
+        if found := BLOCK.match(word):
+            body = [w for w in (word[found.end():], *words[j + 1:]) if w]
+            inner = closed(body)
+            if len(inner) > 1 or (inner and words[0] not in JS_NAMES):
+                yield inner
+                if inner != body:
+                    yield body
+
+
 def invocations(command: str) -> Iterator[str | list[str]]:
     for stage in stages(command):
         for words in lexed(strip_redirects(stage)):
-            yield from command_heads(words)
+            for part in (words, *blocks(words)):
+                yield from command_heads(part)
 
 
 def heads(command: str):
