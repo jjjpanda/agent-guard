@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from agent_guard.adapters import codex
+from agent_guard.core import prose
 
 from .helpers import RepoCase
 
@@ -61,3 +62,25 @@ class AdapterTest(RepoCase):
         self.assertEqual(set(hooks), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
         self.assertRegex("Bash", hooks["PostToolUse"][0]["matcher"])
         self.assertTrue(all(h["hooks"][0]["command"].endswith("guard.py codex") for spec in hooks.values() for h in spec))
+
+    def test_prose_warns_next_turn_without_blocking_stop(self):
+        self.write("check.py", "import json, sys\ntext = sys.stdin.read()\n"
+                               "print(json.dumps({'passed': 'good' in text, 'report': 'too dense'}))\n")
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 2\n')
+
+        def stop(reply):
+            return codex.handle({"hook_event_name": "Stop", "session_id": "x1", "cwd": str(self.repo),
+                                 "stop_hook_active": False, "last_assistant_message": reply})
+
+        def prompt():
+            out = codex.handle({"hook_event_name": "UserPromptSubmit", "session_id": "x1", "cwd": str(self.repo)})
+            return out.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+        self.assertEqual(stop("bad"), {})
+        first = prompt()
+        self.assertIn(prose.NEXT_TURN, first)
+        self.assertIn("too dense", first)
+        self.assertEqual(stop("bad"), {})
+        second = prompt()
+        self.assertIn(prose.ESCALATE, second)
+        self.assertIn("too dense", second)

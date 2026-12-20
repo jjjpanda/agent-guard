@@ -8,6 +8,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from ..core.config import under
 from ..core.verification import Tool
 from ..scanners import on_path
 
@@ -51,7 +52,22 @@ def rust_edition(root: Path) -> list[str]:
     return ["--edition", str(edition)] if isinstance(edition, str) else []
 
 
-def runnable(root: Path, command: str) -> str | None:
+def test_env(root: Path) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    venv = next((v for k, v in env.items() if k.upper() == "VIRTUAL_ENV"), "")
+    if not venv or under(os.path.realpath(venv), os.path.realpath(root)):
+        return env
+    venv_real = os.path.realpath(venv)
+    env = {k: v for k, v in env.items() if k.upper() not in ("VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT")}
+    path_key = next((k for k in env if k.upper() == "PATH"), "")
+    if path_key:
+        parts = [p for p in env[path_key].split(os.pathsep)
+                 if not (os.path.isabs(p.strip('"')) and under(os.path.realpath(p.strip('"')), venv_real))]
+        env[path_key] = os.pathsep.join(parts)
+    return env
+
+
+def runnable(root: Path, command: str, path: str | None = None) -> str | None:
     try:
         words = shlex.split(command, posix=False)
     except ValueError:
@@ -62,16 +78,16 @@ def runnable(root: Path, command: str) -> str | None:
     name = words[k].strip("\"'")
     if "/" in name or "\\" in name:
         return command if (root / name).is_file() else None
-    if shutil.which(name):
+    if shutil.which(name, path=path):
         return command
-    if name == "python" and shutil.which("python3"):
+    if name == "python" and shutil.which("python3", path=path):
         return " ".join([*words[:k], "python3", *words[k + 1 :]])
     return None
 
 
-def bounded(command: str, root: Path, budget: float) -> int | None:
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
-    proc = subprocess.Popen(command, cwd=root, shell=True, env=env, start_new_session=os.name != "nt")
+def bounded(command: str, root: Path, budget: float, env: dict[str, str] | None = None) -> int | None:
+    proc = subprocess.Popen(command, cwd=root, shell=True, env=test_env(root) if env is None else env,
+                            start_new_session=os.name != "nt")
     try:
         return proc.wait(timeout=budget)
     except BaseException as exc:
@@ -91,8 +107,10 @@ def run_tests(root: Path, cfg: dict, tests: tuple[list[str], list[str]],
     if not commands:
         return [], warnings + ["no test command found; tests skipped"]
     errors, budget = [], max(edit_seconds or 0, cfg["test_timeout"])
+    env = test_env(root)
+    path = next((v for k, v in env.items() if k.upper() == "PATH"), None)
     for command in commands:
-        resolved = runnable(root, command)
+        resolved = runnable(root, command, path)
         if resolved is None and cfg["test_command"]:
             errors.append(f"{command}: test_command from .agents/guard.toml cannot run; runner not found")
             continue
@@ -101,7 +119,7 @@ def run_tests(root: Path, cfg: dict, tests: tuple[list[str], list[str]],
             continue
         print(f"agent-guard: running {resolved}", flush=True)
         started = time.time()
-        code = bounded(resolved, root, budget)
+        code = bounded(resolved, root, budget, env)
         if code is None:
             errors.append(f"{command} ran past the test budget ({budget:.0f}s: edit time or test_timeout). " + PACING)
             continue

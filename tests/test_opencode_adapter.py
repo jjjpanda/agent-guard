@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from agent_guard.adapters import opencode
-from agent_guard.core import loop
+from agent_guard.core import loop, prose
 from agent_guard.core.event import Decision
 
 from .helpers import RepoCase
@@ -302,3 +302,16 @@ console.log(await before({ codemode: true, tool: "write", input: { filePath: "CL
 console.log(await before({ codemode: true, tool: "shell", input: { command: "ls" } }))
 """)
         self.assertEqual([line.split()[0] for line in out], ["threw", "threw", "passed"])
+
+    def test_prose_warns_next_turn_without_blocking_stop(self):
+        self.write("check.py", "import json, sys\ntext = sys.stdin.read()\n"
+                               "print(json.dumps({'passed': 'good' in text, 'report': 'too dense'}))\n")
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 2\n')
+        self.assertEqual(self.call("stop", reply="bad"), {})
+        first = self.call("context")["text"]
+        self.assertIn(prose.NEXT_TURN, first)
+        self.assertIn("too dense", first)
+        self.assertEqual(self.call("stop", reply="bad"), {})
+        second = self.call("context")["text"]
+        self.assertIn(prose.ESCALATE, second)
+        self.assertIn("too dense", second)

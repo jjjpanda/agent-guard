@@ -60,7 +60,7 @@ def handle(payload: dict) -> dict:
     if kind == "context":
         return context(payload)
     if kind == "stop":
-        decision = loop.stop(event)
+        decision = loop.stop(event, prose_block=False)
         return {"block": True, "reason": decision.reason} if decision.action != "pass" else {}
     return {}
 

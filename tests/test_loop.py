@@ -141,6 +141,7 @@ class StopLoopTest(RepoCase):
         out = self.stop()
         self.assertEqual(out["decision"], "block")
         self.assertIn('gate --dirty "s1" --changed --run-tests', out["reason"])
+        self.assertIn("Do not repeat your prior reply", out["reason"])
         self.assertIn(self.repo.as_posix(), out["reason"])
         loop.record_pass(self.repo, time.time())
         self.assertEqual(self.stop(), {})

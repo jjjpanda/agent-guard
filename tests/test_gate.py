@@ -527,3 +527,23 @@ class GateTest(RepoCase):
              mock.patch.object(Path, "stat", return_value=exec_stat), \
              mock.patch("agent_guard.gate.install.os.access", return_value=True):
             self.assertTrue(current(hook, "#!/bin/sh\n"))
+
+    def test_test_env_strips_foreign_venv_but_keeps_local(self):
+        foreign = self.repo.parent / "other" / ".venv"
+        foreign_bin = foreign / ("Scripts" if os.name == "nt" else "bin")
+        local = self.repo / ".venv"
+        local_bin = local / ("Scripts" if os.name == "nt" else "bin")
+        keep = str(self.repo.parent / "sysbin")
+        with mock.patch.dict(os.environ, {"VIRTUAL_ENV": str(foreign), "VIRTUAL_ENV_PROMPT": "(other)",
+                                          "GIT_DIR": ".git", "PATH": os.pathsep.join([str(foreign_bin), keep])}, clear=True):
+            env = tools.test_env(self.repo)
+            self.assertNotIn("VIRTUAL_ENV", env)
+            self.assertNotIn("VIRTUAL_ENV_PROMPT", env)
+            self.assertNotIn("GIT_DIR", env)
+            self.assertEqual(env["PATH"], keep)
+        with mock.patch.dict(os.environ, {"VIRTUAL_ENV": str(local), "VIRTUAL_ENV_PROMPT": "(local)",
+                                          "PATH": os.pathsep.join([str(local_bin), keep])}, clear=True):
+            env = tools.test_env(self.repo)
+            self.assertEqual(env["VIRTUAL_ENV"], str(local))
+            self.assertEqual(env["VIRTUAL_ENV_PROMPT"], "(local)")
+            self.assertEqual(env["PATH"], os.pathsep.join([str(local_bin), keep]))

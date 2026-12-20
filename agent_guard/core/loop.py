@@ -96,7 +96,8 @@ def stop(event: Event, prose_block: bool = True) -> Decision:
     if roots:
         listed = ", ".join(Path(root).as_posix() for root in roots)
         return Decision("deny", f"agent-guard: edited repo(s) are not verified since the last edit: {listed}. "
-                        f"Run `{verify_command(event.session_id)}` and fix every failure before you stop.")
+                        f"Run `{verify_command(event.session_id)}` and fix every failure before you stop. "
+                        "Do not repeat your prior reply; only run the check or report what changed.")
     return prose(event, block=prose_block)
 
 
