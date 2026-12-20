@@ -20,6 +20,7 @@ RISKY = [
     "rm *", "del *", "erase *", "rmdir *", "rd *", "Remove-Item *", "ri *", "unlink *", "shred *", "srm *",
     "truncate *", "dd *", "find * -delete *", "git reset * --hard *", "git clean *", "git restore *",
     "git checkout * -- *", "git checkout . *", "git checkout * -f *", "git checkout * --force *",
+    "git switch * -f *", "git switch * --force *", "git switch * --discard-changes *",
     "git stash drop *", "git stash clear *", "git branch * -D *", "git branch * --delete *",
     "git branch * -f *", "git branch * --force *", "git branch * -M *", "git worktree remove *",
     "git push *", "gh pr create *", "gh pr merge *", "gh pr close *", "gh pr comment *", "gh pr edit *",
@@ -29,7 +30,7 @@ RISKY = [
     "gh api * -f *", "gh api * -f?* *", "gh api * -F *", "gh api * -F?* *",
     "gh api * --field *", "gh api * --field=* *", "gh api * --raw-field *", "gh api * --raw-field=* *",
     "gh api * --input *", "gh api * --input=* *",
-    "npm publish *", "cargo publish *", "twine upload *", "uv publish *", "docker push *",
+    "npm publish *", "yarn publish *", "pnpm publish *", "cargo publish *", "twine upload *", "uv publish *", "docker push *",
     "format *", "diskpart *", "shutdown *", "reg delete *", "terraform destroy *",
 ]
 PRIVATE = [
@@ -302,6 +303,9 @@ def reaches(path: str, entry: str) -> bool:
 
 def unanchored_match(path: str, pat: str) -> bool:
     leaf = pat.removeprefix("**/")
+    if "/" in leaf:
+        full = path.replace(os.sep, "/")
+        return fnmatch.fnmatch(full, f"*/{leaf}") or fnmatch.fnmatch(full, f"*/{leaf}/*")
     return any(fnmatch.fnmatch(part, leaf) and not (leaf == ".env.*" and part in PUBLIC_ENV) for part in Path(path).parts)
 
 

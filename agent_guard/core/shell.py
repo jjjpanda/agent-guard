@@ -1,10 +1,21 @@
 import os
 import re
 import shlex
+from glob import iglob
 from itertools import islice
 
 from . import seed
-from .config import GLOB, enabled, for_path, matches, repo_root, resolve, sealed_below
+from .config import (
+    GLOB,
+    SCAN_LIMIT,
+    enabled,
+    for_path,
+    matches,
+    plain,
+    repo_root,
+    resolve,
+    sealed_below,
+)
 from .event import Decision
 from .rules import private, protected
 
@@ -54,17 +65,32 @@ DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 REMOTE = re.compile(r"^(?!file:)[a-z][a-z0-9+.-]+://", re.I)
 
 
-def operand_paths(token: str, here: str, *, collapse_glob: bool = False) -> list[str]:
+def operand_names(token: str) -> tuple[list[str], str]:
     token = token.split("=", 1)[1] if token.startswith("-") and "=" in token else token
     if token.startswith("-") or not token or REMOTE.match(token):
-        return []
-    git_object = ":" in token and not DRIVE_PATH.match(token)
-    token = token.split(":", 1)[1] if git_object else token
-    if collapse_glob and (glob := GLOB.search(token)):
-        token = os.path.dirname(token[:glob.start()]) or "."
+        return [], ""
+    drive = 2 if DRIVE_PATH.match(token) else 0
+    head, _, tail = token[drive:].partition(":")
+    return list(dict.fromkeys([token, token[:drive] + head if head else token])), tail
+
+
+def collapsed(name: str) -> str:
+    glob = GLOB.search(name)
+    return os.path.dirname(name[:glob.start()]) or "." if glob else name
+
+
+def operand_paths(token: str, here: str, *, collapse_glob: bool = False) -> list[str]:
+    names, tail = operand_names(token)
     root = repo_root(resolve(".", here))
-    bases = [here] + ([str(root)] if git_object and root is not None else [])
-    return [resolve(token, base) for base in bases]
+    pairs = [(name, here) for name in (*names, tail) if name]
+    pairs += [(tail, str(root))] if tail and root is not None else []
+    return [resolve(collapsed(name) if collapse_glob else name, base) for name, base in pairs]
+
+
+def expanded_globs(token: str, here: str) -> list[str]:
+    names, tail = operand_names(token)
+    return [resolve(found, here) for name in (*names, tail) if GLOB.search(name)
+            for found in islice(iglob(plain(name), root_dir=here or None), SCAN_LIMIT)]
 
 
 def quote_end(command: str, start: int) -> int | None:
@@ -384,6 +410,10 @@ def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
     for path in dict.fromkeys([*paths, *sorted(targets)]):
         if decision := check_path(path, targets, configs):
             yield decision
+    for path in dict.fromkeys(p for token in tokens(segment) for p in expanded_globs(token, cwd)):
+        if (decision := private(path, configs.of(path))).action != "pass":
+            yield decision
+            return
 
 
 def destinations(name: str, args: list[str]) -> tuple[list[str], str, bool]:

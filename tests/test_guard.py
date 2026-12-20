@@ -217,6 +217,26 @@ class GuardTest(RepoCase):
         self.assertEqual(screen(Event("bash", command="echo x > out.txt", cwd=cwd)).action, "pass")
         self.assertEqual(decide(Event("bash", command="cat a.env", cwd=cwd)).action, "deny")
 
+    def test_colon_suffix_keeps_path_checks(self):
+        self.write(".agents/guard.toml", 'firewall = ["data/sealed"]\n')
+        cwd = str(self.repo)
+        for command in ("cat data/sealed/x.csv:a", "cat data/sealed/x.csv::$DATA", "git show HEAD:data/sealed/x.csv",
+                        f"cat {(self.repo / 'data/sealed/x.csv').as_posix()}:a"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
+        for command in ("docker run -v ~/.ssh:/root/.ssh img", "cat .env::$DATA",
+                        f"docker run -v {(self.repo.parent / '.ssh').as_posix()}:/root/x img"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
+        for command in ("git show HEAD:a.txt", "docker run -v ./src:/app img"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "pass", command)
+
+    def test_allow_star_matches_one_word_before_the_end(self):
+        self.write("../.agents/guard.toml", 'allow = ["git -C * status", "git log *"]\n')
+        cwd = str(self.repo)
+        for command in ("git -C a status", "git log", "git log -n 1 a"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+        for command in ("git -C a -c core.fsmonitor=x status", "git -C a checkout status"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "pass", command)
+
     def test_wrapped_shell_writes_checked(self):
         cwd = str(self.repo)
         for command in ('bash -c "echo x > CLAUDE.md"', 'sudo sh -c "echo x >CLAUDE.md"', "F=CLAUDE.md; sudo rm $F",
@@ -491,13 +511,15 @@ class GuardTest(RepoCase):
                  "git reset HEAD~1 --hard", "git reset --quiet --no-refresh --hard HEAD~1", "git -C sub reset --hard",
                  "git clean -fd", "git checkout .", "git checkout main -- a.txt", "git checkout -q HEAD -- README.md",
                  "git checkout --force main", "git checkout main --force", "git stash drop",
+                 "git switch -f main", "git switch main --force", "git switch --discard-changes main",
                  "git branch -D x", "git branch --delete main", "git branch --delete --force main",
                  "git branch -f main HEAD~1", "git branch --force main HEAD~1", "git branch -M main",
                  "git push", "for r in a b; do git -C $r push; done", "gh pr merge 1", "gh api -X DELETE repos/a/b",
                  "gh api repos/o/r -H X -X DELETE", "gh api repos/o/r -XPOST", "gh api repos/o/r --method=DELETE",
                  "gh api repos/o/r -f body=hi", "gh api repos/o/r -F count=1", "gh api repos/o/r --field=a=b",
-                 "gh api repos/o/r --raw-field a=b", "gh api repos/o/r --input data.json", "npm publish", "sudo ls")
-        plain = ("git add a.txt", "git commit -m x", "git checkout main", "git reset --soft HEAD~1", "git branch -d x", "git stash",
+                 "gh api repos/o/r --raw-field a=b", "gh api repos/o/r --input data.json", "npm publish",
+                 "yarn publish", "pnpm publish", "sudo ls")
+        plain = ("git add a.txt", "git commit -m x", "git checkout main", "git switch main", "git reset --soft HEAD~1", "git branch -d x", "git stash",
                  "python a.py", "find . -name a", "mv a b", "for f in a b; do echo $f; done", "echo hi > a.txt", "npm start &")
         self.assertEqual(found(risky), dict.fromkeys(risky, "ask"))
         self.assertEqual(found(plain), dict.fromkeys(plain, "pass"))
@@ -566,6 +588,28 @@ class GuardTest(RepoCase):
             self.assertEqual(decide(Event("read", path=".secret", cwd=cwd)).action, "ask")
             self.assertEqual(decide(Event("read", path=".", cwd=cwd)).action, "ask")
             self.assertEqual(decide(Event("read", path=str(other_home / ".secret"), cwd=cwd)).action, "pass")
+
+    def test_home_private_patterns_with_folders(self):
+        cwd = str(self.repo)
+        self.write("../.agents/guard.toml", 'private = ["**/config/s.json", "**/keys/prod"]\n')
+        for path in ("config/s.json", "sub/config/s.json", "keys/prod/a.pem"):
+            self.assertEqual(decide(Event("read", path=path, cwd=cwd)).action, "ask", path)
+            self.assertEqual(decide(Event("bash", command=f"cat {path}", cwd=cwd)).action, "ask", path)
+        for path in ("config/t.json", "myconfig/s.json", "s.json", "keys/production"):
+            self.assertEqual(decide(Event("read", path=path, cwd=cwd)).action, "pass", path)
+
+    def test_globs_that_expand_to_private_files_ask(self):
+        cwd = str(self.repo)
+        self.write("sub/.env.example", "X=1\n")
+        self.write("a.py", "x = 1\n")
+        self.assertEqual(decide(Event("bash", command="cat .env*", cwd=cwd)).action, "pass")
+        self.write(".env", "SECRET=1\n")
+        self.write("../.ssh/id_rsa", "key\n")
+        for command in ("cat .env*", "cat .e?v", f"cat {self.repo.as_posix()}/.en[v]", "cat ~/.s[s]h/id_rsa",
+                        "cd sub && cat ../.env*"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
+        for command in ("cat *.py", "cat sub/.env*"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "pass", command)
 
     def test_allow_listed_reach_into_private_asks(self):
         cwd = str(self.repo)

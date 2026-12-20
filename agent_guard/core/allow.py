@@ -77,6 +77,10 @@ def word_fits(word: str, pat: str, index: int, loose: bool) -> bool:
 
 
 def fits(words: list[str], pattern: list[str], loose: bool = False) -> bool:
+    if not loose:
+        if pattern[-1:] == ["*"]:
+            return len(words) >= len(pattern) - 1 and fits(words[:len(pattern) - 1], pattern[:-1])
+        return len(words) == len(pattern) and all(word_fits(w, p, i, loose) for i, (w, p) in enumerate(zip(words, pattern)))
     wi = pi = 0
     star = -1
     mark = 0
