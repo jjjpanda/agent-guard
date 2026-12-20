@@ -4,7 +4,7 @@ import shlex
 from itertools import islice
 
 from . import seed
-from .config import enabled, for_path, matches, resolve, sealed_below
+from .config import GLOB, enabled, for_path, matches, repo_root, resolve, sealed_below
 from .event import Decision
 from .rules import private, protected
 
@@ -50,6 +50,21 @@ DECLARERS = {"export", "declare", "local", "readonly", "typeset"}
 DQUOTE_BAD = set("$`\r\n")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC = re.compile(r"<<-?\s*[\\'\"]?[A-Za-z_]")
+DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
+REMOTE = re.compile(r"^(?!file:)[a-z][a-z0-9+.-]+://", re.I)
+
+
+def operand_paths(token: str, here: str, *, collapse_glob: bool = False) -> list[str]:
+    token = token.split("=", 1)[1] if token.startswith("-") and "=" in token else token
+    if token.startswith("-") or not token or REMOTE.match(token):
+        return []
+    git_object = ":" in token and not DRIVE_PATH.match(token)
+    token = token.split(":", 1)[1] if git_object else token
+    if collapse_glob and (glob := GLOB.search(token)):
+        token = os.path.dirname(token[:glob.start()]) or "."
+    root = repo_root(resolve(".", here))
+    bases = [here] + ([str(root)] if git_object and root is not None else [])
+    return [resolve(token, base) for base in bases]
 
 
 def quote_end(command: str, start: int) -> int | None:
@@ -354,17 +369,20 @@ def written_path(path: str, cfg: dict) -> Decision | None:
     return None
 
 
+def check_path(path: str, targets: set[str], configs: Configs) -> Decision | None:
+    cfg = configs.of(path)
+    if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
+        return Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
+    if path in targets and (decision := written_path(path, cfg)):
+        return decision
+    decision = private(path, cfg)
+    return decision if decision.action != "pass" else None
+
+
 def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
-    for token in [*tokens(segment), *sorted(targets)]:
-        path = resolve(token, cwd)
-        if token.startswith("-") and path not in targets:
-            continue
-        cfg = configs.of(path)
-        if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
-            yield Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
-        elif path in targets and (decision := written_path(path, cfg)):
-            yield decision
-        elif (decision := private(path, cfg)).action != "pass":
+    paths = [p for token in tokens(segment) for p in operand_paths(token, cwd)]
+    for path in dict.fromkeys([*paths, *sorted(targets)]):
+        if decision := check_path(path, targets, configs):
             yield decision
 
 

@@ -285,6 +285,26 @@ await idle()
 """)
         self.assertEqual([line.split()[0] for line in out], ["blocked", "released", "blocked"])
         self.assertIn("may be unrecorded", out[0])
+        self.assertIn(sys.executable.replace("\\", "/"), out[0])
+        self.assertNotIn("`python -I", out[0])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_unrecorded_prompt_avoids_bare_python(self):
+        if os.name == "nt":
+            shutil.copy(Path(os.environ["SYSTEMROOT"]) / "System32" / "whoami.exe", self.repo / "python.exe")
+            path = os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]])
+            out = self._run_plugin_node(SETUP + """
+await after({ tool: "write", input: { filePath: 1 } })
+await idle()
+""", AGENT_GUARD_PYTHON="python", PATH=path)
+            self.assertIn(sys.executable.replace("\\", "/").lower(), out[0].lower())
+            self.assertNotIn("`python -I", out[0])
+        unresolved = self._run_plugin_node(SETUP + """
+await after({ tool: "write", input: { filePath: 1 } })
+await idle()
+""", AGENT_GUARD_PYTHON="nonexistent-python-binary-xyz")
+        self.assertIn("set AGENT_GUARD_PYTHON", unresolved[0])
+        self.assertNotIn("`nonexistent-python-binary-xyz", unresolved[0])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_asks_when_guard_exits_before_reading(self):

@@ -138,10 +138,15 @@ def local_plugin(base: Path, name: str) -> str:
     return path if under(path, base) else OUTSIDE + name
 
 
-def merge(cfg: dict, data: dict, base: Path) -> None:
+def anchor(key: str, base: Path, pattern: str, own: bool) -> Path | None:
+    return None if own and key == "private" and pattern.replace("\\", "/").lstrip("/").startswith("**/") else base
+
+
+def merge(cfg: dict, data: dict, base: Path, own: bool = False) -> None:
     off = {*data.get("disable", cfg["disable"])}
     for key in LISTS:
-        data[key] = cfg[key] + ([] if {key, "all"} & off else [(base, pattern) for pattern in data.get(key, [])])
+        added = [] if {key, "all"} & off else [(anchor(key, base, pattern, own), pattern) for pattern in data.get(key, [])]
+        data[key] = cfg[key] + added
     data["inherited"] = [key for key in LOCKED if cfg[key]]
 
 
@@ -224,7 +229,7 @@ def recall(kind: str, key, find):
 
 def builtin() -> dict:
     return DEFAULTS | {
-        key: [(None if key == "private" and p.startswith("**/") else home(), p) for p in DEFAULTS[key]]
+        key: [(anchor(key, home(), p, True), p) for p in DEFAULTS[key]]
         for key in LISTS
     }
 
@@ -242,7 +247,7 @@ def load(root: Path | None) -> dict:
         data = parsed(base / CONFIG)
         if own:
             cfg |= replaced(data)
-        merge(cfg, data, base)
+        merge(cfg, data, base, own)
         trusted = own or trusted_repo(dict(cfg, root=root))
         if not own:
             locks = locked_on(cfg, root) if locks is None else locks
@@ -344,6 +349,10 @@ def matches(path: str, patterns: list[tuple[Path | None, str]]) -> bool:
         if rel is None:
             continue
         rel = fold(rel)
+        if pat.startswith("**/") and "/" not in pat[3:]:
+            if unanchored_match(rel, pat):
+                return True
+            continue
         if rel == pat or rel.startswith(pat + "/") or fnmatch.fnmatch(rel, pat):
             return True
     return False

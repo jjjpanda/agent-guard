@@ -548,6 +548,38 @@ class GuardTest(RepoCase):
             self.write("../other_home/.ssh/id_rsa", "key\n")
             self.assertEqual(decide(Event("read", path=str(other_home), cwd=cwd)).action, "ask")
 
+    def test_configured_unanchored_private_patterns(self):
+        cwd = str(self.repo)
+        other_home = self.repo.parent / "other_home"
+        other_home.mkdir()
+        self.write("../other_home/.agents/guard.toml", 'private = [".ssh", "**/.env", "**/.env.*"]\n')
+        self.write("../other_home/.env", "SECRET=1\n")
+        self.write("../other_home/.secret", "x\n")
+        self.write(".env", "SECRET=1\n")
+        self.write(".env.example", "X=1\n")
+        self.write(".secret", "x\n")
+        with mock.patch("pathlib.Path.home", return_value=other_home):
+            self.assertEqual(decide(Event("read", path=".env", cwd=cwd)).action, "ask")
+            self.assertEqual(decide(Event("read", path="~/.env", cwd=cwd)).action, "ask")
+            self.assertEqual(decide(Event("read", path=".env.example", cwd=cwd)).action, "pass")
+            self.write(".agents/guard.toml", 'private = ["**/.secret"]\n')
+            self.assertEqual(decide(Event("read", path=".secret", cwd=cwd)).action, "ask")
+            self.assertEqual(decide(Event("read", path=".", cwd=cwd)).action, "ask")
+            self.assertEqual(decide(Event("read", path=str(other_home / ".secret"), cwd=cwd)).action, "pass")
+
+    def test_allow_listed_reach_into_private_asks(self):
+        cwd = str(self.repo)
+        self.write(".env", "SECRET=1\n")
+        self.write(".env.example", "X=1\n")
+        self.write("../.ssh/id_rsa", "key\n")
+        for command in ("git show HEAD:.env", "grep --file=.env x"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
+        self.write("../.agents/guard.toml", 'allow = ["head *", "grep *", "git show *", "git status"]\n')
+        for command in ("git show HEAD:.env", "grep --file=.env x", "head .env*", "head ~/.s[s]h/id_rsa", "grep -r x ~"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
+        for command in ("git status", "head .env.example"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "allow", command)
+
     def test_ask_runners_and_custom_rules(self):
         self.write("../.agents/guard.toml", '[syntax]\nrunner = "ask"\n')
         cwd = str(self.repo)

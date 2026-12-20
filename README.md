@@ -143,7 +143,7 @@ uv run strata coref --idle 1
 
 The last step downloads the `fastcoref` model (about 340 MB). Run it once during setup, before the first reply is scored.
 
-The Stop hook scores each reply and blocks after repeated misses.
+The Stop hook scores each reply. Claude Code blocks after repeated misses; Antigravity, Codex and opencode warn on the next turn.
 When the next miss would block, the MessageDisplay hook holds each message off-screen until it is scored and shows "Reply held" if it fails. If no rewrite follows, the hidden text appears with the next message.
 `fastcoref` links pronouns to nouns. Set `prose_coref = false` in `guard.toml` to score without it.
 If an installed strata fails, the reply goes unscored and the next prompt says why.

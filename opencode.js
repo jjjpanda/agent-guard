@@ -1,10 +1,41 @@
 import { spawn } from "node:child_process";
+import { accessSync, constants, statSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const GUARD = fileURLToPath(new URL("guard.py", import.meta.url));
 const GUARD_DIR = fileURLToPath(new URL(".", import.meta.url));
-const PYTHON = process.env.AGENT_GUARD_PYTHON || "python";
 const TIMEOUT_MS = 30000;
+
+function isRunnable(file) {
+  try {
+    if (!statSync(file).isFile()) return false;
+    if (process.platform !== "win32") accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolvePython(cmd) {
+  if (path.isAbsolute(cmd) || cmd.includes("/") || cmd.includes("\\")) {
+    return path.resolve(GUARD_DIR, cmd);
+  }
+  const exts = process.platform === "win32" && !path.extname(cmd)
+    ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)
+    : [""];
+  for (const rawDir of (process.env.PATH || "").split(path.delimiter)) {
+    const dir = rawDir.replace(/^"|"$/g, "");
+    if (!dir || !path.isAbsolute(dir)) continue;
+    for (const ext of exts) {
+      const candidate = path.join(dir, cmd + ext);
+      if (isRunnable(candidate)) return candidate;
+    }
+  }
+  return cmd;
+}
+
+const PYTHON = resolvePython(process.env.AGENT_GUARD_PYTHON || "python");
 const ACTION = { bash: "shell", write: "edit", patch: "edit", apply_patch: "edit" };
 const READS = new Set(["read", "glob", "grep"]);
 const EDITS = new Set(["edit", "write", "patch", "apply_patch"]);
@@ -128,7 +159,13 @@ function takeUnrecorded(state, sessionID, retry) {
   const reason = state.unrecorded.get(sessionID);
   if (retry || !reason) return "";
   state.unrecorded.delete(sessionID);
-  return `${reason} An edit may be unrecorded; run \`python -I -S "${GUARD}" gate --changed --run-tests\` in each edited repo before you stop.`;
+  const guard = GUARD.replaceAll("\\", "/");
+  if (!path.isAbsolute(PYTHON)) {
+    return `${reason} An edit may be unrecorded; set AGENT_GUARD_PYTHON to a trusted Python path and run \`<python> -I -S "${guard}" gate --changed --run-tests\` in each edited repo before you stop.`;
+  }
+  const exe = PYTHON.replaceAll("\\", "/");
+  const python = exe.includes(" ") ? `"${exe}"` : exe;
+  return `${reason} An edit may be unrecorded; run \`${python} -I -S "${guard}" gate --changed --run-tests\` in each edited repo before you stop.`;
 }
 
 async function stop(state, event) {

@@ -1,8 +1,7 @@
 import os
-import re
 
 from . import allow, seed, shell, syntax
-from .config import GLOB, enabled, for_path, matches, private_below, remembered, repo_root, resolve, sealed_below
+from .config import enabled, for_path, matches, private_below, remembered, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import private, protected
 
@@ -36,32 +35,26 @@ def check_read(event: Event) -> Decision:
     return strongest(decisions)
 
 
-DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
-REMOTE = re.compile(r"^(?!file:)[a-z][a-z0-9+.-]+://", re.I)
+def hits_firewall(path: str, cwd_cfg: dict) -> bool:
+    return any(enabled(cfg, "firewall") and (matches(path, cfg["firewall"]) or sealed_below(path, cfg["firewall"]))
+               for cfg in (for_path(path), cwd_cfg))
 
 
-def operand_paths(token: str, here: str) -> list[str]:
-    token = token.split("=", 1)[1] if token.startswith("-") and "=" in token else token
-    if token.startswith("-") or not token or REMOTE.match(token):
-        return []
-    git_object = ":" in token and not DRIVE_PATH.match(token)
-    token = token.split(":", 1)[1] if git_object else token
-    if glob := GLOB.search(token):
-        token = os.path.dirname(token[:glob.start()]) or "."
-    root = repo_root(resolve(".", here))
-    bases = [here] + ([str(root)] if git_object and root is not None else [])
-    return [resolve(token, base) for base in bases]
+def hits_private(path: str, cwd_cfg: dict) -> bool:
+    return any(enabled(cfg, "private") and (matches(path, cfg["private"]) or private_below(path, cfg["private"]))
+               for cfg in (for_path(path), cwd_cfg))
 
 
-def sealed_reach(command: str, cwd: str) -> str:
+def reach(command: str, cwd: str) -> tuple[str, str]:
     for words, here in allow.located(command, cwd):
-        paths = [p for token in words[1:] for p in operand_paths(token, here)]
-        paths.append(resolve(".", here))
-        for path in paths:
-            for cfg in (for_path(path), for_path(resolve(".", here))):
-                if enabled(cfg, "firewall") and (matches(path, cfg["firewall"]) or sealed_below(path, cfg["firewall"])):
-                    return path
-    return ""
+        cwd_path = resolve(".", here)
+        cwd_cfg = for_path(cwd_path)
+        explicit = [p for token in words[1:] for p in shell.operand_paths(token, here, collapse_glob=True)]
+        if hit := next((p for p in (*explicit, cwd_path) if hits_firewall(p, cwd_cfg)), ""):
+            return "firewalled", hit
+        if hit := next((p for p in explicit if hits_private(p, cwd_cfg)), ""):
+            return "private", hit
+    return "", ""
 
 
 def permit(decision: Decision, event: Event) -> Decision:
@@ -78,8 +71,10 @@ def permit(decision: Decision, event: Event) -> Decision:
     if reason := allow.rule_reason(event.command, event.cwd):
         return Decision("ask", reason, decision.warnings)
     checked = found.action == "allow" or (found.action == "pass" and "chain" in syntax.kinds(event.command))
-    if checked and (path := sealed_reach(event.command, event.cwd)):
-        return Decision("ask", f"agent-guard: command reaches firewalled path {path}; confirm before running.", decision.warnings)
+    if checked:
+        kind, path = reach(event.command, event.cwd)
+        if path:
+            return Decision("ask", f"agent-guard: command reaches {kind} path {path}; confirm before running.", decision.warnings)
     return Decision(found.action, found.reason, decision.warnings)
 
 
