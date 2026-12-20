@@ -2,7 +2,7 @@ import os
 import re
 
 from . import allow, seed, shell, syntax
-from .config import GLOB, enabled, for_path, matches, remembered, repo_root, resolve, sealed_below
+from .config import GLOB, enabled, for_path, matches, private_below, remembered, repo_root, resolve, sealed_below
 from .event import Decision, Event, strongest
 from .rules import private, protected
 
@@ -28,6 +28,10 @@ def check_read(event: Event) -> Decision:
     sealed = sealed_below(root, cfg["firewall"]) if enabled(cfg, "firewall") else []
     if sealed:
         decisions.append(Decision("ask", f"agent-guard: search of {root} reaches firewalled path(s) {', '.join(sealed)}; "
+                                         "confirm it skips them."))
+    hidden = private_below(root, cfg["private"]) if enabled(cfg, "private") else []
+    if hidden:
+        decisions.append(Decision("ask", f"agent-guard: search of {root} reaches private path(s) {', '.join(hidden)}; "
                                          "confirm it skips them."))
     return strongest(decisions)
 

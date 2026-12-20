@@ -3,6 +3,7 @@ import getpass
 import os
 import re
 import tomllib
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -16,19 +17,28 @@ DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 GLOB = re.compile(r"[*?\[]")
 MEMO = {"depth": 0, "roots": {}, "loaded": {}, "sealed": {}}
 RISKY = [
-    "rm *", "del *", "erase *", "rmdir *", "Remove-Item *", "unlink *", "shred *", "srm *", "truncate *", "dd *",
-    "find * -delete *", "git reset --hard *", "git reset * --hard *", "git clean *", "git restore *", "git checkout -- *",
-    "git checkout * -- *", "git checkout . *", "git checkout -f *", "git stash drop *", "git stash clear *",
-    "git branch -D *", "git worktree remove *", "git push *", "gh pr create *", "gh pr merge *", "gh pr close *",
-    "gh pr comment *", "gh pr edit *", "gh pr review *", "gh issue create *", "gh issue close *", "gh issue comment *",
-    "gh issue edit *", "gh release *", "gh repo create *", "gh repo edit *", "gh repo delete *", "gh api -X *",
-    "gh api * -X *", "gh api --method *", "gh api * --method *", "npm publish *", "cargo publish *", "twine upload *",
-    "uv publish *", "docker push *", "format *", "diskpart *", "shutdown *", "reg delete *", "terraform destroy *",
+    "rm *", "del *", "erase *", "rmdir *", "rd *", "Remove-Item *", "ri *", "unlink *", "shred *", "srm *",
+    "truncate *", "dd *", "find * -delete *", "git reset * --hard *", "git clean *", "git restore *",
+    "git checkout * -- *", "git checkout . *", "git checkout * -f *", "git checkout * --force *",
+    "git stash drop *", "git stash clear *", "git branch * -D *", "git branch * --delete *",
+    "git branch * -f *", "git branch * --force *", "git branch * -M *", "git worktree remove *",
+    "git push *", "gh pr create *", "gh pr merge *", "gh pr close *", "gh pr comment *", "gh pr edit *",
+    "gh pr review *", "gh issue create *", "gh issue close *", "gh issue comment *", "gh issue edit *",
+    "gh release *", "gh repo create *", "gh repo edit *", "gh repo delete *",
+    "gh api * -X *", "gh api * -X?* *", "gh api * --method *", "gh api * --method=* *",
+    "gh api * -f *", "gh api * -f?* *", "gh api * -F *", "gh api * -F?* *",
+    "gh api * --field *", "gh api * --field=* *", "gh api * --raw-field *", "gh api * --raw-field=* *",
+    "gh api * --input *", "gh api * --input=* *",
+    "npm publish *", "cargo publish *", "twine upload *", "uv publish *", "docker push *",
+    "format *", "diskpart *", "shutdown *", "reg delete *", "terraform destroy *",
 ]
 PRIVATE = [
     ".ssh", ".aws", ".gnupg", ".netrc", ".git-credentials", ".config/gh", "AppData/Roaming/GitHub CLI",
-    ".codex/auth.json", ".claude/.credentials.json", ".gemini/oauth_creds.json", ".env", "*/.env",
+    ".codex/auth.json", ".claude/.credentials.json", ".gemini/oauth_creds.json", "**/.env", "**/.env.*",
 ]
+PUBLIC_ENV = {".env.example", ".env.sample", ".env.template"}
+SKIP_SCAN = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", "target", "dist", "build"}
+SCAN_LIMIT = 2000
 DEFAULTS = {
     "disable": [],
     "protected": [],
@@ -213,7 +223,10 @@ def recall(kind: str, key, find):
 
 
 def builtin() -> dict:
-    return DEFAULTS | {key: [(home(), pattern) for pattern in DEFAULTS[key]] for key in LISTS}
+    return DEFAULTS | {
+        key: [(None if key == "private" and p.startswith("**/") else home(), p) for p in DEFAULTS[key]]
+        for key in LISTS
+    }
 
 
 def replaced(data: dict) -> dict:
@@ -282,13 +295,55 @@ def reaches(path: str, entry: str) -> bool:
     return under(fixed, path) or (os.path.isdir(path) and under(path, fixed))
 
 
-def matches(path: str, patterns: list[tuple[Path, str]]) -> bool:
+def unanchored_match(path: str, pat: str) -> bool:
+    leaf = pat.removeprefix("**/")
+    return any(fnmatch.fnmatch(part, leaf) and not (leaf == ".env.*" and part in PUBLIC_ENV) for part in Path(path).parts)
+
+
+def scan_private(root: str, patterns: list[tuple[Path | None, str]]) -> list[str]:
+    if not patterns or not os.path.isdir(root):
+        return []
+    queue, seen = deque([root]), 0
+    while queue and seen < SCAN_LIMIT:
+        folder = queue.popleft()
+        try:
+            with os.scandir(folder) as entries:
+                items = list(entries)
+        except OSError:
+            continue
+        for entry in items:
+            seen += 1
+            if matches(entry.path, patterns):
+                return [entry.path]
+            if entry.is_dir(follow_symlinks=False) and entry.name.lower() not in SKIP_SCAN:
+                queue.append(entry.path)
+    return []
+
+
+def private_below(root: str, patterns: list[tuple[Path | None, str]]) -> list[str]:
+    fixed, dynamic = [], []
+    for base, pattern in patterns:
+        if base is None or GLOB.search(pattern):
+            dynamic.append((base, pattern))
+            continue
+        entry = os.path.normpath(os.path.join(base, pattern.strip("/\\")))
+        if under(entry, root) and os.path.exists(entry):
+            fixed.append(entry)
+    return fixed or scan_private(root, dynamic)
+
+
+def matches(path: str, patterns: list[tuple[Path | None, str]]) -> bool:
     fold = str.lower if os.name == "nt" else str
     for base, pattern in patterns:
+        pat = fold(pattern.replace("\\", "/").strip("/"))
+        if base is None:
+            if unanchored_match(fold(path), pat):
+                return True
+            continue
         rel = relative(path, base)
         if rel is None:
             continue
-        rel, pattern = fold(rel), fold(pattern.replace("\\", "/").strip("/"))
-        if rel == pattern or rel.startswith(pattern + "/") or fnmatch.fnmatch(rel, pattern):
+        rel = fold(rel)
+        if rel == pat or rel.startswith(pat + "/") or fnmatch.fnmatch(rel, pat):
             return True
     return False

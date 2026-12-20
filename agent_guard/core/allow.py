@@ -72,11 +72,27 @@ def folded(text: str, i: int, loose: bool) -> str:
     return os.path.normcase(text) if loose or i == 0 or ("/" in text and not text.startswith("-")) else text
 
 
+def word_fits(word: str, pat: str, index: int, loose: bool) -> bool:
+    return fnmatch.fnmatchcase(folded(word, index, loose), folded(pat, index, loose))
+
+
 def fits(words: list[str], pattern: list[str], loose: bool = False) -> bool:
-    if pattern and pattern[-1] == "*":
-        return len(words) >= len(pattern) - 1 and fits(words[:len(pattern) - 1], pattern[:-1], loose)
-    return len(words) == len(pattern) and all(
-        fnmatch.fnmatchcase(folded(w, i, loose), folded(p, i, loose)) for i, (w, p) in enumerate(zip(words, pattern)))
+    wi = pi = 0
+    star = -1
+    mark = 0
+    while wi < len(words):
+        if pi < len(pattern) and pattern[pi] == "*":
+            star, mark, pi = pi, wi, pi + 1
+        elif pi < len(pattern) and word_fits(words[wi], pattern[pi], wi, loose):
+            wi, pi = wi + 1, pi + 1
+        elif star >= 0:
+            mark += 1
+            wi, pi = mark, star + 1
+        else:
+            return False
+    while pi < len(pattern) and pattern[pi] == "*":
+        pi += 1
+    return pi == len(pattern)
 
 
 def strip_ext(name: str) -> str:

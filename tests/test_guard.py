@@ -487,9 +487,16 @@ class GuardTest(RepoCase):
     def test_default_asks_cover_risky_commands(self):
         def found(commands):
             return {c: decide(Event("bash", command=c, cwd=str(self.repo))).action for c in commands}
-        risky = ("rm x", "find . -delete", "git reset HEAD~1 --hard", "git -C sub reset --hard", "git clean -fd", "git checkout .",
-                 "git checkout main -- a.txt", "git stash drop", "git branch -D x", "git push", "for r in a b; do git -C $r push; done",
-                 "gh pr merge 1", "gh api -X DELETE repos/a/b", "npm publish", "sudo ls")
+        risky = ("rm x", "ri x", "rd x", "find . -delete", "find . -name x.tmp -delete",
+                 "git reset HEAD~1 --hard", "git reset --quiet --no-refresh --hard HEAD~1", "git -C sub reset --hard",
+                 "git clean -fd", "git checkout .", "git checkout main -- a.txt", "git checkout -q HEAD -- README.md",
+                 "git checkout --force main", "git checkout main --force", "git stash drop",
+                 "git branch -D x", "git branch --delete main", "git branch --delete --force main",
+                 "git branch -f main HEAD~1", "git branch --force main HEAD~1", "git branch -M main",
+                 "git push", "for r in a b; do git -C $r push; done", "gh pr merge 1", "gh api -X DELETE repos/a/b",
+                 "gh api repos/o/r -H X -X DELETE", "gh api repos/o/r -XPOST", "gh api repos/o/r --method=DELETE",
+                 "gh api repos/o/r -f body=hi", "gh api repos/o/r -F count=1", "gh api repos/o/r --field=a=b",
+                 "gh api repos/o/r --raw-field a=b", "gh api repos/o/r --input data.json", "npm publish", "sudo ls")
         plain = ("git add a.txt", "git commit -m x", "git checkout main", "git reset --soft HEAD~1", "git branch -d x", "git stash",
                  "python a.py", "find . -name a", "mv a b", "for f in a b; do echo $f; done", "echo hi > a.txt", "npm start &")
         self.assertEqual(found(risky), dict.fromkeys(risky, "ask"))
@@ -515,6 +522,31 @@ class GuardTest(RepoCase):
         self.write("../.agents/guard.toml", 'private = ["notes"]\n')
         self.assertEqual(decide(Event("read", path="~/.ssh/id_rsa", cwd=cwd)).action, "pass")
         self.assertEqual(decide(Event("read", path="~/notes/a.md", cwd=cwd)).action, "ask")
+
+    def test_private_env_variants_and_folder_scans(self):
+        cwd = str(self.repo)
+        for tool in ("read", "edit"):
+            for path in (".env.local", "sub/.env.production"):
+                self.assertEqual(decide(Event(tool, path=path, cwd=cwd)).action, "ask", (tool, path))
+            for path in (".env.example", ".env.sample", ".env.template"):
+                self.assertEqual(decide(Event(tool, path=path, cwd=cwd)).action, "pass", (tool, path))
+        for command in ("cat .env.local", "cat sub/.env.production"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "ask", command)
+        for command in ("cat .env.example", "cat .env.sample", "cat .env.template"):
+            self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "pass", command)
+        other_home = self.repo.parent / "other_home"
+        other_home.mkdir()
+        with mock.patch("pathlib.Path.home", return_value=other_home):
+            for path in (".env", ".env.local"):
+                self.assertEqual(decide(Event("read", path=path, cwd=cwd)).action, "ask", path)
+                self.assertEqual(decide(Event("bash", command=f"cat {path}", cwd=cwd)).action, "ask", path)
+            self.write(".env.example", "X=1\n")
+            self.assertEqual(decide(Event("read", path=".", cwd=cwd)).action, "pass")
+            self.write("sub/.env.local", "SECRET=1\n")
+            self.assertEqual(decide(Event("read", path=".", cwd=cwd)).action, "ask")
+            self.assertEqual(decide(Event("read", path=str(other_home), cwd=cwd)).action, "pass")
+            self.write("../other_home/.ssh/id_rsa", "key\n")
+            self.assertEqual(decide(Event("read", path=str(other_home), cwd=cwd)).action, "ask")
 
     def test_ask_runners_and_custom_rules(self):
         self.write("../.agents/guard.toml", '[syntax]\nrunner = "ask"\n')
