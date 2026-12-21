@@ -413,6 +413,29 @@ class GateTest(RepoCase):
         self.assertIn("binary missing", out)
         self.assertIn("unknown plugin: no_such_plugin", out)
 
+    def test_pass_shows_unsaved_work(self):
+        self.write("a.py", "x = 1\n")
+        self.assertIn("(1 uncommitted / 0 unpushed)", self.gate("--changed")[1])
+        self.commit()
+        self.assertIn("(0 uncommitted / 1 unpushed)", self.gate("--changed")[1])
+
+    def test_prose_files_warn_per_changed_section(self):
+        self.write("fake.py", "import json, sys\ntext = sys.stdin.read()\n"
+                              "bad = [{'rule': 'r', 'line': k, 'fix': 'cut it'} for k, line in enumerate(text.splitlines(), 1) if line == 'bad']\n"
+                              "print(json.dumps({'passed': not bad, 'problems': bad}))\n")
+        self.write("../.agents/guard.toml", "prose_command = 'python fake.py score -'\n")
+        self.write(".agents/guard.toml", 'prose_files = ["docs/**"]\n')
+        text = "# T\n\nbad\n\n## Old\n\nbad\n\n```\n## no\n```\n\n### New\n\nfine\n"
+        self.write("docs/a.md", text)
+        self.write("other.md", text)
+        self.commit()
+        self.write("docs/a.md", text.replace("fine", "bad"))
+        code, out = self.gate("--changed")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([line for line in out.splitlines() if "cut it" in line], ["[WARN] docs/a.md:15: cut it"])
+        self.write(".agents/guard.toml", "")
+        self.assertNotIn("cut it", self.gate("--changed")[1])
+
     def test_local_plugin_path(self):
         self.write(".agents/guard.toml", 'plugins = ["tools/local.py", "tools/missing.py"]\n')
         self.write("tools/local.py", "def check(root, cfg):\n    return [f'local saw {root.name}'], []\n")

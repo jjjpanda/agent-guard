@@ -41,10 +41,10 @@ SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
 META_CHARS = set(" \t\r\n;|&`$(){}<>")
 
 
-def verify_command(session_id: str) -> str:
+def verify_command(session_id: str, flags: str = "--changed --run-tests") -> str:
     exe = sys.executable.replace("\\", "/")
     python = f'"{exe}"' if " " in exe else exe
-    return f'{python} -I -S "{ENTRY}" gate --dirty "{session_id}" --changed --run-tests'
+    return f'{python} -I -S "{ENTRY}" gate --dirty "{session_id}" {flags}'
 
 
 def strip_exe(path: str) -> str:
