@@ -33,6 +33,7 @@ WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup"
             "ionice", "watch", "coproc", "setsid", "unbuffer", "if", "then", "else", "elif", "do", "while", "until",
             "!"}
 BLOCK = re.compile(r"[\w%-]*\{(?!\})")
+QUOTED = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')
 FRONTENDS = {"uv": ("run", ""), "poetry": ("run", ""), "npm": ("exec", "npx")}
 LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox", "nox", "npm", "pnpm", "yarn", "cargo",
              "go", "gradle", "gradlew", "mvn", "mvnw", "ant", "dotnet", "cmake", "ctest", "ninja", "meson", "bazel",
@@ -41,6 +42,7 @@ LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
 SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
 JS_NAMES = {"import", "export", "const", "let", "var"}
+META_CHARS = set(" \t\r\n;|&`$(){}<>")
 
 
 def verify_command(session_id: str) -> str:
@@ -135,13 +137,14 @@ def lexed(stage: str) -> list[list[str]]:
     return groups
 
 
-def blocks(words: list[str]) -> Iterator[list[str]]:
-    if (head := closed(words)) != words:
+def blocks(words: list[str], shape: list[str]) -> Iterator[list[str]]:
+    if (head := closed(words, shape)) != words:
         yield head
-    for j, word in enumerate(words):
+    for j, word in enumerate(shape):
         if found := BLOCK.match(word):
-            body = [w for w in (word[found.end():], *words[j + 1:]) if w]
-            inner = closed(body)
+            body = [w for w in (words[j][found.end():], *words[j + 1:]) if w]
+            braces = [w for w in (word[found.end():], *shape[j + 1:]) if w]
+            inner = closed(body, braces)
             if len(inner) > 1 or (inner and words[0] not in JS_NAMES):
                 yield inner
                 if inner != body:
@@ -150,8 +153,12 @@ def blocks(words: list[str]) -> Iterator[list[str]]:
 
 def invocations(command: str) -> Iterator[str | list[str]]:
     for stage in stages(command):
-        for words in lexed(strip_redirects(stage)):
-            for part in (words, *blocks(words)):
+        text = strip_redirects(stage)
+        groups = lexed(text)
+        masked = QUOTED.sub(lambda m: re.sub("[{}]", "x", m[0]), text)
+        shapes = groups if masked == text else lexed(masked)
+        for words, shape in zip(groups, shapes, strict=True):
+            for part in (words, *blocks(words, shape)):
                 yield from command_heads(part)
 
 
@@ -232,7 +239,8 @@ def command_heads(words: list[str]):
         if words[j].startswith("-") and "=" in words[j]:
             yield words[j].split("=", 1)[1]
         elif not words[j].startswith("-"):
-            yield words[j]
+            if META_CHARS & set(words[j]):
+                yield words[j]
             yield from command_heads(words[j:])
 
 

@@ -85,17 +85,12 @@ def operand_names(token: str) -> tuple[list[str], str]:
     return list(dict.fromkeys([token, token[:drive] + head if head else token])), tail
 
 
-def collapsed(name: str) -> str:
-    glob = GLOB.search(name)
-    return os.path.dirname(name[:glob.start()]) or "." if glob else name
-
-
-def operand_paths(token: str, here: str, *, collapse_glob: bool = False) -> list[str]:
+def operand_paths(token: str, here: str) -> list[str]:
     names, tail = operand_names(token)
     root = repo_root(resolve(".", here))
     pairs = [(name, here) for name in (*names, tail) if name]
     pairs += [(tail, str(root))] if tail and root is not None else []
-    return [path for name, base in pairs for path in spellings(collapsed(name) if collapse_glob else name, base)]
+    return [path for name, base in pairs for path in spellings(name, base)]
 
 
 def skipped(folder: str) -> bool:
@@ -229,13 +224,13 @@ def command(stage: str) -> tuple[str, list[str]]:
     return os.path.basename(words[0]).lower().removesuffix(".exe"), words[1:]
 
 
-def closed(words: list[str]) -> list[str]:
+def closed(words: list[str], shape: list[str] | None = None) -> list[str]:
     depth = 0
-    for i, word in enumerate(words):
+    for i, word in enumerate(shape if shape is not None else words):
         for k, ch in enumerate(word):
             depth += (ch == "{") - (ch == "}")
             if depth < 0:
-                return [w for w in (*words[:i], word[:k]) if w]
+                return [w for w in (*words[:i], words[i][:k]) if w]
     return words
 
 

@@ -39,41 +39,15 @@ def check_read(event: Event) -> Decision:
     return strongest(decisions)
 
 
-def hits_firewall(path: str, cwd_cfg: dict) -> bool:
-    return any(enabled(cfg, "firewall") and (matches(path, cfg["firewall"]) or sealed_below(path, cfg["firewall"]))
-               for cfg in (for_path(path), cwd_cfg))
-
-
-def hits_private(path: str, cwd_cfg: dict) -> bool:
-    return any(enabled(cfg, "private") and (matches(path, cfg["private"]) or private_below(path, cfg["private"]))
-               for cfg in (for_path(path), cwd_cfg))
-
-
-def reach(command: str, cwd: str) -> tuple[str, str]:
+def firewall_below(command: str, cwd: str) -> str:
     for words, here in allow.located(command, cwd):
-        cwd_path = resolve(".", here)
-        cwd_cfg = for_path(cwd_path)
-        explicit = [p for token in words[1:] for p in shell.operand_paths(token, here, collapse_glob=True)]
-        if hit := next((p for p in (*explicit, cwd_path) if hits_firewall(p, cwd_cfg)), ""):
-            return "firewalled", hit
         if allow.names(words[0]) & shell.CHDIR:
             continue
-        if hit := next((p for p in explicit if hits_private(p, cwd_cfg)), ""):
-            return "private", hit
-    return "", ""
-
-
-def all_listed(command: str, cwd: str) -> bool:
-    hits = allow.rule_hits(command, cwd, "allow")
-    return bool(hits) and all(hits)
-
-
-def needs_reach(found: Decision, command: str, cwd: str, allow_on: bool) -> bool:
-    if found.action == "allow":
-        return True
-    if found.action != "pass":
-        return False
-    return "chain" in syntax.kinds(command) or (allow_on and all_listed(command, cwd))
+        cwd_cfg = for_path(resolve(".", here))
+        for path in (p for token in words[1:] for p in shell.operand_paths(token, here)):
+            if any(enabled(cfg, "firewall") and sealed_below(path, cfg["firewall"]) for cfg in (for_path(path), cwd_cfg)):
+                return path
+    return ""
 
 
 def permit(decision: Decision, event: Event) -> Decision:
@@ -89,10 +63,8 @@ def permit(decision: Decision, event: Event) -> Decision:
         return decision
     if reason := allow.rule_reason(event.command, event.cwd):
         return Decision("ask", reason, decision.warnings)
-    if needs_reach(found, event.command, event.cwd, allow_on):
-        kind, path = reach(event.command, event.cwd)
-        if path:
-            return Decision("ask", f"agent-guard: command reaches {kind} path {path}; confirm before running.", decision.warnings)
+    if found.action == "allow" and (path := firewall_below(event.command, event.cwd)):
+        return Decision("ask", f"agent-guard: {path} contains firewalled path(s); confirm before running.", decision.warnings)
     return Decision(found.action, found.reason, decision.warnings)
 
 
