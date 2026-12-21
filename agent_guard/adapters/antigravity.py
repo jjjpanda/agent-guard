@@ -101,7 +101,7 @@ def handle(payload: dict) -> dict:
             loop.record_edit(event)
         return {}
     if event_name == "Stop" and payload.get("terminationReason") in STOP_REASONS:
-        decision = loop.stop(event, prose_block=False)
+        decision = loop.stop(event)
         return {"decision": "continue", "reason": decision.reason} if decision.action != "pass" else {}
     return {}
 

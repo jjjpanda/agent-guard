@@ -337,12 +337,12 @@ console.log(await before({ codemode: true, tool: "shell", input: { command: "ls"
     def test_prose_warns_next_turn_without_blocking_stop(self):
         self.write("check.py", "import json, sys\ntext = sys.stdin.read()\n"
                                "print(json.dumps({'passed': 'good' in text, 'report': 'too dense'}))\n")
-        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 2\n')
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
         self.assertEqual(self.call("stop", reply="bad"), {})
         first = self.call("context")["text"]
         self.assertIn(prose.NEXT_TURN, first)
         self.assertIn("too dense", first)
         self.assertEqual(self.call("stop", reply="bad"), {})
         second = self.call("context")["text"]
-        self.assertIn(prose.ESCALATE, second)
+        self.assertIn(prose.NEXT_TURN, second)
         self.assertIn("too dense", second)

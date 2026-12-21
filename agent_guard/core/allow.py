@@ -273,8 +273,8 @@ def trusted(base, cfg: dict, key: str, words: list[str]) -> bool:
 def ruled(words: list[str], cwd: str, key: str) -> bool:
     if (cfg := asking(" ".join(words), cwd, key)) is None:
         return False
-    return any(matches_rule(words, p, str(base), cwd, key == "allow") for base, p in cfg[key]
-               if trusted(base, cfg, key, words))
+    return any(matches_rule(words, p, str(base), cwd, key == "allow") and trusted(base, cfg, key, words)
+               for base, p in cfg[key])
 
 
 def rule_hits(command: str, cwd: str, key: str) -> list[bool]:

@@ -57,7 +57,7 @@ def permit(decision: Decision, event: Event) -> Decision:
         return Decision("deny", found.reason, decision.warnings)
     if decision.action != "pass":
         return decision
-    if reason := allow.rule_reason(event.command, event.cwd):
+    if reason := allow.rule_reason(shell.without_heredocs(event.command), event.cwd):
         return Decision("ask", reason, decision.warnings)
     if found.action == "allow" and (path := firewall_below(event.command, event.cwd)):
         return Decision("ask", f"agent-guard: {path} contains firewalled path(s); confirm before running.", decision.warnings)
@@ -66,12 +66,15 @@ def permit(decision: Decision, event: Event) -> Decision:
 
 
 def check_shell(command: str, cwd: str) -> list[Decision]:
-    commands = dict.fromkeys((text, base) for text, here in allow.write_commands(command, cwd) for base in (here, cwd))
-    return [d for text, here in commands for d in shell.check_segment(text, here)]
+    bare = shell.without_heredocs(command)
+    commands = dict.fromkeys((text, base) for text, here in allow.write_commands(bare, cwd) for base in (here, cwd))
+    bases = {base for _, base in commands} if bare != command else ()
+    named = (d for base in bases for d in shell.touched(command, base, set(), shell.Configs()))
+    return [*(d for text, here in commands for d in shell.check_segment(text, here)), *named]
 
 
 def denied(command: str, cwd: str) -> list[Decision]:
-    reason = allow.deny_reason(command, cwd)
+    reason = allow.deny_reason(shell.without_heredocs(command), cwd)
     return [Decision("deny", reason)] if reason else []
 
 

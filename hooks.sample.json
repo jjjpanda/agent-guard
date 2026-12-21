@@ -26,11 +26,6 @@
       {
         "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py claude", "timeout": 30}]
       }
-    ],
-    "MessageDisplay": [
-      {
-        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py claude", "timeout": 30}]
-      }
     ]
   }
 }

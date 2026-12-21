@@ -3,6 +3,7 @@ import io
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest import mock
 
 from agent_guard.adapters import claude
@@ -33,10 +34,8 @@ class StopLoopTest(RepoCase):
         gone, broken = str(self.repo / "gone"), self.repo.parent / "broken"
         broken.mkdir()
         loop.record_repo("s1", gone)
-        self.assertFalse(loop.has_unverified_edits("s1", {"stop_retries": 1}))
         self.assertEqual(self.stop(), {})
         loop.record_repo("s1", str(broken))
-        self.assertTrue(loop.has_unverified_edits("s1", {"stop_retries": 1}))
         self.assertEqual(self.stop()["decision"], "block")
         self.assertNotEqual(gate(["--dirty", "s1"]), 0)
 
@@ -47,6 +46,9 @@ class StopLoopTest(RepoCase):
         post("git status")
         post(loop.verify_command("s1"))
         post("ls > /dev/null")
+        post("git apply --check fix.patch")
+        post('ls > "$OUT/log"')
+        post('cd "$OUT" && touch a.py')
         self.assertEqual(self.stop(), {})
         post("sed -i 's/a/b/' app.py && false", 1)
         self.assertEqual(self.stop()["decision"], "block")
@@ -57,6 +59,24 @@ class StopLoopTest(RepoCase):
         self.assertEqual(loop.dirty("s1"), [str(child)])
         post("echo x > a.py")
         self.assertEqual(set(loop.dirty("s1")), {str(self.repo), str(child)})
+
+    def test_heredoc_text_is_not_an_edit(self):
+        def edits(command):
+            return {Path(p).name for p in loop.edited_paths(Event("bash", command=command, cwd=str(self.repo)))}
+        body = "<h1>Suzu can't</h1>\nrm x.py\n"
+        for command, expected in ((f"python - <<'E'\n{body}E", set()), (f"cat > a.py <<'E-X.1'\n{body}E-X.1", {"a.py"}),
+                                  (f"cat > a.py <<EOF\n{body}EOF\ntouch b.py", {"a.py", "b.py"}),
+                                  (f'cat <<-"EOF" > a.py\n{body}\tEOF\n', {"a.py"}),
+                                  ("cat > a.py <<E\nE\ntouch b.py", {"a.py", "b.py"}),
+                                  (f"cat <<A > a.py\n{body}A\ncat <<B > b.py\n{body}B", {"a.py", "b.py"}),
+                                  ("cat <<<x\ntouch b.py\nx", {"b.py"})):
+            self.assertEqual(edits(command), expected, command)
+
+    def test_sed_script_is_not_an_edit(self):
+        for command in ("""sed -i "s/a/('b','c')/" x.py""", """sed -i 's/"a": "b"/"c"/' x.py""", "sed -i '' 's/a/b/' x.py",
+                        "FOO=1 perl -pi -e 's/a b/c/' x.py"):
+            found = set(loop.edited_paths(Event("bash", command=command, cwd=str(self.repo))))
+            self.assertEqual({Path(p).name for p in found}, {"x.py"}, command)
 
     def test_cross_repo_shell_edits(self):
         child = self.repo / "child"

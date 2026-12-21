@@ -33,7 +33,7 @@ def handle(payload: dict) -> dict:
                 loop.record_edit(event)
         return {}
     if event_name == "Stop":
-        decision = loop.stop(claude.to_event(payload), prose_block=False)
+        decision = loop.stop(claude.to_event(payload))
         return {"decision": "block", "reason": decision.reason} if decision.action != "pass" else {}
     return claude.handle(payload)
 

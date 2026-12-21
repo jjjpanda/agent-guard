@@ -59,6 +59,7 @@ DECLARERS = {"export", "declare", "local", "readonly", "typeset"}
 DQUOTE_BAD = set("$`\r\n")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC = re.compile(r"<<-?\s*[\\'\"]?[A-Za-z_]")
+HEREDOC_BODY = re.compile(r"(?<!<)<<-?[ \t]*['\"\\]?([A-Za-z_][\w.-]*)['\"]?([^\n]*)\n(?:.*?\n)??[ \t]*\1[ \t]*\r?(?=\n|$)", re.DOTALL)
 DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 REMOTE = re.compile(r"^(?!file:)[a-z][a-z0-9+.-]+://", re.I)
 UPLOAD = re.compile(r"(?:-[A-Za-z]|[\w.-]+=)?@+(?=.)")
@@ -176,7 +177,10 @@ def lex_words(text: str) -> list[str] | None:
 
 
 def command(stage: str) -> tuple[str, list[str]]:
-    words = tokens(stage)
+    return named(tokens(stage))
+
+
+def named(words: list[str]) -> tuple[str, list[str]]:
     while words and ASSIGNMENT.match(words[0]):
         words.pop(0)
     if not words:
@@ -325,7 +329,7 @@ def ps_writer_targets(name: str, args: list[str], cwd: str) -> list[str]:
 
 def git_write_targets(args: list[str], cwd: str, after: bool) -> list[str]:
     sub, rest, base = git_invocation(args, cwd)
-    if sub not in GIT_MUTATORS:
+    if sub not in GIT_MUTATORS or "--check" in rest:
         return []
     return [base] if after else [resolve(t, base) for t in candidates(rest)] or [base]
 
@@ -350,7 +354,7 @@ def write_targets(stage: str, cwd: str, after: bool) -> list[str]:
     if after and name in TRANSFERS:
         return transfer_edits(name, args, cwd)
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
-        return in_place_files(name, args) if after else candidates(args)
+        return in_place_files(name, named([w for w in lex_words(stage) or tokens(stage) if w])[1])
     return ps_or_writer_targets(name, args, stage, cwd, after)
 
 
@@ -368,6 +372,10 @@ class Configs(dict):
         if directory not in self:
             self[directory] = for_path(path)
         return self[directory]
+
+
+def without_heredocs(command: str) -> str:
+    return HEREDOC_BODY.sub(r"\2", command)
 
 
 def without_redirects(segment: str) -> str:

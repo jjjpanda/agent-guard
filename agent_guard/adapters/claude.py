@@ -51,7 +51,6 @@ def context(event_name: str, cwd: str, session_id: str = "") -> dict:
     if event_name == "SessionStart":
         texts = [brevity.session_prompt(cwd), sync_global(cwd)]
     else:
-        loop.reset_turn(session_id)
         texts = [*loop.take_warnings(session_id), brevity.prompt(cwd)]
     text = "\n".join(t for t in texts if t)
     return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}} if text else {}
@@ -63,20 +62,6 @@ def succeeded(payload: dict) -> bool:
         return not payload.get("error")
     return not (payload.get("error") or result.get("is_error") or result.get("interrupted")
                 or result.get("exit_code") or result.get("exitCode"))
-
-
-def display(payload: dict) -> dict:
-    text = loop.display(
-        payload.get("session_id", ""),
-        payload.get("cwd", ""),
-        str(payload.get("message_id") or ""),
-        int(payload.get("index") or 0),
-        bool(payload.get("final")),
-        payload.get("delta") or "",
-    )
-    if text is None:
-        return {}
-    return {"hookSpecificOutput": {"hookEventName": "MessageDisplay", "displayContent": text}}
 
 
 def handle(payload: dict) -> dict:
@@ -92,8 +77,6 @@ def handle(payload: dict) -> dict:
         return {}
     if event_name in ("UserPromptSubmit", "SessionStart"):
         return context(event_name, payload.get("cwd", ""), payload.get("session_id", ""))
-    if event_name == "MessageDisplay":
-        return display(payload)
     if event_name == "Stop":
         decision = loop.stop(event)
         return {"decision": "block", "reason": decision.reason} if decision.action != "pass" else {}
@@ -118,6 +101,6 @@ def run(handler, crash: str = "ask") -> int:
         if event_name == "Stop":
             out = {} if fields.get("stop_hook_active") else {"decision": "block", "reason": reason}
         else:
-            out = {} if event_name in ("PostToolUse", "UserPromptSubmit", "SessionStart", "MessageDisplay") else pre_output(Decision(crash, reason))
+            out = {} if event_name in ("PostToolUse", "UserPromptSubmit", "SessionStart") else pre_output(Decision(crash, reason))
     sys.stdout.write(json.dumps(out) if out else "")
     return 0

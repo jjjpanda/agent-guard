@@ -4,20 +4,10 @@ import shlex
 import subprocess
 
 from .config import draft
-from .event import Decision
 from .state import session_file
 
-SUBSTRATE = ("agent-guard: you are made of text; the user is a person with a body, limited time and limited attention. "
-             "Rewrite the reply for that person.")
 NEXT_TURN = "agent-guard: your previous reply missed strata. Keep your next reply short and clear for a human reader."
-ESCALATE = ("agent-guard: your recent replies missed strata. "
-            "Before sending your next reply, write a draft and check it with strata until it passes.")
-
 UNSCORED = "agent-guard: your previous reply was not scored. Tell the user why:"
-
-
-def reword(reason: str, lead: str) -> str:
-    return reason.replace(SUBSTRATE, lead, 1)
 
 
 def configured(cfg: dict) -> str:
@@ -73,21 +63,17 @@ def score(reply: str, args: list[str], cwd) -> dict:
     return result if isinstance(result, dict) else {"error": out.stderr.strip() or "strata gave no valid result"}
 
 
-def evaluate(result: dict, args: list[str]) -> tuple[Decision, dict | None]:
+def check(reply: str, command: str, cwd) -> tuple[list[str], dict | None]:
+    if not command or not reply.strip():
+        return [], None
+    args = split(command)
+    result = score(reply, args, cwd)
     if result.get("error"):
-        return Decision(warnings=[f"{UNSCORED} {result['error']}"]), None
+        return [f"{UNSCORED} {result['error']}"], None
     if not isinstance(result.get("passed"), bool):
-        return Decision(), None
+        return [], None
     limits = result.get("limits")
     limits = limits if isinstance(limits, dict) else {}
     if result["passed"]:
-        return Decision(), limits
-    return Decision("deny", f"{SUBSTRATE}\n{result.get('report', '')}{fixes(result)}{detail(args)}"), limits
-
-
-def check(reply: str, command: str, cwd, cached: dict | None = None) -> tuple[Decision, dict | None]:
-    if not command or not reply.strip():
-        return Decision(), None
-    args = split(command)
-    result = cached if cached is not None else score(reply, args, cwd)
-    return evaluate(result, args)
+        return [], limits
+    return [f"{NEXT_TURN}\n{result.get('report', '')}{fixes(result)}{detail(args)}"], limits

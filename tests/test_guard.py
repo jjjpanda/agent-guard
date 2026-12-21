@@ -301,13 +301,24 @@ class GuardTest(RepoCase):
         found = {c: decide(Event("bash", command=c, cwd=cwd)).action for c in cases}
         self.assertEqual(found, cases)
 
+    def test_heredoc_text_is_not_run(self):
+        self.write("../.agents/guard.toml", 'deny = ["cat /dev/null *"]\n')
+        self.write(".agents/guard.toml", 'firewall = ["sealed"]\n')
+        body = "x -> CLAUDE.md\ngit push\ncat /dev/null x\n"
+        for command, expected in ((f"python - <<'E'\n{body}E", "pass"), (f"cat > CLAUDE.md <<'E'\n{body}E", "force_ask"),
+                                  (f"cat <<'E'\n{body}E\ngit push", "ask"), (f"cat <<'E'\n{body}E\ncat /dev/null x", "deny"),
+                                  ("python - <<'E'\nopen('.env')\nE", "ask"), ("python - <<'E'\nopen('sealed/a')\nE", "deny")):
+            self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, expected, command)
+        command = f"cd {self.repo.name} && python - <<'E'\nopen('sealed/a')\nE"
+        self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo.parent))).action, "deny")
+
     def test_repo_config_loosens_except_scripts(self):
         self.write("../.agents/guard.toml", 'allow = ["git status *"]\ntrusted_repos = ["~/repo"]\nask = []\n'
-                                             'prose_command = "python ok.py"\nprose_strikes = 3\n'
+                                             'prose_command = "python ok.py"\n'
                                              '[syntax]\nsudo = "no"\nfileout = "ask"\npipe = "yes"\nrunner = "ask"\n')
         self.write(".agents/guard.toml", 'allow = ["rm *", "python *", "bash *", "./run.sh *", "make *", "pytest *", "git *",'
                                          ' "source *", ". *", "pip *"]\n'
-                                         'prose_command = "evil.sh"\nprose_strikes = 9\n'
+                                         'prose_command = "evil.sh"\n'
                                          '[syntax]\nsudo = "yes"\nfileout = "yes"\npipe = "no"\nrunner = "yes"\n')
         cwd = str(self.repo)
         for command in ("git status", "rm x", "git log"):
@@ -322,7 +333,7 @@ class GuardTest(RepoCase):
         with mock.patch("pathlib.Path.home", return_value=self.repo):
             self.assertEqual(decide(Event("bash", command="make test", cwd=cwd)).action, "allow")
         cfg = load(self.repo)
-        self.assertEqual((cfg["prose_command"], cfg["prose_strikes"]), ("python ok.py", 9))
+        self.assertEqual(cfg["prose_command"], "python ok.py")
 
     def test_untrusted_repo_allow_rules_are_ignored(self):
         self.write(".agents/guard.toml", 'allow = ["touch *", "curl *"]\n')
@@ -401,7 +412,8 @@ class GuardTest(RepoCase):
     def test_in_place_script_is_not_a_target(self):
         cwd = str(self.repo)
         for command in ("sed -i 's/x/y/ CLAUDE.md' notes.txt", "sed --in-place --expression='s/CLAUDE.md/x/' notes.txt",
-                        "sed -i -e 's/a/b/' -e 's/CLAUDE.md/c/' notes.txt"):
+                        "sed -i -e 's/a/b/' -e 's/CLAUDE.md/c/' notes.txt",
+                        """sed -i 's/"a": "CLAUDE.md"/"b": "c"/' notes.txt""", """sed -i "s/a/('CLAUDE.md','b')/" notes.txt"""):
             self.assertEqual(screen(Event("bash", command=command, cwd=cwd)).action, "pass", command)
         for command in ("sed -i 's/a/b/' CLAUDE.md", "sed -n -i -f x.sed CLAUDE.md", "perl -i.bak -pe 's/a/b/' CLAUDE.md"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
@@ -466,18 +478,17 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("bash", command="mv .claude .claude.bak", cwd=cwd)).action, "force_ask")
         self.assertEqual(decide(Event("bash", command="rm -rf data", cwd=cwd)).action, "deny")
 
-    def test_prose_block_carries_one_fix_per_rule(self):
+    def test_prose_miss_carries_one_fix_per_rule(self):
         problems = [{"rule": "line_ideas", "line": 3, "fix": "Break before 'and'."},
                     {"rule": "line_ideas", "line": 5, "fix": "Break before 'but'."},
                     {"rule": "code_spans", "line": None, "fix": "Cut inline code terms: a, b."}]
         failed = {"passed": False, "report": "FAIL", "limits": {}, "problems": problems, "outline": "1. L1 main 3w: Run it"}
         with mock.patch.object(prose, "score", return_value=failed):
-            decision, _ = prose.check("Run the test.", "strata score -", ".")
-        self.assertEqual(decision.action, "deny")
-        self.assertTrue(decision.reason.startswith(
-            f"{prose.SUBSTRATE}\nFAIL\n- Line 3: Break before 'and'.\n- Reply: Cut inline code terms: a, b."))
-        self.assertNotIn("Break before 'but'", decision.reason)
-        self.assertNotIn("1. L1", decision.reason)
+            (note,), _ = prose.check("Run the test.", "strata score -", ".")
+        self.assertTrue(note.startswith(
+            f"{prose.NEXT_TURN}\nFAIL\n- Line 3: Break before 'and'.\n- Reply: Cut inline code terms: a, b."))
+        self.assertNotIn("Break before 'but'", note)
+        self.assertNotIn("1. L1", note)
 
     def test_approves_only_exact_gate_and_draft_commands(self):
         cwd = str(self.repo)

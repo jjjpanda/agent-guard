@@ -140,7 +140,7 @@ class AdapterTest(RepoCase):
     def test_prose_warns_next_turn_without_double_output(self):
         self.write("check.py", "import json, sys\ntext = sys.stdin.read()\n"
                                "print(json.dumps({'passed': 'good' in text, 'report': 'too dense'}))\n")
-        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\nprose_strikes = 2\n')
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
         bad = self.write("bad.jsonl", json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "bad"}) + "\n")
         good = self.write("good.jsonl", json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "good"}) + "\n")
 
@@ -160,7 +160,7 @@ class AdapterTest(RepoCase):
         self.assertIn("too dense", first)
         self.assertEqual(stop(bad), {})
         second = pre_msg(1)
-        self.assertIn(prose.ESCALATE, second)
+        self.assertIn(prose.NEXT_TURN, second)
         self.assertIn("too dense", second)
         self.assertEqual(stop(good), {})
         self.assertEqual(pre_msg(2), "")

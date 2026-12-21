@@ -54,7 +54,6 @@ DEFAULTS = {
     "test_timeout": 150,
     "seed_tests": 3,
     "stop_retries": 2,
-    "prose_strikes": 2,
     "plugins": [],
     "placement": {},
     "max_file_lines": 800,

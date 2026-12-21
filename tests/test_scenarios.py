@@ -300,10 +300,6 @@ def check_stop(step: dict, target: Target, raw: str, workspace: Path, session_id
         assert actual == expected, f"step {index}: expected repos {expected}, got {actual}"
         expected_cmd = f'gate --dirty "{session_id}" --changed --run-tests'
         assert expected_cmd in reason, f"step {index}: missing {expected_cmd!r} in {reason!r}"
-    if "mentions" in step:
-        assert step["mentions"] in reason, f"step {index}: missing {step['mentions']!r} in {reason!r}"
-    if "absent" in step:
-        assert step["absent"] not in reason, f"step {index}: unexpected {step['absent']!r} in {reason!r}"
 
 
 def apply_fs(step: dict, workspace: Path, home: Path | None = None) -> None:

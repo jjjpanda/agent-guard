@@ -7,7 +7,7 @@ PROMPT = (
     "Will this overwhelm the user? If yes, cut it down to what the user needs. "
     "Lead with one plain answer. Hold details until asked."
 )
-SELF_CHECK = "\nDraft the reply in your thinking first. Aim for short, clear, scannable lines (strata warns on misses and blocks after repeats):"
+SELF_CHECK = "\nDraft the reply in your thinking first. Aim for short, clear, scannable lines (strata warns on misses):"
 RULES = {
     "reply_words": "Use at most {} words.",
     "hard_words": "Keep rare words of 3+ syllables under {:.0%} of all words.",
