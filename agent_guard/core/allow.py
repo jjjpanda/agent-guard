@@ -11,7 +11,6 @@ from .shell import (
     CHDIR,
     NULL_TARGETS,
     REDIRECT,
-    closed,
     expanded,
     lex_words,
     operands,
@@ -24,7 +23,7 @@ from .shell import (
 
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
-SUBSTAGE = re.compile(r"&&|\|\||[;|\r\n`]|(?<![<>])&|&(?!(?:\d+|-)(?:[\s;|&<>()`]|$))|[$<>]\(")
+SUBSTAGE = re.compile(r"&&|\|\||[;|\r\n`]|(?<![<>])&|&(?!(?:\d+|-)(?:[\s;|&<>()`]|$))|[$<>]\(|(?<!\S)[{}](?!\S)")
 EXTS = (".exe", ".cmd", ".bat")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "parallel", "iex",
           "invoke-expression", "trap", "su", "runuser", "script", "flock", "taskset", "chrt", "source", "."}
@@ -32,8 +31,6 @@ EXEC_FLAGS = {"-exec", "-execdir", "-ok", "-okdir"}
 WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup", "time", "command", "builtin", "exec",
             "ionice", "watch", "coproc", "setsid", "unbuffer", "if", "then", "else", "elif", "do", "while", "until",
             "!"}
-BLOCK = re.compile(r"[\w%-]*\{(?!\})")
-QUOTED = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')
 FRONTENDS = {"uv": ("run", ""), "poetry": ("run", ""), "npm": ("exec", "npx")}
 LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox", "nox", "npm", "pnpm", "yarn", "cargo",
              "go", "gradle", "gradlew", "mvn", "mvnw", "ant", "dotnet", "cmake", "ctest", "ninja", "meson", "bazel",
@@ -41,7 +38,6 @@ LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox
              "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke", "pip", "pip3", "pipx"}
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
 SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
-JS_NAMES = {"import", "export", "const", "let", "var"}
 META_CHARS = set(" \t\r\n;|&`$(){}<>")
 
 
@@ -137,29 +133,10 @@ def lexed(stage: str) -> list[list[str]]:
     return groups
 
 
-def blocks(words: list[str], shape: list[str]) -> Iterator[list[str]]:
-    if (head := closed(words, shape)) != words:
-        yield head
-    for j, word in enumerate(shape):
-        if found := BLOCK.match(word):
-            body = [w for w in (words[j][found.end():], *words[j + 1:]) if w]
-            braces = [w for w in (word[found.end():], *shape[j + 1:]) if w]
-            inner = closed(body, braces)
-            if len(inner) > 1 or (inner and words[0] not in JS_NAMES):
-                yield inner
-                if inner != body:
-                    yield body
-
-
 def invocations(command: str) -> Iterator[str | list[str]]:
     for stage in stages(command):
-        text = strip_redirects(stage)
-        groups = lexed(text)
-        masked = QUOTED.sub(lambda m: re.sub("[{}]", "x", m[0]), text)
-        shapes = groups if masked == text else lexed(masked)
-        for words, shape in zip(groups, shapes, strict=True):
-            for part in (words, *blocks(words, shape)):
-                yield from command_heads(part)
+        for words in lexed(strip_redirects(stage)):
+            yield from command_heads(words)
 
 
 def heads(command: str):

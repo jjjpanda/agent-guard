@@ -1,7 +1,7 @@
 import os
 
 from . import allow, seed, shell, syntax
-from .config import enabled, for_path, matches, private_below, remembered, resolve, sealed_below, spellings
+from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings
 from .event import Decision, Event, strongest
 from .rules import private, protected
 
@@ -32,10 +32,6 @@ def check_read(event: Event) -> Decision:
     if sealed:
         decisions.append(Decision("ask", f"agent-guard: search of {root} reaches firewalled path(s) {', '.join(sealed)}; "
                                          "confirm it skips them."))
-    hidden = private_below(root, cfg["private"]) if enabled(cfg, "private") else []
-    if hidden:
-        decisions.append(Decision("ask", f"agent-guard: search of {root} reaches private path(s) {', '.join(hidden)}; "
-                                         "confirm it skips them."))
     return strongest(decisions)
 
 
@@ -65,7 +61,8 @@ def permit(decision: Decision, event: Event) -> Decision:
         return Decision("ask", reason, decision.warnings)
     if found.action == "allow" and (path := firewall_below(event.command, event.cwd)):
         return Decision("ask", f"agent-guard: {path} contains firewalled path(s); confirm before running.", decision.warnings)
-    return Decision(found.action, found.reason, decision.warnings)
+    action = "pass" if found.action == "allow" and shell.wildcard(event.command) else found.action
+    return Decision(action, found.reason, decision.warnings)
 
 
 def check_shell(command: str, cwd: str) -> list[Decision]:

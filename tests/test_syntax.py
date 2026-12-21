@@ -59,8 +59,13 @@ class SyntaxTest(RepoCase):
         for command in ('echo "{rm}"', 'echo "foo{ri}bar"', 'git commit -m "fix{rm}"', "jq '{del}'",
                         "echo 'a{rd}' {x}", "try { echo '{dd}' } catch {}"):
             self.assertEqual(self.action(command), "pass", command)
-        for command in ("try { rm 'file' } catch {}", "pwsh -Command 'try { rm x } catch {}'", "echo '{}' | %{rm x}"):
+        for command in ("try { rm 'file' } catch {}", "pwsh -Command 'try { rm x } catch {}'", "echo '{}' | % { rm x }"):
             self.assertEqual(self.action(command), "ask", command)
+
+    def test_quoted_braces_keep_approval(self):
+        self.write("../.agents/guard.toml", 'allow = ["grep *"]\n')
+        for command in ("grep '{' a.js", 'grep -c "}" a.js', "grep '{' rm"):
+            self.assertEqual(self.action(command), "allow", command)
 
     def test_command_words_do_not_depend_on_files(self):
         self.write("../.agents/guard.toml", 'allow = ["git *"]\ndeny = ["git push *"]\nask = ["git fetch *"]\n')

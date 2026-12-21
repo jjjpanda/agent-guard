@@ -1,26 +1,20 @@
 import os
 import re
 import shlex
-from collections import deque
-from collections.abc import Iterable, Iterator
-from glob import escape, iglob
 from itertools import islice
 
 from . import seed
 from .config import (
     GLOB,
-    SCAN_LIMIT,
-    SKIP_SCAN,
     enabled,
     for_path,
     matches,
-    plain,
     repo_root,
     resolve,
     sealed_below,
     spellings,
 )
-from .event import Decision, strongest
+from .event import Decision
 from .rules import private, protected
 
 MOVES = {"mv", "move", "move-item", "mi"}
@@ -68,7 +62,6 @@ HEREDOC = re.compile(r"<<-?\s*[\\'\"]?[A-Za-z_]")
 DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 REMOTE = re.compile(r"^(?!file:)[a-z][a-z0-9+.-]+://", re.I)
 UPLOAD = re.compile(r"(?:-[A-Za-z]|[\w.-]+=)?@+(?=.)")
-RECURSIVE = re.compile(r"(?<![^\\/])(?:\*\*[\\/]+)*\*\*(?:[\\/]+|$)")
 
 
 def operand_names(token: str) -> tuple[list[str], str]:
@@ -91,43 +84,6 @@ def operand_paths(token: str, here: str) -> list[str]:
     pairs = [(name, here) for name in (*names, tail) if name]
     pairs += [(tail, str(root))] if tail and root is not None else []
     return [path for name, base in pairs for path in spellings(name, base)]
-
-
-def skipped(folder: str) -> bool:
-    name = os.path.basename(os.path.normpath(folder)).lower()
-    return name.startswith(".") and name in SKIP_SCAN
-
-
-def descend(tops: Iterable[str]) -> Iterator[str]:
-    queue, seen = deque(tops), set()
-    while queue and len(seen) < SCAN_LIMIT:
-        folder = queue.popleft()
-        if (key := os.path.normpath(folder)) in seen:
-            continue
-        seen.add(key)
-        yield folder
-        below = iglob(os.path.join(escape(folder), "*", ""), include_hidden=True)
-        queue.extend(path for path in below if not skipped(path))
-
-
-def beneath(tops: Iterable[str], tail: str) -> Iterator[str]:
-    return (path for folder in descend(tops) for path in iglob(os.path.join(escape(folder), tail), include_hidden=True))
-
-
-def globbed(name: str, here: str) -> Iterator[str]:
-    top, *tails = RECURSIVE.split(name)
-    if not tails:
-        return iglob(name, root_dir=here or None, include_hidden=True)
-    found = iglob(os.path.join(escape(here), top) or ".", include_hidden=True)
-    for tail in tails:
-        found = beneath(found, tail or "*")
-    return found
-
-
-def expanded_globs(token: str, here: str) -> list[str]:
-    names, tail = operand_names(token)
-    return [path for name in (*names, tail) if GLOB.search(name)
-            for found in islice(globbed(plain(name), here), SCAN_LIMIT) for path in spellings(found, here)]
 
 
 def quote_end(command: str, start: int) -> int | None:
@@ -184,6 +140,10 @@ def masked(command: str) -> str | None:
     return "".join(out)
 
 
+def wildcard(command: str) -> bool:
+    return bool(GLOB.search(masked(command) or command))
+
+
 def without_arrows(text: str) -> str:
     mask = masked(text) or ""
     arrows = {m.end() - 1 for m in PS_ARROW.finditer(mask)}
@@ -222,16 +182,6 @@ def command(stage: str) -> tuple[str, list[str]]:
     if not words:
         return "", []
     return os.path.basename(words[0]).lower().removesuffix(".exe"), words[1:]
-
-
-def closed(words: list[str], shape: list[str] | None = None) -> list[str]:
-    depth = 0
-    for i, word in enumerate(shape if shape is not None else words):
-        for k, ch in enumerate(word):
-            depth += (ch == "{") - (ch == "}")
-            if depth < 0:
-                return [w for w in (*words[:i], words[i][:k]) if w]
-    return words
 
 
 def operands(args: list[str]) -> list[str]:
@@ -428,13 +378,8 @@ def strip_redirects(segment: str) -> str:
     return ANY_REDIRECT.sub(lambda m: m[0] if m[0][0] in "\"'" else " ", segment)
 
 
-def closed_targets(segment: str) -> list[str]:
-    return [t for found in REDIRECT.findall(segment) if found
-            for t in ([found] if len(found) > 1 and found[0] in "\"'" and found[-1] == found[0] else closed([found]))]
-
-
 def write_set(segment: str, cwd: str, *, after: bool = False) -> set[str]:
-    targets = {resolve(t, cwd) for t in closed_targets(segment) if t.strip("\"'").lower() not in NULL_TARGETS}
+    targets = {resolve(t, cwd) for t in REDIRECT.findall(segment) if t and t.strip("\"'").lower() not in NULL_TARGETS}
     stages = pipes(without_redirects(segment))
     return targets | {resolve(t, cwd) for stage in stages for t in write_targets(stage, cwd, after)}
 
@@ -457,21 +402,11 @@ def check_path(path: str, targets: set[str], configs: Configs) -> Decision | Non
     return decision if decision.action != "pass" else None
 
 
-def glob_targets(targets: set[str]) -> set[str]:
-    return {p for t in targets if GLOB.search(t) for found in islice(globbed(t, ""), SCAN_LIMIT)
-            for p in spellings(found, "")}
-
-
 def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
     paths = [p for token in tokens(segment) for p in operand_paths(token, cwd)]
     for path in dict.fromkeys([*paths, *sorted(targets)]):
         if decision := check_path(path, targets, configs):
             yield decision
-    written = glob_targets(targets)
-    globs = dict.fromkeys([*(p for token in tokens(segment) for p in expanded_globs(token, cwd)), *sorted(written)])
-    if hits := [d for p in globs if (d := check_path(p, written, configs))]:
-        worst = strongest(hits).action
-        yield next(d for d in hits if d.action == worst)
 
 
 def destinations(name: str, args: list[str]) -> tuple[list[str], str, bool]:

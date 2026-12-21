@@ -3,7 +3,6 @@ import getpass
 import os
 import re
 import tomllib
-from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -25,7 +24,8 @@ RISKY = [
     "git branch * -f *", "git branch * --force *", "git branch * -M *", "git worktree remove *",
     "git push *", "gh pr create *", "gh pr merge *", "gh pr close *", "gh pr comment *", "gh pr edit *",
     "gh pr review *", "gh issue create *", "gh issue close *", "gh issue comment *", "gh issue edit *",
-    "gh release *", "gh repo create *", "gh repo edit *", "gh repo delete *",
+    "gh release create *", "gh release delete* *", "gh release edit *", "gh release upload *",
+    "gh repo create *", "gh repo edit *", "gh repo delete *",
     "gh api * -X *", "gh api * -X?* *", "gh api * --method *", "gh api * --method=* *",
     "gh api * -f *", "gh api * -f?* *", "gh api * -F *", "gh api * -F?* *",
     "gh api * --field *", "gh api * --field=* *", "gh api * --raw-field *", "gh api * --raw-field=* *",
@@ -39,8 +39,6 @@ PRIVATE = [
     ".codex/auth.json", ".claude/.credentials.json", ".gemini/oauth_creds.json", "**/.env", "**/.env.*",
 ]
 PUBLIC_ENV = {".env.example", ".env.sample", ".env.template"}
-SKIP_SCAN = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".ruff_cache", "target", "dist", "build"}
-SCAN_LIMIT = 2000
 DEFAULTS = {
     "disable": [],
     "protected": [],
@@ -313,38 +311,6 @@ def unanchored_match(path: str, pat: str) -> bool:
         full = "/" + path.replace(os.sep, "/")
         return fnmatch.fnmatch(full, f"*/{leaf}") or fnmatch.fnmatch(full, f"*/{leaf}/*")
     return any(fnmatch.fnmatch(part, leaf) and not (leaf == ".env.*" and part in PUBLIC_ENV) for part in Path(path).parts)
-
-
-def scan_private(root: str, patterns: list[tuple[Path | None, str]]) -> list[str]:
-    if not patterns or not os.path.isdir(root):
-        return []
-    queue, seen = deque([root]), 0
-    while queue and seen < SCAN_LIMIT:
-        folder = queue.popleft()
-        try:
-            with os.scandir(folder) as entries:
-                items = list(entries)
-        except OSError:
-            continue
-        for entry in items:
-            seen += 1
-            if matches(entry.path, patterns):
-                return [entry.path]
-            if entry.is_dir(follow_symlinks=False) and entry.name.lower() not in SKIP_SCAN:
-                queue.append(entry.path)
-    return []
-
-
-def private_below(root: str, patterns: list[tuple[Path | None, str]]) -> list[str]:
-    fixed, dynamic = [], []
-    for base, pattern in patterns:
-        if base is None or GLOB.search(pattern):
-            dynamic.append((base, pattern))
-            continue
-        entry = os.path.normpath(os.path.join(base, pattern.strip("/\\")))
-        if under(entry, root) and os.path.exists(entry):
-            fixed.append(entry)
-    return fixed or scan_private(root, dynamic)
 
 
 def matches(path: str, patterns: list[tuple[Path | None, str]]) -> bool:

@@ -2,6 +2,22 @@
 
 Guardrails for Claude Code, Antigravity, Codex and opencode. Python 3.11+; the hooks use only the standard library.
 
+## What this is
+
+A small set of shared rules for coding agents. It runs as a hook in each one.
+
+- **Commands:** your safe list runs. Risky ones, like `rm` or `git push`, ask first.
+- **Finishing:** an agent that edits a repo must pass its checks before it stops.
+- **Replies:** they should be short and clear.
+
+Each agent app, or harness, has its own permission checks. The guard goes first, and the harness judges the rest.
+
+The guard is for common mistakes, not every trick:
+
+- A missed rare case is fine.
+- A blocked safe command is a bug.
+- When in doubt, keep the guard small.
+
 ## Principles
 
 1. Act as a self. 
@@ -23,7 +39,7 @@ Rules and guard configs are herein defined as deterministic measures, not solely
 
 4. Fail closed. 
 
-Broken hooks or attempted bypassing **must** invoke `ask` instead of `allow`, where the hook can ask.
+Broken hooks **must** invoke `ask` instead of `allow`, where the hook can ask.
 
 5. Build on what exists.
 
@@ -124,11 +140,11 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 - `allow`, `ask` and `deny` take patterns like `git status *`.
 - By default, the guard asks before acts that are hard to undo: deleting, discarding work, pushing, publishing and wiping disks.
 - It also asks before touching `private` files, such as SSH keys, saved logins and `.env`. The default `.env.*` rule exempts `.env.example`, `.env.sample` and `.env.template`.
-- File tools that search a folder check about 2,000 entries for private files. Shell searches and `git add .` do not. The check skips `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `.pytest_cache`, `.ruff_cache`, `target`, `dist` and `build`. Direct paths still count.
+- Folder searches and `git add .` do not look for private files inside. Naming a private file asks.
 - It also asks before `sudo`, Git hook installs, gate runs that could execute an untrusted repository's code, edits to protected rules and config files, and a repo's first tests.
 - Most other commands go to the harness, including scripts. The guard cannot see what a script does.
 - Setting `ask` or `private` in `~/.agents/guard.toml` replaces that default list. A repository can only add to it.
-- A command skips the guard prompt only if every part is allowed. Denials take precedence over confirmation requests.
+- A command is approved only if every part is allowed and it has no unquoted wildcard. The harness judges the rest. Denials take precedence over confirmation requests.
 - `[syntax]` sets `yes`, `pass`, `ask` or `no` per kind of shell syntax. `pass` never prompts, and never auto-approves an allowed command.
 
 ## Reply complexity
