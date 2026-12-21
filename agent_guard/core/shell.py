@@ -72,7 +72,9 @@ RECURSIVE = re.compile(r"(?<![^\\/])(?:\*\*[\\/]+)*\*\*(?:[\\/]+|$)")
 
 
 def operand_names(token: str) -> tuple[list[str], str]:
-    token = token.split("=", 1)[1] if token.startswith("-") and "=" in token else token
+    if token.startswith("-") and (":" in token or "=" in token):
+        flag, value = ps_split_flag(token)
+        token = value if "@" not in flag else token
     if found := UPLOAD.match(token):
         names, tail = operand_names(token[found.end():])
         return [token, *names], tail
@@ -432,7 +434,8 @@ def strip_redirects(segment: str) -> str:
 
 
 def closed_targets(segment: str) -> list[str]:
-    return [t for found in REDIRECT.findall(segment) if found for t in closed([found])]
+    return [t for found in REDIRECT.findall(segment) if found
+            for t in ([found] if len(found) > 1 and found[0] in "\"'" and found[-1] == found[0] else closed([found]))]
 
 
 def write_set(segment: str, cwd: str, *, after: bool = False) -> set[str]:
@@ -459,13 +462,19 @@ def check_path(path: str, targets: set[str], configs: Configs) -> Decision | Non
     return decision if decision.action != "pass" else None
 
 
+def glob_targets(targets: set[str]) -> set[str]:
+    return {p for t in targets if GLOB.search(t) for found in islice(globbed(t, ""), SCAN_LIMIT)
+            for p in spellings(found, "")}
+
+
 def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
     paths = [p for token in tokens(segment) for p in operand_paths(token, cwd)]
     for path in dict.fromkeys([*paths, *sorted(targets)]):
         if decision := check_path(path, targets, configs):
             yield decision
-    globs = dict.fromkeys(p for token in tokens(segment) for p in expanded_globs(token, cwd))
-    if hits := [d for p in globs if (d := check_path(p, set(), configs))]:
+    written = glob_targets(targets)
+    globs = dict.fromkeys([*(p for token in tokens(segment) for p in expanded_globs(token, cwd)), *sorted(written)])
+    if hits := [d for p in globs if (d := check_path(p, written, configs))]:
         worst = strongest(hits).action
         yield next(d for d in hits if d.action == worst)
 

@@ -63,6 +63,19 @@ def reach(command: str, cwd: str) -> tuple[str, str]:
     return "", ""
 
 
+def all_listed(command: str, cwd: str) -> bool:
+    hits = allow.rule_hits(command, cwd, "allow")
+    return bool(hits) and all(hits)
+
+
+def needs_reach(found: Decision, command: str, cwd: str, allow_on: bool) -> bool:
+    if found.action == "allow":
+        return True
+    if found.action != "pass":
+        return False
+    return "chain" in syntax.kinds(command) or (allow_on and all_listed(command, cwd))
+
+
 def permit(decision: Decision, event: Event) -> Decision:
     if decision.action == "deny":
         return decision
@@ -76,8 +89,7 @@ def permit(decision: Decision, event: Event) -> Decision:
         return decision
     if reason := allow.rule_reason(event.command, event.cwd):
         return Decision("ask", reason, decision.warnings)
-    checked = found.action == "allow" or (found.action == "pass" and "chain" in syntax.kinds(event.command))
-    if checked:
+    if needs_reach(found, event.command, event.cwd, allow_on):
         kind, path = reach(event.command, event.cwd)
         if path:
             return Decision("ask", f"agent-guard: command reaches {kind} path {path}; confirm before running.", decision.warnings)
