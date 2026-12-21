@@ -464,12 +464,18 @@ class GuardTest(RepoCase):
         self.assertEqual(decide(Event("bash", command="mv .claude .claude.bak", cwd=cwd)).action, "force_ask")
         self.assertEqual(decide(Event("bash", command="rm -rf data", cwd=cwd)).action, "deny")
 
-    def test_prose_block_carries_the_clause_list(self):
-        failed = {"passed": False, "report": "FAIL", "limits": {}, "outline": "1. L1 main 3w: Run the test"}
+    def test_prose_block_carries_one_fix_per_rule(self):
+        problems = [{"rule": "line_ideas", "line": 3, "fix": "Break before 'and'."},
+                    {"rule": "line_ideas", "line": 5, "fix": "Break before 'but'."},
+                    {"rule": "code_spans", "line": None, "fix": "Cut inline code terms: a, b."}]
+        failed = {"passed": False, "report": "FAIL", "limits": {}, "problems": problems, "outline": "1. L1 main 3w: Run it"}
         with mock.patch.object(prose, "score", return_value=failed):
-            decision, _ = prose.check("Run the test, and if it fails, check the log.", "strata score -", ".")
+            decision, _ = prose.check("Run the test.", "strata score -", ".")
         self.assertEqual(decision.action, "deny")
-        self.assertIn(f"{prose.OUTLINE}\n1. L1 main 3w: Run the test", decision.reason)
+        self.assertTrue(decision.reason.startswith(
+            f"{prose.SUBSTRATE}\nFAIL\n- Line 3: Break before 'and'.\n- Reply: Cut inline code terms: a, b."))
+        self.assertNotIn("Break before 'but'", decision.reason)
+        self.assertNotIn("1. L1", decision.reason)
 
     def test_approves_only_exact_gate_and_draft_commands(self):
         cwd = str(self.repo)

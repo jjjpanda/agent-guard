@@ -4,7 +4,8 @@ from .state import load
 
 PROMPT = (
     "agent-guard: before you reply, ask yourself: Is this too much text? Will this confuse the user? "
-    "Will this overwhelm the user? If yes, cut it down to what the user needs."
+    "Will this overwhelm the user? If yes, cut it down to what the user needs. "
+    "Lead with one plain answer. Hold details until asked."
 )
 SELF_CHECK = "\nDraft the reply in your thinking first. Aim for short, clear, scannable lines (strata warns on misses and blocks after repeats):"
 RULES = {
