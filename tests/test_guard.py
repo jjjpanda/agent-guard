@@ -692,6 +692,9 @@ class GuardTest(RepoCase):
                         'script -qc "git push" /dev/null'):
             self.assertTrue(allow.rule_reason(command, cwd), command)
         self.assertEqual(allow.rule_reason("git status", cwd), "")
+        for command in ('time git commit -m "rm unused file"', 'timeout 30 grep -r "rm -rf" src',
+                        'if true; then echo "rm old file"; fi'):
+            self.assertEqual(allow.rule_reason(command, cwd), "", command)
         self.assertTrue(allow.rule_reason("git push --dry-run", cwd))
         self.assertTrue(allow.rule_reason("sudo --user root git push origin main", cwd))
         self.write("sub/deploy.sh", "x")

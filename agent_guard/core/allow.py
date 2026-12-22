@@ -38,7 +38,6 @@ LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox
              "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke", "pip", "pip3", "pipx"}
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
 SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
-META_CHARS = set(" \t\r\n;|&`$(){}<>")
 
 
 def verify_command(session_id: str, flags: str = "--changed --run-tests") -> str:
@@ -194,6 +193,16 @@ def named_heads(found: set[str], rest: list[str]):
         yield from command_heads(rest[1:])
 
 
+def wrapper_heads(found: set[str], rest: list[str]):
+    for j, word in enumerate(rest):
+        if word.startswith("-") and "=" in word:
+            yield word.split("=", 1)[1]
+        elif not word.startswith("-"):
+            if "watch" in found or ("env" in found and j > 0 and rest[j - 1] in ("-S", "--split-string")):
+                yield word
+            yield from command_heads(rest[j:])
+
+
 def command_heads(words: list[str]):
     i = 0
     while i < len(words) and ASSIGNMENT.match(words[i]):
@@ -210,15 +219,8 @@ def command_heads(words: list[str]):
                 yield from command_heads(words[j:])
     yield from frontend_heads(found, words[i + 1:])
     yield from named_heads(found, words[i + 1:])
-    if not found & WRAPPERS:
-        return
-    for j in range(i + 1, len(words)):
-        if words[j].startswith("-") and "=" in words[j]:
-            yield words[j].split("=", 1)[1]
-        elif not words[j].startswith("-"):
-            if META_CHARS & set(words[j]):
-                yield words[j]
-            yield from command_heads(words[j:])
+    if found & WRAPPERS:
+        yield from wrapper_heads(found, words[i + 1:])
 
 
 def skips(rest: list[str]):
