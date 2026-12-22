@@ -83,14 +83,15 @@ def unclear(root: Path, names: list[str], remote: str, branch: str, current: str
     example = ONE.format(remote=remote if remote in known else "origin", branch=current or "<branch>")
     if len(names) > 2 or not all(map(NAME.fullmatch, names)):
         return f"this push doesn't send one clear branch. {example}"
-    if not branch or sends_more(root, remote, len(names) == 2):
+    if not branch:
+        return "no branch is checked out here. Check out the branch you want to push first."
+    if sends_more(root, remote, len(names) == 2):
         return f"Git's settings don't make clear which branch this sends. {example}"
     return "" if commit_of(root, branch) else f"{branch} is not a branch here. {example}"
 
 
 def commit_of(root: Path, branch: str) -> str:
-    ref = branch if branch == "HEAD" else f"refs/heads/{branch}"
-    return (git(root, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}") or "").strip()
+    return (git(root, "rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}") or "").strip()
 
 
 def split_args(args: list[str]) -> tuple[bool, list[str]]:
@@ -124,10 +125,10 @@ def one_push(root: Path, args: list[str], app: str) -> Decision:
         return ask("this push only deletes on the remote.")
     current = (git(root, "branch", "--show-current") or "").strip()
     remote = names[0] if names else default_remote(root, current)
-    branch = names[1] if len(names) == 2 else current
+    branch = names[1] if len(names) == 2 and names[1] != "HEAD" else current
     if reason := unclear(root, names, remote, branch, current):
         return fix(reason)
-    return verdict(root, remote, current if branch == "HEAD" and current else branch, commit_of(root, branch), force, app)
+    return verdict(root, remote, branch, commit_of(root, branch), force, app)
 
 
 def on_remote(root: Path, commit: str, remote: str) -> bool:
