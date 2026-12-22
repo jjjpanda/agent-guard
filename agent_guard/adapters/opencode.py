@@ -3,7 +3,7 @@ import sys
 from dataclasses import replace
 
 from ..core import brevity, db, guard, loop, patch
-from ..core.event import Decision, Event, explained, strongest
+from ..core.event import USER, Decision, Event, explained
 from ..gate.install import sync_global
 from . import working_directory
 
@@ -52,8 +52,7 @@ def context(payload: dict) -> dict:
 def handle(payload: dict) -> dict:
     kind, event = payload["event"], to_event(payload)
     if kind == "pre":
-        found = [guard.decide(e) for e in events(payload)]
-        decision = found[0] if len(found) == 1 else strongest(found)
+        decision = guard.decide(*events(payload))
         blocked = payload.get("codemode") and decision.action in ("ask", "force_ask")
         return pre_output(replace(decision, action="deny") if blocked else decision)
     if kind == "context":
@@ -66,7 +65,7 @@ def handle(payload: dict) -> dict:
 def failed(payload, error: Exception) -> dict:
     if isinstance(payload, dict) and payload.get("event") == "stop":
         return {}
-    return {"decision": "ask", "reason": f"agent-guard: hook failed ({type(error).__name__}: {error}); manual review required."}
+    return {"decision": "ask", "reason": f"{USER} The hook failed ({type(error).__name__}: {error})."}
 
 
 def main() -> int:

@@ -73,7 +73,7 @@ def check_shell(command: str, cwd: str) -> list[Decision]:
     bare = shell.without_heredocs(command)
     lasting = bool(LEADS.match(bare)) and len(MOVES.findall(bare)) == 1
     commands = dict.fromkeys((text, base) for text, here in allow.write_commands(bare, cwd)
-                             for base in ((here,) if lasting and os.path.isdir(here) else (here, cwd)))
+                             for base in ((here,) if lasting and os.path.isdir(here) and "[" not in here else (here, cwd)))
     bases = {base for _, base in commands} if bare != command else ()
     named = (d for base in bases for d in shell.touched(command, base, set(), shell.Configs()))
     return [*(d for text, here in commands for d in shell.check_segment(text, here)), *named]
@@ -89,9 +89,9 @@ def screen(event: Event) -> Decision:
         return strongest(check_shell(event.command, event.cwd) + denied(event.command, event.cwd))
 
 
-def decide(event: Event) -> Decision:
-    with db.logged(event), remembered():
-        return judge(event)
+def decide(*events: Event) -> Decision:
+    with db.logged(events[0]), remembered():
+        return strongest([judge(event) for event in events])
 
 
 def judge(event: Event) -> Decision:

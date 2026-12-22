@@ -7,7 +7,7 @@ from unittest import mock
 from agent_guard.adapters import antigravity, claude, codex, opencode
 from agent_guard.core import db, guard
 from agent_guard.core.config import notes_dir, store_dir
-from agent_guard.core.event import Event
+from agent_guard.core.event import Decision, Event
 
 from .helpers import RepoCase
 
@@ -17,7 +17,7 @@ HANG = """
 import sys, time
 sys.path.insert(0, sys.argv[1])
 from agent_guard.core import guard
-from agent_guard.core.event import Event
+from agent_guard.core.event import Decision, Event
 guard.judge = lambda event: print("in", flush=True) or time.sleep(60)
 guard.decide(Event("bash", command="git push origin x", session_id="s1", app=sys.argv[2]))
 """
@@ -54,7 +54,7 @@ class FreezeTest(RepoCase):
 
     def test_finished_and_crashed_calls_leave_no_row(self):
         seen = []
-        with mock.patch.object(guard, "judge", side_effect=lambda event: seen.extend(self.rows())):
+        with mock.patch.object(guard, "judge", side_effect=lambda event: seen.extend(self.rows()) or Decision()):
             guard.decide(Event("bash", command="ls", app="claude"))
             guard.decide(Event("read", path="a.py", app="claude"))
         self.assertEqual([row[1:] for row in seen], [("claude", "ls")])
@@ -64,7 +64,11 @@ class FreezeTest(RepoCase):
 
     def test_action_holds_no_secrets(self):
         cases = {"git push": "git (has push)", "TOKEN=abc curl x": "shell", "curl -H 'k: abc' x": "curl",
-                 "cd x && git push": "cd (has push)", "": "shell"}
+                 "cd x && git push": "cd (has push)", "": "shell",
+                 "ghp_EXAMPLE1234567890": "shell", "Set-Content a x": "Set-Content",
+                 "python3 script.py": "python3", "pip3 install foo": "pip3", "base64 file": "base64",
+                 "Get-ChildItem": "Get-ChildItem", "abcdefghijklmnop": "shell",
+                 "sk-abcdefghijklmnopq": "shell", "AIzaSyAbCdEfGhIjKlMn": "shell", "a1b2c3d4e5f6": "shell"}
         self.assertEqual({k: db.action(Event("bash", command=k)) for k in cases}, cases)
         self.assertEqual(db.action(Event("edit", name="Edit", path="secret.py")), "Edit")
 
@@ -86,9 +90,16 @@ class FreezeTest(RepoCase):
         self.assertFalse([app for app, text in self.notes().items() if "ABNORMAL" in text])
         self.assertIn("a loop → fix it", self.guard("freezes").stdout)
 
+    def test_a_patch_is_logged_once(self):
+        with mock.patch.object(db, "run", wraps=db.run) as run:
+            guard.decide(*(Event("edit", name="patch", path=f"{n}.py", cwd=str(self.repo)) for n in "abcd"))
+        self.assertEqual(run.call_count, 2)
+
     def test_report_refuses_bad_input(self):
         empty = self.write("empty.md", "\n")
-        for args in (("report", "9", str(self.write("a.md", "x"))), ("report", "9", str(empty)), ("report", "9", "missing")):
+        self.freeze("claude")
+        number = str(self.rows()[0][0])
+        for args in (("report", "9", str(self.write("a.md", "x"))), ("report", number, str(empty)), ("report", "9", "missing")):
             out = self.guard(*args)
             self.assertEqual(out.returncode, 1, args)
             self.assertNotIn("Traceback", out.stderr)
