@@ -67,8 +67,8 @@ def docs(root: Path, changed: dict, cfg: dict, staged: bool) -> list[str]:
     if not args:
         return []
     jobs = [(rel, start, text, args, root) for rel in rels
-            for start, end, text in prose.sections(files.content(root, rel, staged) or "")
-            if text.strip() and picked(changed[rel], start, end)]
+            if (body := files.content(root, rel, staged)) and not files.binary(body)
+            for start, end, text in prose.sections(body) if text.strip() and picked(changed[rel], start, end)]
     with ThreadPoolExecutor(4) as pool:
         return [warning for found in pool.map(lambda job: prose.check_section(*job), jobs) for warning in found]
 

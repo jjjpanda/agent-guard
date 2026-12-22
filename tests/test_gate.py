@@ -429,6 +429,7 @@ class GateTest(RepoCase):
         self.write("docs/a.md", text)
         self.write("other.md", text)
         self.commit()
+        self.write("docs/image.png", "\0\nbad\n")
         self.write("docs/a.md", text.replace("fine", "bad"))
         code, out = self.gate("--changed")
         self.assertEqual(code, 0, out)

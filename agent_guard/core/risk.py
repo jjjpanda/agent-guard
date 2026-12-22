@@ -10,8 +10,9 @@ from .state import load, save, session_file
 
 TIMEOUT = 8
 MAX_CHARS = 12000
-SHELL_CODE = re.compile(r"-[a-z]*c|-command", re.I)
-RUNNER_CODE = re.compile(r"-[a-z]*[cem]|-p|--eval|--print", re.I)
+SHELL_CODE = re.compile(r"-[A-Za-z]*c|-(?i:command)")
+RUNNER_CODE = re.compile(r"-[A-Za-z]*[cem]|-p|--eval|--print")
+PACKAGE_RUNNERS = {"npx", "bunx"}
 SCHEMA = {
     "type": "object",
     "properties": {"reason": {"type": "string", "maxLength": 160}, "risky": {"type": "boolean"}},
@@ -27,6 +28,8 @@ OFFLINE = "agent-guard: the local risk check did not answer ({}), so scripts run
 
 
 def script_file(words: list[str], cwd: str) -> Path | None:
+    if allow.names(words[0]) & PACKAGE_RUNNERS:
+        return None
     if allow.names(words[0]) & allow.SHELLS:
         inline = SHELL_CODE
     elif allow.runner_name(words[0]):
