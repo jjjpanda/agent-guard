@@ -206,8 +206,13 @@ class PushCheckTest(PushCase):
                         "git push --force-with-lease origin HEAD", "git push origin main && gh pr view", "time git push",
                         "timeout 60 git push origin main", "bash -c 'git push origin main'", "git push origin topic",
                         "git push origin --delete topic", "git push -d origin topic", "git push origin :topic",
-                        "git subtree push --prefix=a origin b", "git push --dry-run --all"):
+                        "git subtree push --prefix=a origin b", "git push --dry-run --all",
+                        "git push -uf origin main", "git push -fu origin main", "git push -qu origin main",
+                        "git push -vu origin main", "git push --no-tags origin main", "git push -o ci.skip origin main",
+                        "git push --push-option=ci.skip origin main", "git push --push-option ci.skip origin main",
+                        "git push -- origin main", "git push origin main --"):
             self.assertEqual(self.kind(command), "ask", command)
+        self.assertIn("Force: yes.", self.push("git push -uf origin main").reason)
         for command in (f"git -C {repo} push origin main", f"cd {repo} && git push", f"cd {repo}; git push origin main"):
             self.assertEqual(self.kind(command, parent), "ask", command)
         for command in ("git commit -m x && git push", "git add -A; git push origin main", "git push origin main topic",
@@ -215,8 +220,13 @@ class PushCheckTest(PushCase):
                         "git push --tags", "git push origin +main", "git push --mirror", "git push origin nowhere",
                         "for b in main topic; do git push origin $b; done", "git push nowhere main",
                         "git push https://example.invalid/a.git main", "git push git@example.invalid:a.git main",
-                        "git push ../origin.git main", "git --git-dir=.git push"):
+                        "git push ../origin.git main", "git --git-dir=.git push",
+                        f"git --work-tree={repo} push origin main", f"git --work-tree={parent.as_posix()} push origin main"):
             self.assertEqual(self.kind(command), "fix", command)
+        other = self.repo.parent / "other"
+        other.mkdir()
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        self.assertEqual(self.kind(f"git --work-tree={repo} push origin main", other), "fix")
         self.assertIn("git remote add", self.push("git push https://example.invalid/a.git main").reason)
         for command in ("git status", "echo 'git push'", "git commit -m 'git push later'", "git stash push"):
             self.assertEqual(self.kind(command), "pass", command)
@@ -228,6 +238,10 @@ class PushCheckTest(PushCase):
         self.assertIn("gate --push fork", self.push("git push").reason)
         self.git("config", "remote.pushDefault", "origin")
         self.assertEqual(self.kind("git push"), "ask")
+        self.git("config", "--global", "remote.pushDefault", "fork")
+        self.assertIn("origin/main", self.push("git push").reason)
+        self.assertNotIn("\n", self.push("git push").reason)
+        self.git("config", "--global", "--unset", "remote.pushDefault")
         self.git("config", "push.default", "matching")
         self.assertEqual((self.kind("git push"), self.kind("git push origin main")), ("fix", "ask"))
         self.git("config", "remote.origin.mirror", "true")
@@ -250,6 +264,15 @@ class PushCheckTest(PushCase):
     def test_commit_already_on_the_remote_needs_no_checks(self):
         self.send()
         self.assertIn("Tests: already on the remote", self.push("git push").reason)
+        self.assertIn("Nothing new to check.", self.push("git push", app="codex").reason)
+
+    def test_tag_does_not_match_branch_name(self):
+        self.send()
+        self.save("b.py", "y = 1\n")
+        self.git("tag", "-a", "main", "HEAD~1", "-m", "tag main")
+        self.assertEqual(self.kind("git push origin main"), "fix")
+        self.git("tag", "-a", "v1", "HEAD~1", "-m", "v1")
+        self.assertIn("not a branch here", self.push("git push origin v1").reason)
 
     def test_untrusted_repo_asks_in_any_form(self):
         self.write("../.agents/guard.toml", "")

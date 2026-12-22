@@ -206,6 +206,13 @@ console.log(await before({ tool: "write", input: { filePath: "a.py", content: "x
         self.assertEqual(out, ["passed ask"])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_code_mode_crash_names_user(self):
+        out = self._run_plugin_node(SETUP + """
+console.log(await before({ codemode: true, tool: "shell", input: { command: "git status" } }))
+""", AGENT_GUARD_PYTHON="nonexistent-python-binary-xyz")
+        self.assertTrue(out[0].startswith(f"threw {USER}"), out)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_logs_helper_calls_under_the_main_session(self):
         copy = self.write("fake/opencode.js", PLUGIN.read_text(encoding="utf-8"))
         self.write("fake/guard.py", "import json, sys\nopen('seen.txt', 'a').write(json.load(sys.stdin)['session'])\n"

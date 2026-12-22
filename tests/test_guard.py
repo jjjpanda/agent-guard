@@ -248,9 +248,12 @@ class GuardTest(RepoCase):
 
     def test_powershell_switches_are_not_paths(self):
         self.write(".agents/guard.toml", 'protected = ["*"]\n')
-        for command in ("Copy-Item {0}/a {0}/b -Force", "Move-Item {0}/a {0}/b -Force", "cp {0}/a {0}/b -Recurse -Force"):
+        for command in ("Copy-Item {0}/a {0}/b -Force", "Copy-Item {0}/a {0}/b -force",
+                        "Move-Item {0}/a {0}/b -Force", "Move-Item {0}/a {0}/b -force",
+                        "cp {0}/a {0}/b -Recurse -Force", "cp {0}/a {0}/b -recurse -force"):
             command = command.format(self.repo.parent.as_posix())
             self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "pass", command)
+        self.assertEqual(decide(Event("bash", command="cp -S.bak settings.json", cwd=str(self.repo))).action, "force_ask")
 
     def test_safe_commands_are_not_called_protected(self):
         out = self.repo.as_posix()

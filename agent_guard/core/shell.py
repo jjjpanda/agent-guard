@@ -35,7 +35,8 @@ ANY_REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:(?<!\S)\d+)?"
                           rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(?:\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)|{INPUT_REDIRECT})")
 PS_ARROW = re.compile(r"(?<!\S)([\w.:\\/]*[-=])>(?![>&|])")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
-NO_ATTACHED = {"rm", "rmdir", "del", "erase"}
+NO_ATTACHED = {"rm", "rmdir", "del", "erase", "copy", "copy-item", "cpi", "move", "move-item", "mi"}
+PS_SWITCHES = {"-force", "-recurse", "-passthru", "-whatif", "-confirm"}
 GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
 GIT_VALUE_OPTS = {"-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
 PS_PATH_FLAGS = {"-path", "-filepath", "-literalpath", "-lp", "-pspath"}
@@ -198,7 +199,7 @@ def candidates(args: list[str], attached: bool = True) -> list[str]:
             found.append(arg)
         elif "=" in arg:
             found.append(arg.split("=", 1)[1])
-        elif attached and arg[1:2].islower():
+        elif attached and not arg.startswith("--") and arg.lower() not in PS_SWITCHES:
             found += [arg[k:] for k in range(2, len(arg))]
     return found
 
@@ -346,7 +347,7 @@ def ps_or_writer_targets(name: str, args: list[str], stage: str, cwd: str) -> li
 def copy_targets(name: str, args: list[str], cwd: str) -> list[str]:
     sources, dest, _ = destinations(name, args)
     only_read = {s for s in sources if len(sources) == 1 and s != dest and os.path.isfile(resolve(s, cwd))}
-    return [a for a in candidates(args) if a not in only_read]
+    return [a for a in candidates(args, name not in NO_ATTACHED) if a not in only_read]
 
 
 def write_targets(stage: str, cwd: str) -> list[str]:
