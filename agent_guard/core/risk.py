@@ -1,4 +1,5 @@
 import json
+import re
 import urllib.request
 from pathlib import Path
 
@@ -9,6 +10,8 @@ from .state import load, save, session_file
 
 TIMEOUT = 8
 MAX_CHARS = 12000
+SHELL_CODE = re.compile(r"-[a-z]*c|-command", re.I)
+RUNNER_CODE = re.compile(r"-[a-z]*[cem]|-p|--eval|--print", re.I)
 SCHEMA = {
     "type": "object",
     "properties": {"reason": {"type": "string", "maxLength": 160}, "risky": {"type": "boolean"}},
@@ -23,15 +26,25 @@ PROMPT = (
 OFFLINE = "agent-guard: the local risk check did not answer ({}), so scripts run under the normal rules. Tell the user once."
 
 
+def script_file(words: list[str], cwd: str) -> Path | None:
+    if allow.names(words[0]) & allow.SHELLS:
+        inline = SHELL_CODE
+    elif allow.runner_name(words[0]):
+        inline = RUNNER_CODE
+    else:
+        path = Path(resolve(words[0], cwd))
+        return path if "/" in words[0].replace("\\", "/") and path.is_file() else None
+    for word in words[1:]:
+        if inline.fullmatch(word):
+            return None
+        if not word.startswith("-") and (path := Path(resolve(word, cwd))).is_file():
+            return path
+    return None
+
+
 def script_files(command: str, cwd: str) -> list[Path]:
-    found = {}
-    for words, here in allow.located(shell.without_heredocs(command), cwd):
-        head = words[0]
-        runs = allow.runner_name(head) or allow.names(head) & allow.SHELLS
-        named = words[1:] if runs else words[:1] if "/" in head.replace("\\", "/") else []
-        paths = (Path(resolve(word, here)) for word in named if not word.startswith("-"))
-        found |= dict.fromkeys(path for path in paths if path.is_file())
-    return list(found)
+    found = (script_file(words, here) for words, here in allow.located(shell.without_heredocs(command), cwd))
+    return list(dict.fromkeys(path for path in found if path))
 
 
 def source(path: Path) -> str:

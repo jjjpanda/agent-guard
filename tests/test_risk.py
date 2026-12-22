@@ -52,6 +52,17 @@ class RiskTest(RepoCase):
             self.assertEqual(self.judge(command).action, expected, command)
         self.assertEqual(self.server.seen, [])
 
+    def test_only_the_script_is_sent(self):
+        self.write("data.csv", "PRIVATE\n")
+        for command in ("python safe.py data.csv", "python -u safe.py data.csv", "bash -e safe.py data.csv"):
+            self.judge(command)
+        self.assertEqual(len(self.server.seen), 3)
+        self.assertNotIn("PRIVATE", "".join(self.server.seen))
+        for command in ('python -c "print(1)" data.csv', "python -m unittest data.csv", "bash -c 'echo $1' _ data.csv",
+                        "bash -lc 'echo hi' data.csv", "node -e 1 data.csv", "perl -ne print data.csv"):
+            self.judge(command)
+        self.assertEqual(len(self.server.seen), 3, self.server.seen[3:])
+
     def test_bad_reply_warns_once_and_passes(self):
         self.server.reply = "not json"
         self.assertEqual([self.judge("python wipe.py").action for _ in range(2)], ["pass", "pass"])
