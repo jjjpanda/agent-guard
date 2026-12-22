@@ -170,17 +170,16 @@ class AdapterTest(RepoCase):
     def test_self_on_session_start(self):
         payload = {"hook_event_name": "SessionStart", "session_id": "s1", "cwd": str(self.repo)}
         self.assertIn("Act as a self", brevity.SELF)
+        self.assertIn("replies, docs, specs and PRs.\n", brevity.SELF)
+        self.assertNotIn("Human owns the boundaries", brevity.SELF)
         note = brevity.UNTRUSTED.format(root=self.repo.as_posix())
         def context():
             return claude.handle(payload)["hookSpecificOutput"]["additionalContext"]
         self.assertEqual(context(), f"{brevity.SELF}\n{note}")
-        self.write(".agents/guard.toml", 'disable = ["self", "leak"]\n')
+        self.write(".agents/guard.toml", 'disable = ["self"]\n')
         self.assertEqual(context(), note)
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         self.assertEqual(claude.handle(payload), {})
-        self.write(".agents/guard.toml", 'disable = ["leak"]\n')
-        self.assertEqual(context(), brevity.SELF.replace(brevity.LEAK_CLAUSE, ""))
-        self.assertIn(brevity.LEAK_CLAUSE, brevity.SELF)
 
     def test_self_empty_without_readme(self):
         with mock.patch.object(brevity, "GUARD_ROOT", self.repo):

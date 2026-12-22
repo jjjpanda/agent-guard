@@ -38,7 +38,7 @@ def axioms() -> str:
         readme = (GUARD_ROOT / "README.md").read_text(encoding="utf-8")
     except OSError:
         return ""
-    return readme.partition("## Principles")[2].partition("\n## ")[0].strip()
+    return readme.partition("## Principles")[2].partition("\n3. ")[0].strip()
 
 
 def self_prompt() -> str:
@@ -47,7 +47,6 @@ def self_prompt() -> str:
 
 
 SELF = self_prompt()
-LEAK_CLAUSE = "; personal data never enters git tracking"
 UNTRUSTED = ("agent-guard: {root} is not in trusted_repos, so verification that runs repository code asks first. "
              "Before you edit, ask the user whether to add it to trusted_repos in ~/.agents/guard.toml.")
 
@@ -71,6 +70,5 @@ def prompt(cwd: str) -> str:
 
 def session_prompt(cwd: str) -> str:
     cfg = for_path(cwd or ".")
-    text = SELF if enabled(cfg, "leak") else SELF.replace(LEAK_CLAUSE, "")
     note = UNTRUSTED.format(root=cfg["root"].as_posix()) if cfg["root"] and not trusted_repo(cfg) else ""
-    return "\n".join(t for t in (text if enabled(cfg, "self") else "", note) if t)
+    return "\n".join(t for t in (SELF if enabled(cfg, "self") else "", note) if t)
