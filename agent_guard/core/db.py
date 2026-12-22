@@ -23,7 +23,26 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   result     TEXT NOT NULL CHECK (result IN ('pass', 'fail', 'no_tests')),
   ran_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (repo, remote, commit_sha)
-)""")
+)""", """CREATE TABLE IF NOT EXISTS reviews (
+  id           INTEGER PRIMARY KEY,
+  repo         TEXT NOT NULL,
+  remote       TEXT NOT NULL,
+  branch       TEXT NOT NULL,
+  base_sha     TEXT NOT NULL,
+  commit_sha   TEXT NOT NULL,
+  brief        TEXT NOT NULL,
+  author       TEXT NOT NULL,
+  reviewer     TEXT CHECK (reviewer <> author),
+  result       TEXT CHECK (result IN ('pass', 'skip', 'findings', 'second')),
+  findings     TEXT,
+  changed_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CHECK (result IS NULL OR reviewer IS NOT NULL)
+)""", "CREATE UNIQUE INDEX IF NOT EXISTS one_second ON reviews (repo, remote, commit_sha) WHERE result = 'second'")
+SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
+NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
+REVIEW = ("SELECT *, (SELECT count(*) FROM reviews p WHERE p.repo = reviews.repo AND p.remote = reviews.remote "
+          "AND p.branch = reviews.branch AND p.base_sha = reviews.base_sha AND p.result = 'findings' AND p.id <= reviews.id) "
+          "+ (result IS NOT 'findings') AS round FROM reviews ")
 CHANGES = {"bash", "edit", "write", "unparsed"}
 FROZEN = "started_at < datetime('now', '-60 seconds')"
 FIRST_WORD = re.compile(r"\s*([\w.-]+)(?=\s|$)")
@@ -34,7 +53,7 @@ NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}
 
 @contextmanager
 def opened():
-    store_dir().mkdir(parents=True, exist_ok=True)
+    notes_dir().mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
         for table in TABLES:
             con.execute(table)
@@ -84,6 +103,52 @@ def saved_check(repo: str, remote: str, commit: str) -> tuple[str, str]:
         row = con.execute("SELECT result, base_sha FROM checks WHERE repo = ? AND remote = ? AND commit_sha = ?",
                           (repo, remote, commit)).fetchone()
     return row or ("", "")
+
+
+def add_review(*values) -> int:
+    with opened() as con:
+        return con.execute("INSERT INTO reviews (repo, remote, branch, base_sha, commit_sha, brief, author) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?)", values).lastrowid
+
+
+def one_review(where: str, *values) -> dict | None:
+    with opened() as con:
+        con.row_factory = sqlite3.Row
+        row = con.execute(REVIEW + where, values).fetchone()
+    return dict(row) if row else None
+
+
+def review(number: int) -> dict | None:
+    return one_review("WHERE id = ?", number)
+
+
+def newest_review(repo: str, remote: str, commit: str) -> dict | None:
+    return one_review("WHERE repo = ? AND remote = ? AND commit_sha = ? ORDER BY id DESC LIMIT 1", repo, remote, commit)
+
+
+def take_review(number: int, name: str) -> bool:
+    with opened() as con:
+        return con.execute("UPDATE reviews SET reviewer = ?, changed_at = CURRENT_TIMESTAMP WHERE id = ? AND reviewer IS NULL "
+                           f"AND author <> ? AND {NEWEST} AND NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.reviewer = ?)",
+                           (name, number, name, name)).rowcount == 1
+
+
+def answer_review(number: int, name: str, result: str, findings: str | None) -> tuple[bool, int]:
+    with opened() as con:
+        saved = con.execute("UPDATE reviews SET result = ?, findings = ?, changed_at = CURRENT_TIMESTAMP "
+                            f"WHERE id = ? AND reviewer = ? AND result IS NULL AND {NEWEST}",
+                            (result, findings, number, name)).rowcount == 1
+        if not saved or result != "second":
+            return saved, 0
+        return saved, con.execute("INSERT INTO reviews (repo, remote, branch, base_sha, commit_sha, brief, author) SELECT repo, "
+                                  "remote, branch, base_sha, commit_sha, brief, author FROM reviews WHERE id = ?", (number,)).lastrowid
+
+
+def answers(row: dict, result: str) -> list[str]:
+    with opened() as con:
+        rows = con.execute("SELECT findings FROM reviews WHERE repo = ? AND remote = ? AND commit_sha = ? AND result = ? ORDER BY id",
+                           (row["repo"], row["remote"], row["commit_sha"], result))
+        return [found for (found,) in rows]
 
 
 def freezes() -> int:

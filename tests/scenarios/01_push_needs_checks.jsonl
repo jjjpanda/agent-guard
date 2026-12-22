@@ -1,4 +1,4 @@
-{"layout":"single","description":"A push is blocked until its commit passes; a failing run and a new commit block again"}
+{"layout":"single","description":"A push is blocked until its commit passes and is reviewed; findings and a new commit block again"}
 {"step":"fs","home_write":".agents/guard.toml","content":"trusted_repos = [\"~/ws\"]\n"}
 {"step":"git","args":["init","-q","--bare","../origin.git"]}
 {"step":"git","args":["remote","add","origin","../origin.git"]}
@@ -9,6 +9,19 @@
 {"step":"gate","args":["gate","--push","origin"],"stub_exit":1,"expect_exit":1,"expect_calls":[{"repo":".","cmd":"single-tests"}]}
 {"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}
 {"step":"gate","args":["gate","--push","origin"],"stub_exit":0,"expect_exit":0,"expect_calls":[{"repo":".","cmd":"single-tests"}]}
+{"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}
+{"step":"fs","home_write":".agents/state/notes/goal.md","content":"Set x to 2\n"}
+{"step":"fs","home_write":".agents/state/notes/found.json","content":"[{\"path\":\"app.py\",\"line\":1,\"kind\":\"bug\",\"summary\":\"x is wrong\"}]"}
+{"step":"gate","args":["review","ask","origin","--as","claude-0001","--brief","~/.agents/state/notes/goal.md"],"expect_exit":0,"expect_output":[]}
+{"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}
+{"step":"gate","args":["review","take","1","--as","claude-0001"],"expect_exit":1,"expect_output":[]}
+{"step":"gate","args":["review","take","1","--as","codex-7f3a"],"expect_exit":0,"expect_output":["Set x to 2","review-full"]}
+{"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}
+{"step":"gate","args":["review","answer","1","--as","codex-7f3a","findings","--findings","~/.agents/state/notes/found.json"],"expect_exit":0,"expect_output":[]}
+{"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}
+{"step":"gate","args":["review","ask","origin","--as","claude-0001","--brief","~/.agents/state/notes/goal.md"],"expect_exit":0,"expect_output":[]}
+{"step":"gate","args":["review","take","2","--as","codex-0002"],"expect_exit":0,"expect_output":["x is wrong"]}
+{"step":"gate","args":["review","answer","2","--as","codex-0002","pass"],"expect_exit":0,"expect_output":[]}
 {"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"ask"}
 {"step":"pre","tool":"bash","command":"git push origin HEAD 2>&1 | tail -3","expect":"ask"}
 {"step":"fs","write":"app.py","content":"x = 3\ny = 2\n"}

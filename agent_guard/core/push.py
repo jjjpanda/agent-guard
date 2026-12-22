@@ -1,16 +1,18 @@
+import json
 import re
 import sqlite3
 from pathlib import Path
 
 from ..gate.files import EMPTY, git
 from . import allow, db, shell
-from .config import for_path, repo_key, trusted_repo
+from .config import for_path, notes_dir, repo_key, trusted_repo
 from .event import Decision, Event
 
 QUIET = {"-q", "--quiet", "-v", "--verbose", "--no-verify", "--verify", "-u", "--set-upstream", "--progress", "--no-progress",
          "--porcelain", "--atomic", "--force-if-includes"}
 FORCE = re.compile(r"-f|--force|--force-with-lease(=.*)?")
 NAME = re.compile(r"[^-+:*?\s][^:*?\s]*")
+ROUNDS = 3
 ONE = "Push one branch by name, such as `git push {remote} {branch}`."
 
 
@@ -109,24 +111,61 @@ def on_remote(root: Path, commit: str, remote: str) -> bool:
     return commit == EMPTY or git(root, "rev-list", "-1", commit, "--not", f"--remotes={remote}") == ""
 
 
+def counted(root: Path, commit: str, remote: str) -> str:
+    count = (git(root, "rev-list", "--count", commit, "--not", f"--remotes={remote}") or "?").strip()
+    return f"{count} commit{'' if count == '1' else 's'}"
+
+
 def verdict(root: Path, remote: str, branch: str, commit: str, force: bool, app: str) -> Decision:
-    tests = "already on the remote"
+    tests, review = "already on the remote", ""
     if not on_remote(root, commit, remote):
         try:
             result, base = db.saved_check(repo_key(root), remote, commit)
+            row = db.newest_review(repo_key(root), remote, commit)
         except (sqlite3.Error, OSError) as error:
             return fix(f"could not read the saved checks ({error}). Try again.")
         if result not in ("pass", "no_tests") or not on_remote(root, base, remote):
             return fix(unchecked(root, remote, branch, commit))
+        if reason := unreviewed(root, remote, branch, commit, row, app):
+            return fix(reason)
         tests = "pass" if result == "pass" else "none in this project"
-    count = (git(root, "rev-list", "--count", commit, "--not", f"--remotes={remote}") or "?").strip()
+        review = f" {reviewed(row)}"
     done = " Checks passed. Ask the user to run the push." if app == "codex" else ""
-    return ask(f"push of {count} commit{'' if count == '1' else 's'} to {remote}/{branch}. "
-               f"Tests: {tests}. Force: {'yes' if force else 'no'}.{done}")
+    return ask(f"push of {counted(root, commit, remote)} to {remote}/{branch}. "
+               f"Tests: {tests}.{review} Force: {'yes' if force else 'no'}.{done}")
+
+
+def checkout(root: Path, branch: str, commit: str) -> str:
+    return "" if (git(root, "rev-parse", "HEAD") or "").strip() == commit else f"Check out {branch} first. "
 
 
 def unchecked(root: Path, remote: str, branch: str, commit: str) -> str:
-    here = (git(root, "rev-parse", "HEAD") or "").strip() == commit
     command = allow.guard_command("gate", "--push", remote, "--repo", f'"{root.as_posix()}"')
-    return (f"commit {commit[:7]} has no passing checks. " + ("" if here else f"Check out {branch} first. ")
-            + f"Run `{command}`, then push again.")
+    return f"commit {commit[:7]} has no passing checks. {checkout(root, branch, commit)}Run `{command}`, then push again."
+
+
+def unreviewed(root: Path, remote: str, branch: str, commit: str, row: dict | None, app: str) -> str:
+    folder = f'"{root.as_posix()}"'
+    again = (f"{checkout(root, branch, commit)}Write the goal, and what done means, to a file in {notes_dir().as_posix()}, "
+             f"without your reasoning. Then run `{allow.guard_command('review', 'ask', remote, '--as', app, '--brief', '<file>', '--repo', folder)}`.")
+    if row is None or not on_remote(root, row["base_sha"], remote):
+        return f"commit {commit[:7]} needs a review. {again}"
+    if row["reviewer"] is None:
+        take = allow.guard_command("review", "take", row["id"], "--as", app, "--repo", folder)
+        return f"review {row['id']} has no reviewer yet. Start a fresh helper, and tell it only this: Run `{take}` and do what it says."
+    if row["result"] is None:
+        return f"{row['reviewer']} has not answered review {row['id']} yet. Wait for it. If it is gone, ask again. {again}"
+    if row["result"] == "findings" and row["round"] < ROUNDS:
+        return (f"{reviewed(row)} Fix them in a new commit, then run the checks and ask for a review again. "
+                "If one is wrong, ask again for this commit, and say why in the file.")
+    return ""
+
+
+def reviewed(row: dict) -> str:
+    found = f"\n{listed(row['findings'])}\n" if row["findings"] else ""
+    return f"Review {row['id']} by {row['reviewer']}: {row['result']}, round {row['round']}.{found}"
+
+
+def listed(findings: str, evidence: bool = False) -> str:
+    return "\n".join(f"- {f.get('path')}{':' + str(f['line']) if f.get('line') else ''} [{f.get('kind')}] {f['summary']}"
+                     + (f"\n  {f['evidence']}" if evidence and f.get("evidence") else "") for f in json.loads(findings))

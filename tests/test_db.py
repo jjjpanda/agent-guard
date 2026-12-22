@@ -79,7 +79,6 @@ class FreezeTest(RepoCase):
                 self.assertIn("git (has push)", text)
         self.assertIn("no report yet", self.guard("freezes").stdout)
         file = notes_dir() / "cause.md"
-        file.parent.mkdir(parents=True)
         file.write_text("Cause: a loop → fix it\n", encoding="utf-8")
         for number, _, _ in self.rows():
             self.assertEqual(self.guard("report", str(number), str(file)).returncode, 0)

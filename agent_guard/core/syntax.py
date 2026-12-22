@@ -118,7 +118,7 @@ def own(words: list[str], cwd: str) -> str:
         return "strata" if words[1:2] in (["check"], ["score"]) and "--ask" not in words else ""
     if interpreter(words[0], cwd) and (rest := guard_args(words[1:], cwd)):
         if rest[0] != "gate":
-            return "gate" if rest == ["freezes"] or (rest[0] == "report" and len(rest) == 3) else ""
+            return "gate" if rest == ["freezes"] or rest[0] == "review" or (rest[0] == "report" and len(rest) == 3) else ""
         kind = gate_kind(rest[1:])
         return "gate_exec" if kind == "gate" and gate_repo_exec(rest[1:], cwd) else kind
     return ""
