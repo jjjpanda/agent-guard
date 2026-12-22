@@ -2,7 +2,7 @@ import json
 import sys
 
 from ..core import brevity, guard, loop
-from ..core.event import Decision, Event
+from ..core.event import Decision, Event, explained
 from ..core.rules import MANUAL_ONLY
 from ..core.shell import without_arrows
 from ..gate.install import sync_global
@@ -37,7 +37,7 @@ def pre_output(decision: Decision) -> dict:
     specific = {"hookEventName": "PreToolUse"}
     if decision.action != "pass":
         specific["permissionDecision"] = VERDICT.get(decision.action, "ask")
-        specific["permissionDecisionReason"] = decision.reason
+        specific["permissionDecisionReason"] = explained(decision)
     out = {}
     if decision.warnings:
         specific["additionalContext"] = "\n".join(decision.warnings)

@@ -7,6 +7,7 @@ from unittest import mock
 
 from agent_guard.adapters import claude
 from agent_guard.core import brevity, loop, prose
+from agent_guard.core.event import USER
 from agent_guard.core.rules import MANUAL_ONLY
 from agent_guard.core.state import load, session_file
 
@@ -69,7 +70,7 @@ class AdapterTest(RepoCase):
             specific = claude.handle(payload | ({"permission_mode": mode} if mode else {}))["hookSpecificOutput"]
             self.assertEqual(specific["permissionDecision"], action, mode)
             if action == "deny":
-                self.assertTrue(specific["permissionDecisionReason"].startswith(MANUAL_ONLY))
+                self.assertTrue(specific["permissionDecisionReason"].startswith(f"{USER}\n{MANUAL_ONLY}"))
 
     def test_plain_ask_stays_ask_in_auto_mode(self):
         powershell = pre({"tool_name": "PowerShell", "cwd": str(self.repo), "tool_input": {"command": "Set-Content CLAUDE.md x"}})

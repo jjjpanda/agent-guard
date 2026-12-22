@@ -18,7 +18,7 @@ CONFIG = {
 }
 HOME_FILES = (home() / ".claude.json", home() / ".gitconfig")
 HOME_DIRS = (home() / ".claude" / "scripts", home() / ".codex", home() / ".config" / "opencode")
-MANUAL_ONLY = "agent-guard: protected file. Halt and ask the user to make this edit by hand, or to approve it in manual mode."
+MANUAL_ONLY = "agent-guard: protected file. Ask the user to make this edit by hand, or to approve it in manual mode."
 
 
 def config_file(name: str, parent: str) -> bool:

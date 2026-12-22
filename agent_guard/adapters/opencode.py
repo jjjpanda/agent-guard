@@ -1,8 +1,9 @@
 import json
 import sys
+from dataclasses import replace
 
 from ..core import brevity, guard, loop, patch
-from ..core.event import Decision, Event, strongest
+from ..core.event import Decision, Event, explained, strongest
 from ..gate.install import sync_global
 from . import working_directory
 
@@ -36,7 +37,7 @@ def events(payload: dict) -> list[Event]:
 
 
 def pre_output(decision: Decision) -> dict:
-    out = {"decision": VERDICT.get(decision.action, "ask"), "reason": decision.reason}
+    out = {"decision": VERDICT.get(decision.action, "ask"), "reason": explained(decision)}
     return out | {"warnings": decision.warnings} if decision.warnings else out
 
 
@@ -51,7 +52,9 @@ def handle(payload: dict) -> dict:
     kind, event = payload["event"], to_event(payload)
     if kind == "pre":
         found = [guard.decide(e) for e in events(payload)]
-        return pre_output(found[0] if len(found) == 1 else strongest(found))
+        decision = found[0] if len(found) == 1 else strongest(found)
+        blocked = payload.get("codemode") and decision.action in ("ask", "force_ask")
+        return pre_output(replace(decision, action="deny") if blocked else decision)
     if kind == "post":
         for each in events(payload):
             if each.tool == "bash" or not payload.get("error"):

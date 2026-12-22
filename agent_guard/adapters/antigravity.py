@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 from ..core import brevity, guard, loop
-from ..core.event import Decision, Event
+from ..core.event import Decision, Event, explained
 from ..gate.install import sync_global
 from . import working_directory
 
@@ -71,7 +71,7 @@ def to_event(payload: dict) -> Event:
 def pre_output(decision: Decision) -> dict:
     if decision.action == "pass":
         return NEUTRAL
-    return {"decision": DECISIONS[decision.action], "reason": decision.reason or APPROVED}
+    return {"decision": DECISIONS[decision.action], "reason": explained(decision) or APPROVED}
 
 
 def pre_invocation(payload: dict) -> dict:

@@ -14,7 +14,9 @@ from . import workspace as ws
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
 SCENARIOS_DIR = Path(__file__).resolve().parent / "scenarios"
-MANUAL_ONLY = "agent-guard: protected file. Halt and ask the user to make this edit by hand, or to approve it in manual mode."
+FIX = "agent-guard: fix this yourself, don't ask the user.\n"
+USER = "agent-guard: this needs the user. Don't work around it. Ask, and go on with other work.\n"
+MANUAL_ONLY = USER + "agent-guard: protected file. Ask the user to make this edit by hand, or to approve it in manual mode."
 
 
 @dataclass(frozen=True)
@@ -329,9 +331,18 @@ def check_allow(target: Target, out: dict, index: int) -> None:
     assert verdict == "allow", f"step {index}: expected allow, got {out!r}"
 
 
+def check_kind(step: dict, out: dict, index: int) -> None:
+    specific = out.get("hookSpecificOutput", {})
+    if "deny" in (out.get("decision"), specific.get("permissionDecision")):
+        reason = out.get("reason") or specific.get("permissionDecisionReason", "")
+        line = FIX if step.get("kind_line") == "fix" else USER
+        assert reason.startswith(line), f"step {index}: expected {line!r}, got {reason!r}"
+
+
 def check_pre(step: dict, target: Target, raw: str, index: int) -> None:
     expect = step["expect"]
     out = json.loads(raw) if raw.strip() else {}
+    check_kind(step, out, index)
     if target.harness == "codex":
         check_codex_pre(expect, out, index)
         return

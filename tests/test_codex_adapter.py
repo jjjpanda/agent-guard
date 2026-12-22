@@ -5,6 +5,7 @@ from pathlib import Path
 
 from agent_guard.adapters import codex
 from agent_guard.core import prose
+from agent_guard.core.event import FIX, USER
 
 from .helpers import RepoCase
 
@@ -34,6 +35,18 @@ class AdapterTest(RepoCase):
         found = {k: self.pre(k[0], {"command": k[1]}) for k in cases}
         self.assertEqual(found, cases)
         self.assertIn("~/.agents/guard.toml", codex.CANNOT_ASK)
+
+    def test_blocks_say_who_acts(self):
+        def reason(name, command):
+            out = codex.handle({"hook_event_name": "PreToolUse", "session_id": "x1", "cwd": str(self.repo),
+                                "tool_name": name, "tool_input": {"command": command}})
+            return out["hookSpecificOutput"]["permissionDecisionReason"]
+
+        self.assertTrue(reason("apply_patch", "garbage").startswith(FIX))
+        self.assertTrue(reason("Bash", "git log --help").startswith(FIX))
+        self.assertTrue(reason("Bash", "rm x.py").startswith(USER))
+        self.write(".agents/guard.toml", 'deny = ["ls *"]\n')
+        self.assertTrue(reason("Bash", "git log --help; ls x").startswith(USER))
 
     def test_patch_edit_recorded_for_stop(self):
         self.write("b.py", "y = 1\n")

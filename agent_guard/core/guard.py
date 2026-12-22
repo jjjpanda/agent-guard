@@ -100,7 +100,8 @@ def judge(event: Event) -> Decision:
     if event.tool == "bash":
         return permit(screen(event), event)
     if event.tool == "unparsed":
-        return Decision("ask", f"agent-guard: could not parse {event.name or 'tool input'}; confirm before running.")
+        return Decision("deny", f"agent-guard: could not read this {event.name or 'patch'} call. Name each file on its own line, "
+                                "such as `*** Update File: <path>`.", fix=True)
     if event.tool in ("edit", "write"):
         return check_file(event)
     if event.tool == "read":

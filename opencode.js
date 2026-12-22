@@ -97,7 +97,7 @@ function failedPre(error) {
 async function pre(state, event) {
   if (!isGuarded(event.tool)) return;
   const cwd = await sessionCwd(state, event.sessionID);
-  const payload = { event: "pre", tool: event.tool, args: event.input ?? {}, session: event.sessionID, cwd };
+  const payload = { event: "pre", tool: event.tool, args: event.input ?? {}, session: event.sessionID, cwd, codemode: !!event.codemode };
   const result = await runGuard(payload).catch(failedPre);
   const { decision, reason } = verdict(result);
   const asks = decision === "ask" || decision === "force_ask";

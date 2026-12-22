@@ -9,7 +9,7 @@ from unittest import mock
 
 from agent_guard.adapters import opencode
 from agent_guard.core import loop, prose
-from agent_guard.core.event import Decision
+from agent_guard.core.event import FIX, USER, Decision
 
 from .helpers import RepoCase
 
@@ -59,13 +59,14 @@ class AdapterTest(RepoCase):
             wrap([*body, " *** Add File: secret/k.py", "+k = 1"]): "deny",
             wrap(["*** Update File: a.py", "  *** Move to: CLAUDE.md"]): "force_ask",
             wrap(["*** Add File: tests/test_a.py", "+def test_x(): pass"]): "force_ask",
-            "garbage": "ask",
+            "garbage": "deny",
         }
         for tool in ("patch", "apply_patch"):
             found = {k: self.call("pre", tool, {"patchText": k})["decision"] for k in cases}
             self.assertEqual(found, cases, tool)
         bad = self.call("pre", "patch", {"patchText": "garbage"})
-        self.assertIn("patch", bad["reason"])
+        self.assertIn("*** Update File", bad["reason"])
+        self.assertTrue(bad["reason"].startswith(FIX))
 
     def test_pre_decisions_shell_and_bash_alias(self):
         self.write("CLAUDE.md", "rules\n")
@@ -333,7 +334,9 @@ console.log(await before({ codemode: true, tool: "shell", input: { command: "git
 console.log(await before({ codemode: true, tool: "write", input: { filePath: "CLAUDE.md", content: "x" } }))
 console.log(await before({ codemode: true, tool: "shell", input: { command: "ls" } }))
 """)
-        self.assertEqual([line.split()[0] for line in out], ["threw", "threw", "passed"])
+        found = [line.split()[0] for line in out if line.startswith(("threw", "passed"))]
+        self.assertEqual(found, ["threw", "threw", "passed"])
+        self.assertTrue(out[0].startswith(f"threw {USER}"), out)
 
     def test_prose_warns_next_turn_without_blocking_stop(self):
         self.write("check.py", "import json, sys\ntext = sys.stdin.read()\n"

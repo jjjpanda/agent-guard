@@ -496,7 +496,8 @@ def seeding(targets: set[str], configs: Configs):
 
 def check_segment(segment: str, cwd: str):
     if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in pipes(segment)):
-        yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.")
+        yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.",
+                       fix=True)
     targets, configs = write_set(segment, cwd), Configs()
     for decision in touched(segment, cwd, targets, configs):
         yield decision
