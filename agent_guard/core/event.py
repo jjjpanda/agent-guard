@@ -14,7 +14,6 @@ class Event:
     patterns: list[str] = field(default_factory=list)
     cwd: str = ""
     session_id: str = ""
-    stop_retry: bool = False
     reply: str = ""
     app: str = ""
 

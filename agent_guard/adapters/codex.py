@@ -1,4 +1,4 @@
-from ..core import guard, loop, patch
+from ..core import guard, patch
 from ..core.event import Decision, Event, strongest
 from . import claude
 
@@ -23,18 +23,8 @@ def pre(payload: dict) -> dict:
 
 
 def handle(payload: dict) -> dict:
-    event_name = payload["hook_event_name"]
-    if event_name == "PreToolUse":
+    if payload["hook_event_name"] == "PreToolUse":
         return pre(payload)
-    if event_name == "PostToolUse":
-        ok = claude.succeeded(payload)
-        for event in events(payload):
-            if ok or event.tool == "bash":
-                loop.record_edit(event)
-        return {}
-    if event_name == "Stop":
-        decision = loop.stop(claude.to_event(payload, "codex"))
-        return {"decision": "block", "reason": decision.reason} if decision.action != "pass" else {}
     return claude.handle(payload, "codex")
 
 

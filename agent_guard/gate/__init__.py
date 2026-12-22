@@ -3,12 +3,11 @@ import importlib
 import shutil
 import sqlite3
 import sys
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import scanners
-from ..core import db, leak, loop, prose, verification
+from ..core import db, leak, prose, verification
 from ..core.config import OUTSIDE, PLACEMENT, enabled, load, matches, misplaced, repo_key, trusted_repo
 from ..core.ratchet import picked
 from . import checks, commit, files, local, tools
@@ -25,11 +24,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--git-hook", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--check-trust", action="store_true", help=argparse.SUPPRESS)
     scope.add_argument("--commit-msg", metavar="FILE", help="check a commit message and the commit identity (commit-msg)")
-    parser.add_argument("--install-hooks", action="store_true", help="write commit and push hooks into this repo")
-    parser.add_argument("--check-hooks", action="store_true", help="list repos whose commit and push hooks are missing or stale")
+    parser.add_argument("--install-hooks", action="store_true", help="write the pre-commit hook into this repo")
+    parser.add_argument("--check-hooks", action="store_true", help="list repos whose pre-commit hook is missing or stale")
     parser.add_argument("--repo", default=".", help="repo path (default: cwd)")
-    parser.add_argument("--dirty", metavar="SESSION", help="gate every repo this session edited and did not verify (ignores --repo)")
-    parser.add_argument("--trusted-only", action="store_true", help="with --dirty, skip repos that are not trusted")
     return parser.parse_args(argv)
 
 
@@ -99,8 +96,7 @@ def unchecked(rel: str) -> list[str]:
             if shutil.which(name) is None]
 
 
-def check(root: Path, cfg: dict, mode: str, plan: verification.Plan, edit_seconds: float | None = None,
-          remote: str = "") -> tuple[list[str], list[str]]:
+def check(root: Path, cfg: dict, mode: str, plan: verification.Plan, remote: str = "") -> tuple[list[str], list[str]]:
     try:
         before = files.starts(root) if remote else ["HEAD"]
         changed = files.new_since(root, before) if remote else files.collect(root, mode)
@@ -121,7 +117,7 @@ def check(root: Path, cfg: dict, mode: str, plan: verification.Plan, edit_second
             found, warned = [f"plugin {name} crashed: {type(error).__name__}: {error}"], []
         errors, warnings = errors + found, warnings + warned
     if plan.tests and not errors:
-        found, warned = tools.run_tests(root, cfg, plan.tests, edit_seconds)
+        found, warned = tools.run_tests(root, cfg, plan.tests)
         errors, warnings = errors + found, warnings + warned
     return errors, warnings
 
@@ -134,21 +130,7 @@ def check_commit(root: Path, path: str) -> tuple[list[str], list[str]]:
 
 def main(argv: list[str]) -> int:
     args = parse(argv)
-    paths = [args.repo] if args.dirty is None else loop.dirty(args.dirty)
-    if args.trusted_only and args.dirty is not None:
-        skipped = [path for path in paths if not trusted_path(path)]
-        paths = [path for path in paths if path not in skipped]
-        for path in skipped:
-            print(f"agent-guard gate: SKIPPED {path}: not in trusted_repos, still unverified")
-    if not paths:
-        print("agent-guard gate: no repos to check")
-        return 0
-    return max([gate(path, args) for path in paths])
-
-
-def trusted_path(path: str) -> bool:
-    root = files.toplevel(Path(path).resolve())
-    return root is not None and trusted_repo(load(root))
+    return gate(args.repo, args)
 
 
 def unsaved(root: Path) -> str:
@@ -223,9 +205,7 @@ def report(root: Path, errors: list[str], warnings: list[str], detail: str) -> i
 
 
 def verify(root: Path, args: argparse.Namespace) -> int:
-    started = time.time()
     mode = "staged" if args.staged else "changed" if args.changed else "all"
-    edit_seconds = loop.edit_seconds(args.dirty, root) if args.dirty else None
     if args.commit_msg:
         errors, warnings = check_commit(root, args.commit_msg)
     else:
@@ -233,7 +213,5 @@ def verify(root: Path, args: argparse.Namespace) -> int:
         plan = verification.plan(cfg, args.run_tests, approved=not args.git_hook)
         if plan is None:
             return untrusted(root)
-        errors, warnings = check(root, cfg, mode, plan, edit_seconds)
-    if not errors and args.run_tests and mode != "staged" and not args.commit_msg:
-        loop.record_pass(root, started)
+        errors, warnings = check(root, cfg, mode, plan)
     return report(root, errors, warnings, "" if args.commit_msg else unsaved(root))

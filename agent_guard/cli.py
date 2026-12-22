@@ -1,6 +1,6 @@
 import sys
 
-USAGE = "usage: guard.py claude | antigravity | codex | opencode | gate [--changed|--staged|--push REMOTE] [--run-tests] [--install-hooks] [--repo PATH | --dirty SESSION] | freezes | report ID FILE"
+USAGE = "usage: guard.py claude | antigravity | codex | opencode | gate [--changed|--staged|--push REMOTE] [--run-tests] [--install-hooks] [--repo PATH] | freezes | report ID FILE"
 
 
 def main(argv: list[str]) -> int:

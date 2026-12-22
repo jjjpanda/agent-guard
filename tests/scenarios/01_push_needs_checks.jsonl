@@ -1,0 +1,16 @@
+{"layout":"single","description":"A push is blocked until its commit passes; a failing run and a new commit block again"}
+{"step":"fs","home_write":".agents/guard.toml","content":"trusted_repos = [\"~/ws\"]\n"}
+{"step":"git","args":["init","-q","--bare","../origin.git"]}
+{"step":"git","args":["remote","add","origin","../origin.git"]}
+{"step":"git","args":["push","-q","--no-verify","origin","HEAD:refs/heads/base"]}
+{"step":"fs","write":"app.py","content":"x = 2\ny = 2\n"}
+{"step":"git","args":["commit","-q","--no-verify","-am","change"]}
+{"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}
+{"step":"gate","args":["gate","--push","origin"],"stub_exit":1,"expect_exit":1,"expect_calls":[{"repo":".","cmd":"single-tests"}]}
+{"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}
+{"step":"gate","args":["gate","--push","origin"],"stub_exit":0,"expect_exit":0,"expect_calls":[{"repo":".","cmd":"single-tests"}]}
+{"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"ask"}
+{"step":"pre","tool":"bash","command":"git push origin HEAD 2>&1 | tail -3","expect":"ask"}
+{"step":"fs","write":"app.py","content":"x = 3\ny = 2\n"}
+{"step":"git","args":["commit","-q","--no-verify","-am","change"]}
+{"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}

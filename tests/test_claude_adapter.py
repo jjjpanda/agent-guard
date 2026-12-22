@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from agent_guard.adapters import claude
-from agent_guard.core import brevity, loop, prose
+from agent_guard.core import allow, brevity, loop, prose
 from agent_guard.core.event import USER
 from agent_guard.core.rules import MANUAL_ONLY
 from agent_guard.core.state import load, session_file
@@ -32,7 +32,7 @@ class AdapterTest(RepoCase):
             out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command},
                                      "permission_mode": "auto"}))
             self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, command)
-        gate = loop.verify_command("s1")
+        gate = allow.guard_command("gate", "--changed", "--run-tests")
         out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": gate},
                                  "permission_mode": "auto"}))
         self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), "allow")
@@ -205,10 +205,8 @@ class AdapterTest(RepoCase):
 class WiringTest(unittest.TestCase):
     def test_sample_hooks(self):
         spec = json.loads(SAMPLE.read_text(encoding="utf-8"))["hooks"]
-        self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
+        self.assertEqual(set(spec), {"PreToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
         self.assertEqual(set(spec["PreToolUse"][0]["matcher"].split("|")), set(claude.TOOLS))
-        edits = {name for name, kind in claude.TOOLS.items() if kind in ("edit", "write", "bash")}
-        self.assertEqual(set(spec["PostToolUse"][0]["matcher"].split("|")), edits)
 
 
 class FailSafeTest(RepoCase):

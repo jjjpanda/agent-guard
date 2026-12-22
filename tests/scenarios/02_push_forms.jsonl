@@ -1,0 +1,10 @@
+{"layout":"single","description":"Joined and unclear pushes are blocked with a way out; deletes and untrusted repos ask"}
+{"step":"pre","tool":"bash","command":"git commit -m x && git push","expect":"ask"}
+{"step":"fs","home_write":".agents/guard.toml","content":"trusted_repos = [\"~/ws\"]\n"}
+{"step":"git","args":["init","-q","--bare","../origin.git"]}
+{"step":"git","args":["remote","add","origin","../origin.git"]}
+{"step":"git","args":["push","-q","--no-verify","origin","HEAD:refs/heads/base"]}
+{"step":"pre","tool":"bash","command":"git commit -m x && git push","expect":"deny","kind_line":"fix"}
+{"step":"pre","tool":"bash","command":"git push --all","expect":"deny","kind_line":"fix"}
+{"step":"pre","tool":"bash","command":"git push origin --delete topic","expect":"ask"}
+{"step":"pre","tool":"bash","command":"git subtree push --prefix=a origin b","expect":"ask"}

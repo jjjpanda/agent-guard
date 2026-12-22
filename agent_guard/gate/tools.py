@@ -13,7 +13,7 @@ from ..core.verification import Tool
 from ..scanners import on_path
 
 PACING = (
-    "Tests should not take longer than the edit. For heavy work (backtests, big data), own the feature: "
+    "For heavy work (backtests, big data), own the feature: "
     "run a fast subset here, run the slow suite in the background, and pace the edit, test, edit loop; "
     "or raise test_timeout in .agents/guard.toml."
 )
@@ -101,12 +101,11 @@ def bounded(command: str, root: Path, budget: float, env: dict[str, str] | None 
         raise
 
 
-def run_tests(root: Path, cfg: dict, tests: tuple[list[str], list[str]],
-              edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
+def run_tests(root: Path, cfg: dict, tests: tuple[list[str], list[str]]) -> tuple[list[str], list[str]]:
     commands, errors = tests[0], list(tests[1])
     if not commands and not errors:
         return [], ["no test command found; tests skipped"]
-    budget = max(edit_seconds or 0, cfg["test_timeout"])
+    budget = cfg["test_timeout"]
     env = test_env(root)
     path = next((v for k, v in env.items() if k.upper() == "PATH"), None)
     for command in commands:
@@ -118,7 +117,7 @@ def run_tests(root: Path, cfg: dict, tests: tuple[list[str], list[str]],
         started = time.time()
         code = bounded(resolved, root, budget, env)
         if code is None:
-            errors.append(f"{command} ran past the test budget ({budget:.0f}s: edit time or test_timeout). " + PACING)
+            errors.append(f"{command} ran past test_timeout ({budget:.0f}s). " + PACING)
             continue
         print(f"agent-guard: {command} took {time.time() - started:.1f}s of a {budget:.0f}s budget", flush=True)
         if code != 0:

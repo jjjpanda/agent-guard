@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agent_guard.core import allow, db, leak, loop, prose, shell
+from agent_guard.core import allow, db, leak, prose, shell
 from agent_guard.core.config import DEFAULTS, GUARD_ROOT, draft, host_temp, load, state_dir
 from agent_guard.core.event import Event
 from agent_guard.core.rules import HOME_FILES
@@ -21,16 +21,8 @@ class GuardTest(RepoCase):
     def write_event(self, rel):
         return decide(Event("write", path=str(self.repo / rel), cwd=str(self.repo)))
 
-    def test_first_test_file_force_asks(self):
-        self.assertEqual(self.write_event("tests/test_a.py").action, "force_ask")
-        self.write(".agents/guard.toml", 'disable = ["seed_tests"]\n')
-        self.assertEqual(self.write_event("tests/test_a.py").action, "force_ask")
-        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
-        self.assertEqual(self.write_event("tests/test_a.py").action, "pass")
-
     def test_pre_allows_comments_complexity_and_length(self):
-        self.write(".agents/guard.toml", 'max_file_lines = 3\nmax_block_lines = 2\nmax_complexity = 2\nmax_nesting = 1\n'
-                                         'disable = ["seed_tests"]\n')
+        self.write(".agents/guard.toml", 'max_file_lines = 3\nmax_block_lines = 2\nmax_complexity = 2\nmax_nesting = 1\n')
         self.write("a.py", "def f(a):\n    if a:\n        if a:\n            return 1\n    return 2\n")
         self.assertEqual(self.edit("a.py").action, "pass")
         self.assertEqual(self.edit("a.py").action, "pass")
@@ -95,7 +87,7 @@ class GuardTest(RepoCase):
                  "X=\"a'b\"; echo $X > CLAUDE.md; echo $X": "force_ask",
                  'declare X="CLAUDE.md"; echo x > $X': "force_ask", 'A=1 B="CLAUDE.md"; echo x > $B': "force_ask",
                  "bash -c 'F=CLAUDE.md; echo x > $F'": "force_ask", 'dd if=a.txt of="out.txt"': "pass",
-                 "dd if=a of=tests/test_x.py": "force_ask", "install a.txt CLAUDE.md -m 644": "force_ask",
+                 "dd if=a of=tests/test_x.py": "pass", "install a.txt CLAUDE.md -m 644": "force_ask",
                  "rsync a.txt CLAUDE.md --exclude x": "force_ask", "sed -es/a/b/ -i CLAUDE.md": "force_ask",
                  "sed -ffix.sed -i CLAUDE.md": "force_ask", "bash -c 'echo x >\"my file.py\"'": "pass",
                  'bash -c "rm \\"CLAUDE.md\\""': "force_ask", "cp -f a.txt b.txt": "pass"}
@@ -140,11 +132,9 @@ class GuardTest(RepoCase):
 
     def test_recursive_copy_destinations(self):
         self.write("src/sub/test_one.py", "")
-        for command in ("cp -r src tests", "Copy-Item src tests -Recurse", "Copy-Item -Path src -Destination tests -Recurse"):
-            self.assertEqual(screen(Event("bash", command=command, cwd=str(self.repo))).action, "force_ask")
         self.write("docs/other", "")
         self.write("src/sub/file.txt", "")
-        self.write(".agents/guard.toml", 'protected = ["docs/src/sub/file.txt"]\nseed_tests = 0\n')
+        self.write(".agents/guard.toml", 'protected = ["docs/src/sub/file.txt"]\n')
         for command in ("cp -r src docs", "cp -rt docs src", "mv src docs"):
             self.assertEqual(screen(Event("bash", command=command, cwd=str(self.repo))).action, "force_ask")
 
@@ -155,14 +145,6 @@ class GuardTest(RepoCase):
         scan.assert_called_once_with(str(self.repo / "src"))
         self.assertEqual(decision.action, "force_ask")
         self.assertIn("exceeds 1", decision.reason)
-
-    def test_copy_counts_existing_tests_once(self):
-        for i in range(4):
-            self.write(f"src/test_{i}.py", "")
-        with mock.patch("agent_guard.core.seed.test_files", return_value=["a", "b", "c"]) as files:
-            decision = screen(Event("bash", command="cp -r src dest", cwd=str(self.repo)))
-        self.assertEqual(decision.action, "pass")
-        files.assert_called_once_with(self.repo)
 
     def test_shell_non_write_redirects_allowed(self):
         cwd = str(self.repo)
@@ -509,14 +491,12 @@ class GuardTest(RepoCase):
 
     def test_approves_only_exact_gate_and_draft_commands(self):
         cwd = str(self.repo)
-        def action(command, session="s1"):
-            return decide(Event("bash", command=command, cwd=cwd, session_id=session)).action
-        gate = loop.verify_command("s1")
+        def action(command):
+            return decide(Event("bash", command=command, cwd=cwd)).action
+        gate = allow.guard_command("gate", "--changed", "--run-tests")
         draft = prose.check_command(prose.split(DEFAULTS["prose_command"]))
         for command in (gate, f"  {gate}  ", draft, f"{draft} --detail"):
             self.assertEqual(action(command), "allow", command)
-        self.assertNotEqual(action(gate, "s2"), "allow")
-        self.assertNotEqual(action(loop.verify_command(""), ""), "allow")
         for command in (f"{gate} --install-hooks", f"echo hi | {gate}", f"{gate}; evil", f"{draft} && evil",
                         f"echo x | {draft}"):
             self.assertNotEqual(action(command), "allow", command)
@@ -757,8 +737,8 @@ class GuardTest(RepoCase):
     def test_powershell_item_and_transfer_targets(self):
         cwd = str(self.repo)
         self.write("tests/a.txt", "x")
-        self.assertEqual(decide(Event("bash", command="New-Item -Path tests -Name demo.rs -ItemType File", cwd=cwd)).action, "force_ask")
-        self.assertEqual(decide(Event("bash", command="Rename-Item -Path tests/a.txt -NewName demo.rs", cwd=cwd)).action, "force_ask")
+        self.assertEqual(decide(Event("bash", command="New-Item -Path tests -Name AGENTS.md -ItemType File", cwd=cwd)).action, "force_ask")
+        self.assertEqual(decide(Event("bash", command="Rename-Item -Path tests/a.txt -NewName AGENTS.md", cwd=cwd)).action, "force_ask")
         self.assertEqual(decide(Event("bash", command="Copy-Item -LiteralPath tests/a.txt -Filter *.txt -Destination out.txt", cwd=cwd)).action, "pass")
 
 
