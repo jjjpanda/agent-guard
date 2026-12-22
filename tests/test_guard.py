@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agent_guard.core import allow, leak, loop, prose, shell
+from agent_guard.core import allow, db, leak, loop, prose, shell
 from agent_guard.core.config import DEFAULTS, GUARD_ROOT, draft, host_temp, load, state_dir
 from agent_guard.core.event import Event
 from agent_guard.core.rules import HOME_FILES
@@ -457,7 +457,7 @@ class GuardTest(RepoCase):
                      ".config/opencode/opencode.json"):
             event = Event("write", path=os.path.join(home, path), cwd=str(self.repo))
             self.assertEqual(decide(event).action, "force_ask", path)
-        with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):
+        with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}), mock.patch.object(db, "run", return_value=[]):
             for var in ("$HOME", "${HOME}", "%USERPROFILE%", "$env:USERPROFILE"):
                 command = f"echo x > {var}/.claude.json"
                 self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "force_ask", command)

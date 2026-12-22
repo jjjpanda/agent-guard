@@ -107,6 +107,14 @@ def state_dir() -> Path:
     return Path(os.path.realpath(Path(base) / "agent-guard" if base else Path("/tmp") / f"agent-guard-{user()}"))
 
 
+def store_dir() -> Path:
+    return home() / ".agents" / "state"
+
+
+def notes_dir() -> Path:
+    return store_dir() / "notes"
+
+
 def draft() -> Path:
     return state_dir() / "draft.md"
 

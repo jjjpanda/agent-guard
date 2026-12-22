@@ -16,6 +16,7 @@ class Event:
     session_id: str = ""
     stop_retry: bool = False
     reply: str = ""
+    app: str = ""
 
 
 @dataclass

@@ -8,7 +8,7 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_guard.core.allow import verify_command
+from agent_guard.core.loop import verify_command
 
 from . import workspace as ws
 

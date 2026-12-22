@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..gate.files import git, toplevel
 from . import allow, shell
-from .allow import verify_command
+from .allow import guard_command
 from .config import enabled, for_path, resolve, trusted_repo
 from .event import Decision, Event
 from .prose import NEXT_TURN, UNSCORED, check, configured, limits_file
@@ -96,6 +96,10 @@ def dirty(session_id: str) -> list[str]:
 
     update(session_file(session_id, "edits"), {}, fresh)
     return kept
+
+
+def verify_command(session_id: str, flags: str = "--changed --run-tests") -> str:
+    return guard_command("gate", "--dirty", f'"{session_id}"', flags)
 
 
 def verify_steps(session_id: str, roots: list[str]) -> str:

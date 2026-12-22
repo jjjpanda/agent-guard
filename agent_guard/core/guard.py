@@ -1,7 +1,7 @@
 import os
 import re
 
-from . import allow, risk, seed, shell, syntax
+from . import allow, db, risk, seed, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings
 from .event import Decision, Event, strongest
 from .rules import private, protected
@@ -92,7 +92,7 @@ def screen(event: Event) -> Decision:
 
 
 def decide(event: Event) -> Decision:
-    with remembered():
+    with db.logged(event), remembered():
         return judge(event)
 
 

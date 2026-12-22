@@ -2,7 +2,7 @@ import json
 import sys
 from pathlib import Path
 
-from ..core import brevity, guard, loop
+from ..core import brevity, db, guard, loop
 from ..core.event import Decision, Event, explained
 from ..gate.install import sync_global
 from . import working_directory
@@ -65,6 +65,7 @@ def to_event(payload: dict) -> Event:
         session_id=payload.get("conversationId", ""),
         stop_retry=bool(payload.get("continuationActive")),
         reply=stop_reply(payload),
+        app="antigravity",
     )
 
 
@@ -75,11 +76,12 @@ def pre_output(decision: Decision) -> dict:
 
 
 def pre_invocation(payload: dict) -> dict:
-    messages = loop.take_warnings(payload.get("conversationId", ""))
+    session = payload.get("conversationId", "")
+    messages = [*loop.take_warnings(session), db.freeze_note("antigravity", session)]
     first = payload.get("invocationNum", 0) == 0
     cwd = payload.get("cwd", "")
     texts = [brevity.session_prompt(cwd), sync_global(cwd), brevity.prompt(cwd)] if first else []
-    messages += [text for text in texts if text]
+    messages = [text for text in messages + texts if text]
     return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}
 
 

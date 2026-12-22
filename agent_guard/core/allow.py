@@ -40,10 +40,10 @@ GIT_CONFIG = ("-c", "--config-env", "--exec-path")
 SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
 
 
-def verify_command(session_id: str, flags: str = "--changed --run-tests") -> str:
+def guard_command(*args) -> str:
     exe = sys.executable.replace("\\", "/")
     python = f'"{exe}"' if " " in exe else exe
-    return f'{python} -I -S "{ENTRY}" gate --dirty "{session_id}" {flags}'
+    return " ".join([python, "-I", "-S", f'"{ENTRY}"', *map(str, args)])
 
 
 def strip_exe(path: str) -> str:

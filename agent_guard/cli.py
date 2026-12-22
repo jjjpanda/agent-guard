@@ -1,6 +1,6 @@
 import sys
 
-USAGE = "usage: guard.py claude | antigravity | codex | opencode | gate [--changed|--staged] [--run-tests] [--install-hooks] [--repo PATH | --dirty SESSION]"
+USAGE = "usage: guard.py claude | antigravity | codex | opencode | gate [--changed|--staged] [--run-tests] [--install-hooks] [--repo PATH | --dirty SESSION] | freezes | report ID FILE"
 
 
 def main(argv: list[str]) -> int:
@@ -24,5 +24,9 @@ def main(argv: list[str]) -> int:
         from .gate import main as gate
 
         return gate(argv[1:])
+    if argv == ["freezes"] or (argv[:1] == ["report"] and len(argv) == 3):
+        from .core import db
+
+        return db.main(argv)
     print(USAGE, file=sys.stderr)
     return 2

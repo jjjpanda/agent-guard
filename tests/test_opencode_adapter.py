@@ -327,6 +327,18 @@ console.log(await before({ tool: "write", input: { filePath: "a.py", content: "x
         self.assertEqual(out, ["passed ask"])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_logs_helper_calls_under_the_main_session(self):
+        copy = self.write("fake/opencode.js", PLUGIN.read_text(encoding="utf-8"))
+        self.write("fake/guard.py", "import json, sys\nopen('seen.txt', 'a').write(json.load(sys.stdin)['session'])\n"
+                                    "print('{\"decision\": \"pass\"}')\n")
+        with mock.patch(f"{__name__}.PLUGIN", copy):
+            self._run_plugin_node(SETUP.replace("const session = {", """const session = {
+  get: async ({ sessionID }) => (sessionID === "s1" ? { parentID: "main" } : {}),""") + """
+await before({ tool: "shell", input: { command: "ls" } })
+""")
+        self.assertEqual((copy.parent / "seen.txt").read_text(), "main")
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_code_mode_throws_on_ask(self):
         self.write("CLAUDE.md", "rules\n")
         out = self._run_plugin_node(SETUP + """

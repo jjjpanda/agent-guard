@@ -6,7 +6,7 @@ CANNOT_ASK = "agent-guard: Codex cannot ask, so this is denied; ask the user to 
 
 
 def events(payload: dict) -> list[Event]:
-    event = claude.to_event(payload)
+    event = claude.to_event(payload, "codex")
     if event.name != "apply_patch":
         return [event]
     return patch.events((payload.get("tool_input") or {}).get("command") or "", event)
@@ -33,9 +33,9 @@ def handle(payload: dict) -> dict:
                 loop.record_edit(event)
         return {}
     if event_name == "Stop":
-        decision = loop.stop(claude.to_event(payload))
+        decision = loop.stop(claude.to_event(payload, "codex"))
         return {"decision": "block", "reason": decision.reason} if decision.action != "pass" else {}
-    return claude.handle(payload)
+    return claude.handle(payload, "codex")
 
 
 def main() -> int:

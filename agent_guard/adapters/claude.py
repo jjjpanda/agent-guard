@@ -1,7 +1,7 @@
 import json
 import sys
 
-from ..core import brevity, guard, loop
+from ..core import brevity, db, guard, loop
 from ..core.event import Decision, Event, explained
 from ..core.rules import MANUAL_ONLY
 from ..core.shell import without_arrows
@@ -14,7 +14,7 @@ PATTERN_KEY = {"Glob": "pattern", "Grep": "glob"}
 PATH_KEYS = ("file_path", "notebook_path", "path")
 
 
-def to_event(payload: dict) -> Event:
+def to_event(payload: dict, app: str = "claude") -> Event:
     name = payload["tool_name"] if payload.get("hook_event_name") in ("PreToolUse", "PostToolUse") else ""
     data = payload.get("tool_input") or {}
     tool = TOOLS.get(name, "tool" if name else "")
@@ -30,6 +30,7 @@ def to_event(payload: dict) -> Event:
         session_id=payload.get("session_id", ""),
         stop_retry=bool(payload.get("stop_hook_active")),
         reply=payload.get("last_assistant_message") or "",
+        app=app,
     )
 
 
@@ -47,11 +48,11 @@ def pre_output(decision: Decision) -> dict:
     return out
 
 
-def context(event_name: str, cwd: str, session_id: str = "") -> dict:
+def context(event_name: str, cwd: str, session_id: str, app: str) -> dict:
     if event_name == "SessionStart":
         texts = [brevity.session_prompt(cwd), sync_global(cwd)]
     else:
-        texts = [*loop.take_warnings(session_id), brevity.prompt(cwd)]
+        texts = [*loop.take_warnings(session_id), db.freeze_note(app, session_id), brevity.prompt(cwd)]
     text = "\n".join(t for t in texts if t)
     return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}} if text else {}
 
@@ -64,9 +65,9 @@ def succeeded(payload: dict) -> bool:
                 or result.get("exit_code") or result.get("exitCode"))
 
 
-def handle(payload: dict) -> dict:
+def handle(payload: dict, app: str = "claude") -> dict:
     event_name = payload["hook_event_name"]
-    event = to_event(payload)
+    event = to_event(payload, app)
     if event_name == "PreToolUse":
         decision = guard.decide(event)
         if decision.action == "force_ask" and payload.get("permission_mode", "default") != "default":
@@ -76,7 +77,7 @@ def handle(payload: dict) -> dict:
         loop.record_edit(event)
         return {}
     if event_name in ("UserPromptSubmit", "SessionStart"):
-        return context(event_name, payload.get("cwd", ""), payload.get("session_id", ""))
+        return context(event_name, payload.get("cwd", ""), payload.get("session_id", ""), app)
     if event_name == "Stop":
         decision = loop.stop(event)
         return {"decision": "block", "reason": decision.reason} if decision.action != "pass" else {}
