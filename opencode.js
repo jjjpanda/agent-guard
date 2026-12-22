@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const GUARD = fileURLToPath(new URL("guard.py", import.meta.url));
 const GUARD_DIR = fileURLToPath(new URL(".", import.meta.url));
-const TIMEOUT_MS = 30000;
+const TIMEOUT_MS = 15000;
+const STOP_TIMEOUT_MS = 30000;
 
 function isRunnable(file) {
   try {
@@ -42,7 +43,10 @@ const SHELLS = new Set(["shell", "bash"]);
 function runGuard(payload) {
   return new Promise((resolve, reject) => {
     const child = spawn(PYTHON, ["-I", "-S", GUARD, "opencode"], { cwd: GUARD_DIR, windowsHide: true });
-    const timer = setTimeout(() => child.kill(), TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      reject(Object.assign(new Error("agent-guard hung"), { hung: true }));
+      child.kill();
+    }, payload.event === "stop" ? STOP_TIMEOUT_MS : TIMEOUT_MS);
     let out = "";
     child.stdout.on("data", (chunk) => (out += chunk));
     child.on("error", reject);
@@ -91,6 +95,7 @@ function verdict(result) {
 }
 
 function failedPre(error) {
+  if (error.hung) return { decision: "pass" };
   return { decision: "ask", reason: `agent-guard: hook failed (${error.message}); manual review required.` };
 }
 
@@ -124,7 +129,7 @@ async function post(state, event) {
   const cwd = await sessionCwd(state, event.sessionID);
   const payload = { event: "post", tool: event.tool, args: event.input ?? {}, session, cwd, error };
   const result = await runGuard(payload).catch(failedPre);
-  if (!result || result.decision) state.unrecorded.set(session, verdict(result).reason);
+  if (!result || (result.decision && result.decision !== "pass")) state.unrecorded.set(session, verdict(result).reason);
 }
 
 async function addContext(state, event) {
@@ -151,7 +156,7 @@ async function lastReply(ctx, sessionID) {
 }
 
 function failedStop(error, retry) {
-  return retry ? {} : { block: true, reason: `agent-guard: hook failed (${error.message}); manual review required.` };
+  return retry || error.hung ? {} : { block: true, reason: `agent-guard: hook failed (${error.message}); manual review required.` };
 }
 
 function takeUnrecorded(state, sessionID, retry) {

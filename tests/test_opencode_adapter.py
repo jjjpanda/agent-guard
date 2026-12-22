@@ -339,6 +339,20 @@ await before({ tool: "shell", input: { command: "ls" } })
         self.assertEqual((copy.parent / "seen.txt").read_text(), "main")
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_lets_a_hung_guard_through(self):
+        source = PLUGIN.read_text(encoding="utf-8")
+        copy = self.write("fake/opencode.js", source.replace("_MS = 15000", "_MS = 300").replace("_MS = 30000", "_MS = 300"))
+        self.write("fake/guard.py", "import time\ntime.sleep(20)\n")
+        with mock.patch(f"{__name__}.PLUGIN", copy):
+            out = self._run_plugin_node(SETUP + """
+console.log(await before({ tool: "shell", input: { command: "rm x" } }), effect("shell"))
+await after({ tool: "write", input: { filePath: "a.py" } })
+await idle()
+console.log("stopped")
+""")
+        self.assertEqual(out, ["passed none", "stopped"])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_code_mode_throws_on_ask(self):
         self.write("CLAUDE.md", "rules\n")
         out = self._run_plugin_node(SETUP + """
