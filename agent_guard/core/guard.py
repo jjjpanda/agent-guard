@@ -1,7 +1,7 @@
 import os
 import re
 
-from . import allow, db, risk, seed, shell, syntax
+from . import allow, db, push, risk, seed, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings
 from .event import Decision, Event, strongest
 from .rules import private, protected
@@ -98,7 +98,8 @@ def decide(event: Event) -> Decision:
 
 def judge(event: Event) -> Decision:
     if event.tool == "bash":
-        return permit(screen(event), event)
+        found, rest = push.check(event), permit(screen(event), event)
+        return rest if found.action == "pass" else strongest([found, rest])
     if event.tool == "unparsed":
         return Decision("deny", f"agent-guard: could not read this {event.name or 'patch'} call. Name each file on its own line, "
                                 "such as `*** Update File: <path>`.", fix=True)

@@ -22,7 +22,7 @@ RISKY = [
     "git switch * -f* *", "git switch * --force *", "git switch * --discard-changes *",
     "git stash drop *", "git stash clear *", "git branch * -D *", "git branch * --delete *",
     "git branch * -f *", "git branch * --force *", "git branch * -M *", "git worktree remove *",
-    "git push *", "gh pr create *", "gh pr merge *", "gh pr close *", "gh pr comment *", "gh pr edit *",
+    "git push *", "git subtree push *", "gh pr create *", "gh pr merge *", "gh pr close *", "gh pr comment *", "gh pr edit *",
     "gh pr review *", "gh issue create *", "gh issue close *", "gh issue comment *", "gh issue edit *",
     "gh release create *", "gh release delete* *", "gh release edit *", "gh release upload *",
     "gh repo create *", "gh repo edit *", "gh repo delete *",
