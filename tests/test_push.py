@@ -254,6 +254,13 @@ class PushCheckTest(PushCase):
         self.git("checkout", "-q", "main")
         self.assertIn("Check out topic first.", self.push("git push origin topic").reason)
 
+    def test_no_branch_checked_out(self):
+        self.check()
+        self.git("checkout", "-q", "--detach")
+        for command in ("git push", "git push origin HEAD"):
+            self.assertIn("no branch is checked out here", self.push(command).reason)
+        self.assertEqual(self.kind("git push origin main"), "ask")
+
     def test_failed_checks_and_a_base_off_the_remote_are_refused(self):
         self.check()
         db.save_check(repo_key(self.repo), "origin", self.head(), self.head(), "pass")
