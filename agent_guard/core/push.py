@@ -70,28 +70,39 @@ def check(event: Event) -> Decision:
     return one_push(configs[0]["root"], places[0][1], event.app)
 
 
+def deletes(names: list[str]) -> bool:
+    return bool({"-d", "--delete"} & set(names)) or (len(names) > 1 and all(name.startswith(":") for name in names[1:]))
+
+
+def unclear(root: Path, names: list[str], remote: str, branch: str, current: str) -> str:
+    known = (git(root, "remote") or "").split()
+    if remote not in known and (NAME.fullmatch(remote) or "://" in remote or "@" in remote):
+        return f"{remote} is not a named remote here. Add it with `git remote add <name> <address>`, then push to that name."
+    example = ONE.format(remote=remote if remote in known else "origin", branch=current or "<branch>")
+    if len(names) > 2 or not all(map(NAME.fullmatch, names)):
+        return f"this push doesn't send one clear branch. {example}"
+    if not branch or sends_more(root, remote, len(names) == 2):
+        return f"Git's settings don't make clear which branch this sends. {example}"
+    return "" if commit_of(root, branch) else f"{branch} is not a branch here. {example}"
+
+
+def commit_of(root: Path, branch: str) -> str:
+    return (git(root, "rev-parse", "--verify", "-q", f"{branch}^{{commit}}") or "").strip()
+
+
 def one_push(root: Path, args: list[str], app: str) -> Decision:
     if {"-n", "--dry-run"} & set(args):
         return Decision()
+    force = any(map(FORCE.fullmatch, args))
     names = [arg for arg in args if arg not in QUIET and not FORCE.fullmatch(arg)]
-    if {"-d", "--delete"} & set(names) or (len(names) > 1 and all(name.startswith(":") for name in names[1:])):
+    if deletes(names):
         return ask("this push only deletes on the remote.")
     current = (git(root, "branch", "--show-current") or "").strip()
     remote = names[0] if names else default_remote(root, current)
-    known = (git(root, "remote") or "").split()
-    if NAME.fullmatch(remote) and remote not in known or "://" in remote or "@" in remote:
-        return fix(f"{remote} is not a named remote here. Add it with `git remote add <name> <address>`, then push to that name.")
     branch = names[1] if len(names) == 2 else current
-    example = ONE.format(remote=remote if remote in known else "origin", branch=current or "<branch>")
-    if len(names) > 2 or not all(map(NAME.fullmatch, names)):
-        return fix(f"this push doesn't send one clear branch. {example}")
-    if not branch or sends_more(root, remote, len(names) == 2):
-        return fix(f"Git's settings don't make clear which branch this sends. {example}")
-    commit = (git(root, "rev-parse", "--verify", "-q", f"{branch}^{{commit}}") or "").strip()
-    if not commit:
-        return fix(f"{branch} is not a branch here. {example}")
-    force = any(FORCE.fullmatch(arg) for arg in args)
-    return verdict(root, remote, current if branch == "HEAD" and current else branch, commit, force, app)
+    if reason := unclear(root, names, remote, branch, current):
+        return fix(reason)
+    return verdict(root, remote, current if branch == "HEAD" and current else branch, commit_of(root, branch), force, app)
 
 
 def on_remote(root: Path, commit: str, remote: str) -> bool:

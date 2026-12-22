@@ -41,6 +41,13 @@ def plugin(name: str, is_local: bool, root: Path, cfg: dict) -> tuple[list[str],
         return [f"unknown plugin: {name}"], []
 
 
+def safe_plugin(name: str, is_local: bool, root: Path, cfg: dict) -> tuple[list[str], list[str]]:
+    try:
+        return plugin(name, is_local, root, cfg)
+    except Exception as error:
+        return [f"plugin {name} crashed: {type(error).__name__}: {error}"], []
+
+
 def secrets(root: Path, cfg: dict, remote: str) -> list[str]:
     if not enabled(cfg, "leak"):
         return []
@@ -111,10 +118,7 @@ def check(root: Path, cfg: dict, mode: str, plan: verification.Plan, remote: str
         found, warned = tools.run_tools(root, [r for r, lines in changed.items() if lines is None or lines], plan.tools)
         errors, warnings = errors + found, warnings + warned
     for name, is_local in plan.plugins:
-        try:
-            found, warned = plugin(name, is_local, root, cfg)
-        except Exception as error:
-            found, warned = [f"plugin {name} crashed: {type(error).__name__}: {error}"], []
+        found, warned = safe_plugin(name, is_local, root, cfg)
         errors, warnings = errors + found, warnings + warned
     if plan.tests and not errors:
         found, warned = tools.run_tests(root, cfg, plan.tests)
