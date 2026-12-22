@@ -3,7 +3,7 @@ import sys
 from dataclasses import replace
 
 from ..core import brevity, db, guard, loop, patch
-from ..core.event import Decision, Event, explained
+from ..core.event import USER, Decision, Event, explained
 from ..gate.install import sync_global
 from . import working_directory
 
@@ -74,7 +74,7 @@ def failed(payload, error: Exception) -> dict:
     fields = payload if isinstance(payload, dict) else {}
     if fields.get("event") == "stop":
         return {} if fields.get("retry") else {"block": True, "reason": reason}
-    return {"decision": "ask", "reason": f"agent-guard: this needs the user. The hook failed ({type(error).__name__}: {error})."}
+    return {"decision": "ask", "reason": f"{USER} The hook failed ({type(error).__name__}: {error})."}
 
 
 def main() -> int:

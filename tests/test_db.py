@@ -65,7 +65,10 @@ class FreezeTest(RepoCase):
     def test_action_holds_no_secrets(self):
         cases = {"git push": "git (has push)", "TOKEN=abc curl x": "shell", "curl -H 'k: abc' x": "curl",
                  "cd x && git push": "cd (has push)", "": "shell",
-                 "ghp_EXAMPLE1234567890": "shell", "Set-Content a x": "Set-Content"}
+                 "ghp_EXAMPLE1234567890": "shell", "Set-Content a x": "Set-Content",
+                 "python3 script.py": "python3", "pip3 install foo": "pip3", "base64 file": "base64",
+                 "Get-ChildItem": "Get-ChildItem", "abcdefghijklmnop": "shell",
+                 "sk-abcdefghijklmnopq": "shell", "AIzaSyAbCdEfGhIjKlMn": "shell", "a1b2c3d4e5f6": "shell"}
         self.assertEqual({k: db.action(Event("bash", command=k)) for k in cases}, cases)
         self.assertEqual(db.action(Event("edit", name="Edit", path="secret.py")), "Edit")
 

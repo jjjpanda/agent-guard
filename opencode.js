@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const GUARD = fileURLToPath(new URL("guard.py", import.meta.url));
 const GUARD_DIR = fileURLToPath(new URL(".", import.meta.url));
+const USER = "agent-guard: this needs the user. Don't work around it. Ask, and go on with other work.";
 const TIMEOUT_MS = 15000;
 const STOP_TIMEOUT_MS = 30000;
 
@@ -96,7 +97,7 @@ function verdict(result) {
 
 function failedPre(error) {
   if (error.hung) return { decision: "pass" };
-  return { decision: "ask", reason: `agent-guard: this needs the user. The hook failed (${error.message}).` };
+  return { decision: "ask", reason: `${USER} The hook failed (${error.message}).` };
 }
 
 async function pre(state, event) {
