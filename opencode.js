@@ -96,7 +96,7 @@ function verdict(result) {
 
 function failedPre(error) {
   if (error.hung) return { decision: "pass" };
-  return { decision: "ask", reason: `agent-guard: hook failed (${error.message}); manual review required.` };
+  return { decision: "ask", reason: `agent-guard: this needs the user. The hook failed (${error.message}).` };
 }
 
 async function pre(state, event) {

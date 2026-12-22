@@ -243,6 +243,14 @@ class GuardTest(RepoCase):
         cwd = str(self.repo)
         for command in ("cd data && cat sealed/x.csv", "Set-Location data; cat sealed/x.csv", "cd data\ncat sealed/x.csv"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
+        (self.repo / "src/[id]").mkdir(parents=True)
+        self.assertEqual(decide(Event("bash", command='Set-Location "src/[id]"; Get-Content data/sealed/x.csv', cwd=cwd)).action, "deny")
+
+    def test_powershell_switches_are_not_paths(self):
+        self.write(".agents/guard.toml", 'protected = ["*"]\n')
+        for command in ("Copy-Item {0}/a {0}/b -Force", "Move-Item {0}/a {0}/b -Force", "cp {0}/a {0}/b -Recurse -Force"):
+            command = command.format(self.repo.parent.as_posix())
+            self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "pass", command)
 
     def test_safe_commands_are_not_called_protected(self):
         out = self.repo.as_posix()
