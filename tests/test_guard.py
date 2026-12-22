@@ -536,6 +536,15 @@ class GuardTest(RepoCase):
         other = decide(Event("write", path=str(self.state / "x.json"), cwd=str(self.repo)))
         self.assertNotEqual(other.action, "pass")
 
+    def test_store_is_protected_except_notes(self):
+        store = self.repo.parent / ".agents" / "state"
+        cases = {"agent-guard.db": "force_ask", "notes/cause.md": "pass"}
+        for rel, action in cases.items():
+            path = store / rel
+            self.assertEqual(decide(Event("write", path=str(path), cwd=str(self.repo))).action, action, rel)
+            command = f"echo x > {path.as_posix()}"
+            self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, action, rel)
+
     def test_state_dir_falls_back_per_user(self):
         with mock.patch.dict(os.environ, {"TMPDIR": "", "TEMP": "", "TMP": ""}):
             self.assertEqual(state_dir().name, f"agent-guard-{getpass.getuser()}")

@@ -79,8 +79,9 @@ On Windows, use a full Python path in hook commands, since `cmd` runs a `python.
 
 - **Claude Code:** merge [hooks.sample.json](hooks.sample.json) into `~/.claude/settings.json`.
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
+  - If its sandbox is on, add `write_file(<full path of ~/.agents/state>)` to the allowed permissions.
 - **Codex:** merge [hooks.codex.sample.json](hooks.codex.sample.json) into `~/.codex/hooks.json`. Asks become denies. Allowed calls keep Codex's native approval behavior.
-  - Let the sandbox write the state folder: `'~/AppData/Local/Temp/agent-guard' = "write"` in the permission profile's `filesystem` table (Windows).
+  - Let the sandbox write both state folders: `'~/AppData/Local/Temp/agent-guard' = "write"` (Windows) and `'~/.agents/state' = "write"` in the permission profile's `filesystem` table.
 - **opencode (v2):** add a plugin in `~/.config/opencode/plugins/` that wraps [opencode.js](opencode.js):
   ```js
   import { Plugin } from "@opencode/plugin";
@@ -144,6 +145,16 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 - Setting `ask` or `private` in `~/.agents/guard.toml` replaces that default list. A repository can only add to it.
 - A command is approved only if every part is allowed and it has no unquoted wildcard. The harness judges the rest. Denials take precedence over confirmation requests.
 - `[syntax]` sets `yes`, `pass`, `ask` or `no` per kind of shell syntax. `pass` never prompts, and never auto-approves an allowed command.
+
+## When the guard freezes
+
+A frozen guard can't block, so the app runs the command or asks by its own rules.
+The guard logs each shell command and edit in `~/.agents/state/agent-guard.db` before it judges it, and clears it after.
+A call still there after 60 seconds counts as frozen. The agent is told with each new message until it saves a report.
+
+- `python -I -S guard.py freezes` lists frozen calls and their reports.
+- `python -I -S guard.py report <id> <file>` saves a report.
+- Only the first word of a command is saved. Agents can't edit that folder, except `notes/`.
 
 ## Local risk check
 

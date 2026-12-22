@@ -2,7 +2,7 @@ import fnmatch
 import os
 from pathlib import Path
 
-from .config import GUARD_ROOT, draft, enabled, home, matches, same, state_dir, under
+from .config import GUARD_ROOT, draft, enabled, home, matches, notes_dir, same, state_dir, store_dir, under
 from .event import Decision
 
 RULE_FILES = {"agents.md", "claude.md", "gemini.md", "opencode.json", "opencode.jsonc"}
@@ -56,6 +56,7 @@ def guard_file(path: str, cfg: dict) -> bool:
         or any(same(path, p) for p in cfg["plugins"] if p.endswith(".py"))
         or under(path, GUARD_ROOT)
         or (under(path, state_dir()) and not same(path, draft()))
+        or (under(path, store_dir()) and not under(path, notes_dir()))
     )
 
 

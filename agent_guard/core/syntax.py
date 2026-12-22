@@ -31,7 +31,7 @@ PYTHON_FLAGS = {"-I", "-S", "-B", "-E", "-s"}
 REASONS = {
     "plain": "This command is allow-listed",
     "unlisted": "This command is missing from the allow list",
-    "gate": "This command runs the verification gate",
+    "gate": "This is one of the guard's own commands",
     "install": "This command installs Git hooks",
     "strata": "This command runs Strata",
     "fileout": "This command redirects output to a file",
@@ -73,13 +73,13 @@ def kinds(command: str) -> list[str]:
     return sorted(found)
 
 
-def gate_args(args: list[str], cwd: str) -> list[str] | None:
+def guard_args(args: list[str], cwd: str) -> list[str] | None:
     i = 0
     while i < len(args) and args[i] in PYTHON_FLAGS:
         i += 1
-    if i + 1 >= len(args) or not same(resolve(args[i], cwd), ENTRY) or args[i + 1] != "gate":
+    if i + 1 >= len(args) or not same(resolve(args[i], cwd), ENTRY):
         return None
-    return args[i + 2:]
+    return args[i + 1:]
 
 
 def valid_gate_value(flag: str, value: str, session_id: str) -> bool:
@@ -124,9 +124,11 @@ def own(words: list[str], cwd: str, session_id: str = "") -> str:
         return ""
     if same(allow.program(words[0], cwd) + (".exe" if STRATA.suffix else ""), STRATA):
         return "strata" if words[1:2] in (["check"], ["score"]) and "--ask" not in words else ""
-    if interpreter(words[0], cwd) and (rest := gate_args(words[1:], cwd)) is not None:
-        kind = gate_kind(rest, session_id)
-        return "gate_exec" if kind == "gate" and gate_repo_exec(rest, cwd) else kind
+    if interpreter(words[0], cwd) and (rest := guard_args(words[1:], cwd)):
+        if rest[0] != "gate":
+            return "gate" if rest == ["freezes"] or (rest[0] == "report" and len(rest) == 3) else ""
+        kind = gate_kind(rest[1:], session_id)
+        return "gate_exec" if kind == "gate" and gate_repo_exec(rest[1:], cwd) else kind
     return ""
 
 

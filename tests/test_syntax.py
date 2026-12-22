@@ -3,7 +3,7 @@ import io
 import sys
 
 from agent_guard import gate
-from agent_guard.core import loop, prose, syntax
+from agent_guard.core import allow, loop, prose, syntax
 from agent_guard.core.config import DEFAULTS, ENTRY, STRATA, load, trusted_repo
 from agent_guard.core.event import Event
 from agent_guard.core.guard import decide
@@ -177,6 +177,15 @@ class SyntaxTest(RepoCase):
                                              '[syntax]\nchain = "yes"\nbg = "no"\nunlisted = "yes"\npipe = "maybe"\n')
         cases = {"git status && git log": "allow", "git status &": "deny", "make": "pass", "git status | git log": "ask"}
         self.assertEqual({c: self.action(c) for c in cases}, cases)
+
+    def test_freeze_commands_run_without_a_prompt(self):
+        self.write("../.agents/guard.toml", 'firewall = ["sealed"]\n')
+        guard = allow.guard_command
+        cases = {guard("freezes"): "allow", guard("report", 3, "~/.agents/state/notes/a.md"): "allow",
+                 guard("freezes", "x"): "pass", guard("report", 3): "pass", guard("other"): "pass",
+                 guard("report", 3, "~/sealed/a.md"): "deny", guard("report", 3, "~/.ssh/id"): "ask",
+                 guard("freezes") + " && rm x": "ask"}
+        self.assertEqual({command: self.action(command) for command in cases}, cases)
 
     def test_own_commands(self):
         self.write("../.agents/guard.toml", '[syntax]\nrunner = "ask"\n')
