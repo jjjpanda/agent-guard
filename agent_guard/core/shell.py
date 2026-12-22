@@ -36,6 +36,7 @@ ANY_REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:(?<!\S)\d+)?"
                           rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(?:\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)|{INPUT_REDIRECT})")
 PS_ARROW = re.compile(r"(?<!\S)([\w.:\\/]*[-=])>(?![>&|])")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
+NO_ATTACHED = {"rm", "rmdir", "del", "erase"}
 GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
 GIT_VALUE_OPTS = {"-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
 PS_PATH_FLAGS = {"-path", "-filepath", "-literalpath", "-lp", "-pspath"}
@@ -195,14 +196,14 @@ def operands(args: list[str]) -> list[str]:
     return [a for a in args if not a.startswith("-")]
 
 
-def candidates(args: list[str]) -> list[str]:
+def candidates(args: list[str], attached: bool = True) -> list[str]:
     found = []
     for arg in args:
         if not arg.startswith("-"):
             found.append(arg)
         elif "=" in arg:
             found.append(arg.split("=", 1)[1])
-        elif not arg.startswith("--"):
+        elif attached and not arg.startswith("--"):
             found += [arg[k:] for k in range(2, len(arg))]
     return found
 
@@ -332,7 +333,7 @@ def ps_writer_targets(name: str, args: list[str], cwd: str) -> list[str]:
 
 def git_write_targets(args: list[str], cwd: str, after: bool) -> list[str]:
     sub, rest, base = git_invocation(args, cwd)
-    if sub not in GIT_MUTATORS or "--check" in rest:
+    if sub not in GIT_MUTATORS or "--check" in rest or (sub == "reset" and "--soft" in rest):
         return []
     return [base] if after else [resolve(t, base) for t in candidates(rest)] or [base]
 
@@ -340,13 +341,13 @@ def git_write_targets(args: list[str], cwd: str, after: bool) -> list[str]:
 def ps_or_writer_targets(name: str, args: list[str], stage: str, cwd: str, after: bool) -> list[str]:
     if name in PS_WRITERS:
         found = ps_writer_targets(name, args, cwd)
-        return found if after else found + candidates(args)
+        return found if after else found + candidates(args, False)
     if call := DOTNET_WRITER.search(stage):
         return operands(tokens(stage[call.end():]))[:1] if after else candidates(args)
     if after and name == "patch":
         return [".", *operands(args)]
     if name in WRITERS:
-        return ps_positional(args, POSIX_VALUE_FLAGS.get(name, set())) if after else candidates(args)
+        return ps_positional(args, POSIX_VALUE_FLAGS.get(name, set())) if after else candidates(args, name not in NO_ATTACHED)
     return git_write_targets(args, cwd, after) if name == "git" else []
 
 

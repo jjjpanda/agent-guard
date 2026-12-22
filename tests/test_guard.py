@@ -262,6 +262,24 @@ class GuardTest(RepoCase):
         for command in ("cd data && cat sealed/x.csv", "Set-Location data; cat sealed/x.csv", "cd data\ncat sealed/x.csv"):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, "deny", command)
 
+    def test_safe_commands_are_not_called_protected(self):
+        out = self.repo.as_posix()
+        for command in (f"Remove-Item -LiteralPath {out}/zz.txt -Confirm:$false", f"rm -rf {out}/zz",
+                        f"cd {out} && sed -i s/a/b/ build.py", f"cd {out} && for f in a b; do cp $f x/$f; done",
+                        f"cd {out} && cat > t.py", "git reset --soft f8b552f"):
+            with self.subTest(command):
+                decision = decide(Event("bash", command=command, cwd=str(GUARD_ROOT)))
+                self.assertNotIn("protected", decision.reason)
+
+    def test_folder_change_that_may_not_last_keeps_protection(self):
+        out = self.repo.as_posix()
+        for command in ("rm guard.py", f"(cd {out} && ls) && rm guard.py",
+                        f"pushd {out}; popd; sed -i s/a/b/ guard.py",
+                        f"true || cd {out}; sed -i s/a/b/ guard.py", "cd missing; sed -i s/a/b/ guard.py"):
+            with self.subTest(command):
+                decision = decide(Event("bash", command=command, cwd=str(GUARD_ROOT)))
+                self.assertEqual(decision.action, "force_ask")
+
     def test_shell_command_position(self):
         cwd = str(self.repo)
         for command in ("sed --in-place s/a/b/ a.c", "echo x >| a.py", "FOO=1 cp x.txt a.py",
