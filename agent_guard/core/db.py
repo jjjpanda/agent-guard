@@ -8,14 +8,22 @@ from .allow import guard_command
 from .config import notes_dir, resolve, store_dir
 from .event import Event
 
-TABLES = """CREATE TABLE IF NOT EXISTS guard_calls (
+TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   id         INTEGER PRIMARY KEY,
   app        TEXT NOT NULL,
   session    TEXT NOT NULL,
   action     TEXT NOT NULL,
   started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   report     TEXT
-)"""
+)""", """CREATE TABLE IF NOT EXISTS checks (
+  repo       TEXT NOT NULL,
+  remote     TEXT NOT NULL,
+  commit_sha TEXT NOT NULL,
+  base_sha   TEXT NOT NULL,
+  result     TEXT NOT NULL CHECK (result IN ('pass', 'fail', 'no_tests')),
+  ran_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (repo, remote, commit_sha)
+)""")
 CHANGES = {"bash", "edit", "write", "unparsed"}
 FROZEN = "started_at < datetime('now', '-60 seconds')"
 FIRST_WORD = re.compile(r"\s*([\w.-]+)(?=\s|$)")
@@ -28,7 +36,8 @@ NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}
 def opened():
     store_dir().mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
-        con.execute(TABLES)
+        for table in TABLES:
+            con.execute(table)
         yield con
 
 
@@ -62,6 +71,19 @@ def freeze_note(app: str, session: str) -> str:
     notes = notes_dir().as_posix()
     return "\n".join(NOTE.format(action=name, at=at, id=number, notes=notes, command=guard_command("report", number, "<file>"))
                      for number, name, at in rows)
+
+
+def save_check(repo: str, remote: str, commit: str, base: str, result: str) -> None:
+    with opened() as con:
+        con.execute("INSERT OR REPLACE INTO checks (repo, remote, commit_sha, base_sha, result) VALUES (?, ?, ?, ?, ?)",
+                    (repo, remote, commit, base, result))
+
+
+def saved_check(repo: str, remote: str, commit: str) -> tuple[str, str]:
+    with opened() as con:
+        row = con.execute("SELECT result, base_sha FROM checks WHERE repo = ? AND remote = ? AND commit_sha = ?",
+                          (repo, remote, commit)).fetchone()
+    return row or ("", "")
 
 
 def freezes() -> int:

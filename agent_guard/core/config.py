@@ -194,6 +194,10 @@ def main_checkout(root: Path) -> Path | None:
     return common.parent if linked else None
 
 
+def repo_key(root: Path) -> str:
+    return Path(os.path.realpath(main_checkout(root) or root)).as_posix()
+
+
 def trusted_repo(cfg: dict) -> bool:
     root, entries = cfg["root"], cfg["trusted_repos"]
     if root is None or not isinstance(entries, list):

@@ -103,19 +103,16 @@ def bounded(command: str, root: Path, budget: float, env: dict[str, str] | None 
 
 def run_tests(root: Path, cfg: dict, tests: tuple[list[str], list[str]],
               edit_seconds: float | None = None) -> tuple[list[str], list[str]]:
-    commands, warnings = tests
-    if not commands:
-        return [], warnings + ["no test command found; tests skipped"]
-    errors, budget = [], max(edit_seconds or 0, cfg["test_timeout"])
+    commands, errors = tests[0], list(tests[1])
+    if not commands and not errors:
+        return [], ["no test command found; tests skipped"]
+    budget = max(edit_seconds or 0, cfg["test_timeout"])
     env = test_env(root)
     path = next((v for k, v in env.items() if k.upper() == "PATH"), None)
     for command in commands:
         resolved = runnable(root, command, path)
-        if resolved is None and cfg["test_command"]:
-            errors.append(f"{command}: test_command from .agents/guard.toml cannot run; runner not found")
-            continue
         if resolved is None:
-            warnings.append(f"{command}: runner not installed; skipped")
+            errors.append(f"{command}: cannot run; its runner was not found")
             continue
         print(f"agent-guard: running {resolved}", flush=True)
         started = time.time()
@@ -126,4 +123,4 @@ def run_tests(root: Path, cfg: dict, tests: tuple[list[str], list[str]],
         print(f"agent-guard: {command} took {time.time() - started:.1f}s of a {budget:.0f}s budget", flush=True)
         if code != 0:
             errors.append(f"{command} failed with exit code {code}")
-    return errors, warnings
+    return errors, []

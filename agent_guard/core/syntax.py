@@ -26,7 +26,7 @@ PATTERNS = {
 SUDO = {"sudo", "doas", "su", "runuser", "pkexec", "gsudo"}
 KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac", "!", "{", "}"}
 GATE_FLAGS = {"--changed", "--staged", "--run-tests", "--check-hooks", "--trusted-only"}
-GATE_VALUES = {"--repo", "--dirty"}
+GATE_VALUES = {"--repo", "--dirty", "--push"}
 PYTHON_FLAGS = {"-I", "-S", "-B", "-E", "-s"}
 REASONS = {
     "plain": "This command is allow-listed",
@@ -110,7 +110,7 @@ def gate_repo_exec(rest: list[str], cwd: str) -> bool:
         roots = [toplevel(resolve(rest[i + 1], cwd))]
     else:
         roots = [toplevel(resolve(".", cwd))]
-    return any(r is None or verification.plan(load(r), "--run-tests" in rest) is None for r in roots)
+    return any(r is None or verification.plan(load(r), bool({"--run-tests", "--push"} & set(rest))) is None for r in roots)
 
 
 def interpreter(token: str, cwd: str) -> bool:
