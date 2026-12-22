@@ -267,8 +267,24 @@ class GuardTest(RepoCase):
         for command in ("sed --in-place s/a/b/ a.c", "echo x >| a.py", "FOO=1 cp x.txt a.py",
                         'grep "copy" CLAUDE.md', 'rg "move" app.py'):
             self.assertEqual(screen(Event("bash", command=command, cwd=cwd)).action, "pass", command)
-        self.assertEqual(screen(Event("bash", command="cp CLAUDE.md out.txt", cwd=cwd)).action, "force_ask")
         self.assertEqual(decide(Event("bash", command="cp x.txt CLAUDE.md", cwd=cwd)).action, "force_ask")
+
+    def test_copy_from_protected(self):
+        cwd = str(self.repo)
+        self.write("CLAUDE.md", "x\n")
+        self.write("a.txt", "x\n")
+        for command in ("cp CLAUDE.md out.txt", "cp -f CLAUDE.md out.txt", "Copy-Item -Path CLAUDE.md -Destination out.txt"):
+            self.assertEqual(screen(Event("bash", command=command, cwd=cwd)).action, "pass", command)
+        for command in ("mv CLAUDE.md out.txt", "cp a.txt CLAUDE.md # note", "{ cp a.txt CLAUDE.md }",
+                        "cp CLAUDE.md .claude/settings.json", "Copy-Item -Destination CLAUDE.md -Path a.txt"):
+            self.assertEqual(screen(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
+        self.write(".agents/guard.toml", 'firewall = ["a.txt"]\n')
+        self.assertEqual(screen(Event("bash", command="cp a.txt out.txt", cwd=cwd)).action, "deny")
+
+    def test_link_in_text_is_not_a_share(self):
+        with mock.patch.object(shell.os, "name", "nt"):
+            self.assertEqual(shell.operand_names("Fix per https://example.com/a")[1], "")
+            self.assertEqual(shell.operand_names("HEAD:.env")[1], ".env")
 
     def test_allow_and_deny_rules(self):
         self.write("../.agents/guard.toml", 'allow = ["git status *", "echo *", "git branch -d *"]\n')

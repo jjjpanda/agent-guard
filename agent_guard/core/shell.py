@@ -19,7 +19,8 @@ from .rules import private, protected
 
 MOVES = {"mv", "move", "move-item", "mi"}
 TARGET_DIRECTORY = {"cp", "mv", "install", "ln"}
-TRANSFERS = MOVES | {"cp", "copy", "copy-item", "cpi", "install", "rsync", "ln"}
+COPIES = {"cp", "copy", "copy-item", "cpi"}
+TRANSFERS = MOVES | COPIES | {"install", "rsync", "ln"}
 WRITERS = TRANSFERS | {"set-content", "add-content", "out-file", "tee-object", "tee", "sc", "ac", "new-item",
                        "rename-item", "remove-item", "rm", "rmdir", "del", "erase", "ren", "touch", "ni",
                        "rni", "ri", "truncate", "patch"}
@@ -76,6 +77,8 @@ def operand_names(token: str) -> tuple[list[str], str]:
         return [], ""
     drive = 2 if DRIVE_PATH.match(token) else 0
     head, _, tail = token[drive:].partition(":")
+    if os.name == "nt" and tail.startswith("//"):
+        tail = ""
     return list(dict.fromkeys([token, token[:drive] + head if head else token])), tail
 
 
@@ -347,12 +350,20 @@ def ps_or_writer_targets(name: str, args: list[str], stage: str, cwd: str, after
     return git_write_targets(args, cwd, after) if name == "git" else []
 
 
+def copy_targets(name: str, args: list[str], cwd: str) -> list[str]:
+    sources, dest, _ = destinations(name, args)
+    only_read = {s for s in sources if len(sources) == 1 and s != dest and os.path.isfile(resolve(s, cwd))}
+    return [a for a in candidates(args) if a not in only_read]
+
+
 def write_targets(stage: str, cwd: str, after: bool) -> list[str]:
     name, args = command(stage)
     if name == "dd":
         return dd_targets(stage)
     if after and name in TRANSFERS:
         return transfer_edits(name, args, cwd)
+    if name in COPIES:
+        return copy_targets(name, args, cwd)
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
         return in_place_files(name, named([w for w in lex_words(stage) or tokens(stage) if w])[1])
     return ps_or_writer_targets(name, args, stage, cwd, after)
