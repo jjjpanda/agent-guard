@@ -1,5 +1,5 @@
 from ..core import guard, loop, patch
-from ..core.event import Decision, Event, strongest
+from ..core.event import Decision, Event
 from . import claude
 
 CANNOT_ASK = "agent-guard: Codex cannot ask, so this is denied; ask the user to run it, or to change the rule in ~/.agents/guard.toml."
@@ -13,8 +13,7 @@ def events(payload: dict) -> list[Event]:
 
 
 def pre(payload: dict) -> dict:
-    found = [guard.decide(e) for e in events(payload)]
-    decision = found[0] if len(found) == 1 else strongest(found)
+    decision = guard.decide(*events(payload))
     if decision.action == "allow":
         return claude.pre_output(Decision(warnings=decision.warnings))
     if decision.action in ("ask", "force_ask"):

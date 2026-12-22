@@ -203,7 +203,7 @@ def candidates(args: list[str], attached: bool = True) -> list[str]:
             found.append(arg)
         elif "=" in arg:
             found.append(arg.split("=", 1)[1])
-        elif attached and not arg.startswith("--"):
+        elif attached and arg[1:2].islower():
             found += [arg[k:] for k in range(2, len(arg))]
     return found
 

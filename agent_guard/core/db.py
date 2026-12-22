@@ -18,7 +18,7 @@ TABLES = """CREATE TABLE IF NOT EXISTS guard_calls (
 )"""
 CHANGES = {"bash", "edit", "write", "unparsed"}
 FROZEN = "started_at < datetime('now', '-60 seconds')"
-FIRST_WORD = re.compile(r"\s*([\w.-]+)(?=\s|$)")
+FIRST_WORD = re.compile(r"\s*([A-Za-z.-]{1,20})(?=\s|$)")
 NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}). That command may have run unchecked. '
         "This must be fixed. Finish the user's task first. Then check what the command did and find the cause. "
         "Write the cause and a suggested fix to a file in {notes}, run `{command}`, and ask the user to approve the fix.")

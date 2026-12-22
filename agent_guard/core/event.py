@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-RANK = {"pass": 0, "ask": 1, "force_ask": 2, "deny": 3}
+RANK = {"pass": 0, "allow": 0, "ask": 1, "force_ask": 2, "deny": 3}
 FIX = "agent-guard: fix this yourself, don't ask the user."
 USER = "agent-guard: this needs the user. Don't work around it. Ask, and go on with other work."
 
