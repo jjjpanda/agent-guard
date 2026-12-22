@@ -434,6 +434,7 @@ class GateTest(RepoCase):
         code, out = self.gate("--changed")
         self.assertEqual(code, 0, out)
         self.assertEqual([line for line in out.splitlines() if "cut it" in line], ["[WARN] docs/a.md:15: cut it"])
+        self.assertNotIn("docs/a.md:", self.gate()[1])
         self.write(".agents/guard.toml", "")
         self.assertNotIn("cut it", self.gate("--changed")[1])
 

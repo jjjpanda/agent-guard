@@ -13,6 +13,7 @@ MAX_CHARS = 12000
 SHELL_CODE = re.compile(r"-[A-Za-z]*c|-(?i:command)")
 RUNNER_CODE = re.compile(r"-[A-Za-z]*[cem]|-p|--eval|--print")
 PACKAGE_RUNNERS = {"npx", "bunx"}
+SCRIPT_EXTS = {".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd", ".py", ".js", ".rb", ".pl"}
 SCHEMA = {
     "type": "object",
     "properties": {"reason": {"type": "string", "maxLength": 160}, "risky": {"type": "boolean"}},
@@ -36,7 +37,8 @@ def script_file(words: list[str], cwd: str) -> Path | None:
         inline = RUNNER_CODE
     else:
         path = Path(resolve(words[0], cwd))
-        return path if "/" in words[0].replace("\\", "/") and path.is_file() else None
+        direct = "/" in words[0].replace("\\", "/") and path.is_file()
+        return path if direct and (path.suffix.lower() in SCRIPT_EXTS or source(path).startswith("#!")) else None
     for word in words[1:]:
         if inline.fullmatch(word):
             return None

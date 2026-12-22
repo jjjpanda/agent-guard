@@ -65,6 +65,15 @@ class RiskTest(RepoCase):
             self.judge(command)
         self.assertEqual(len(self.server.seen), 5, self.server.seen[5:])
 
+    def test_data_paths_are_not_sent(self):
+        self.write("data/p.csv", "PRIVATE\n")
+        self.write("tool", "#!/bin/sh\nWIPE\n")
+        for command, expected in (("bash safe.py data/p.csv", "pass"), ("timeout 60 python safe.py data/p.csv", "pass"),
+                                  ("time cat data/p.csv", "pass"), ("timeout 60 ./tool data/p.csv", "ask")):
+            self.assertEqual(self.judge(command).action, expected, command)
+        self.assertEqual(len(self.server.seen), 3)
+        self.assertNotIn("PRIVATE", "".join(self.server.seen))
+
     def test_bad_reply_warns_once_and_passes(self):
         self.server.reply = "not json"
         self.assertEqual([self.judge("python wipe.py").action for _ in range(2)], ["pass", "pass"])

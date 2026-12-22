@@ -88,7 +88,7 @@ def check(root: Path, cfg: dict, mode: str, plan: verification.Plan, edit_second
     except files.GitError as error:
         return [str(error)], []
     errors, warnings = file_checks(root, changed, cfg, mode == "staged")
-    warnings += docs(root, changed, cfg, mode == "staged")
+    warnings += docs(root, changed, cfg, mode == "staged") if mode != "all" else []
     errors += placement(root, changed, cfg) if mode == "staged" else []
     if plan.tools:
         found, warned = tools.run_tools(root, [r for r, lines in changed.items() if lines is None or lines], plan.tools)
