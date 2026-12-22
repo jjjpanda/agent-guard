@@ -7,9 +7,10 @@ from . import allow, db, shell
 from .config import for_path, repo_key, trusted_repo
 from .event import Decision, Event
 
-QUIET = {"-q", "--quiet", "-v", "--verbose", "--no-verify", "--verify", "-u", "--set-upstream", "--progress", "--no-progress",
-         "--porcelain", "--atomic", "--force-if-includes"}
-FORCE = re.compile(r"-f|--force|--force-with-lease(=.*)?")
+QUIET = {"--quiet", "--verbose", "--no-verify", "--verify", "--set-upstream", "--progress", "--no-progress",
+         "--porcelain", "--atomic", "--force-if-includes", "--no-tags"}
+SHORT_FLAGS = re.compile(r"-[qvuf]+")
+FORCE = re.compile(r"--force|--force-with-lease(=.*)?")
 NAME = re.compile(r"[^-+:*?\s][^:*?\s]*")
 ONE = "Push one branch by name, such as `git push {remote} {branch}`."
 
@@ -39,7 +40,7 @@ def pushes(command: str, cwd: str) -> tuple[list[tuple[list[str], str]], bool]:
 
 
 def setting(root: Path, key: str) -> str:
-    return (git(root, "config", "--get-all", key) or "").strip()
+    return (git(root, "config", "--get", key) or "").strip()
 
 
 def default_remote(root: Path, branch: str) -> str:
@@ -59,14 +60,15 @@ def check(event: Event) -> Decision:
     found, before = pushes(shell.without_heredocs(event.command), event.cwd)
     places = [shell.git_invocation(words[1:], here) for words, here in found]
     configs = [for_path(folder) for _, _, folder in places]
-    if not any(trusted_repo(cfg) for cfg in configs):
+    has_dir_flag = any(word.startswith(("--git-dir", "--work-tree")) for words, _ in found for word in words)
+    if not any(trusted_repo(cfg) for cfg in configs) and not (has_dir_flag and any(trusted_repo(for_path(here)) for _, here in found)):
         return Decision()
     if before:
         return fix("run the push by itself, after the other commands. The guard checks the commit that exists before the command runs.")
     if len(found) > 1:
         return fix("push one branch per command.")
-    if any(word.startswith("--git-dir") for word in found[0][0]):
-        return fix("name the repo with `git -C <folder> push`, not --git-dir.")
+    if any(word.startswith(("--git-dir", "--work-tree")) for word in found[0][0]):
+        return fix("name the repo with `git -C <folder> push`, not --git-dir or --work-tree.")
     return one_push(configs[0]["root"], places[0][1], event.app)
 
 
@@ -87,14 +89,37 @@ def unclear(root: Path, names: list[str], remote: str, branch: str, current: str
 
 
 def commit_of(root: Path, branch: str) -> str:
-    return (git(root, "rev-parse", "--verify", "-q", f"{branch}^{{commit}}") or "").strip()
+    ref = branch if branch == "HEAD" else f"refs/heads/{branch}"
+    return (git(root, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}") or "").strip()
+
+
+def split_args(args: list[str]) -> tuple[bool, list[str]]:
+    force, names, i = False, [], 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            names.extend(args[i + 1:])
+            break
+        if arg in ("-o", "--push-option") and i + 1 < len(args):
+            i += 2
+            continue
+        if arg.startswith("--push-option="):
+            i += 1
+            continue
+        if SHORT_FLAGS.fullmatch(arg):
+            force = force or "f" in arg
+        elif FORCE.fullmatch(arg):
+            force = True
+        elif arg not in QUIET:
+            names.append(arg)
+        i += 1
+    return force, names
 
 
 def one_push(root: Path, args: list[str], app: str) -> Decision:
     if {"-n", "--dry-run"} & set(args):
         return Decision()
-    force = any(map(FORCE.fullmatch, args))
-    names = [arg for arg in args if arg not in QUIET and not FORCE.fullmatch(arg)]
+    force, names = split_args(args)
     if deletes(names):
         return ask("this push only deletes on the remote.")
     current = (git(root, "branch", "--show-current") or "").strip()
@@ -120,7 +145,8 @@ def verdict(root: Path, remote: str, branch: str, commit: str, force: bool, app:
             return fix(unchecked(root, remote, branch, commit))
         tests = "pass" if result == "pass" else "none in this project"
     count = (git(root, "rev-list", "--count", commit, "--not", f"--remotes={remote}") or "?").strip()
-    done = " Checks passed. Ask the user to run the push." if app == "codex" else ""
+    done = ((" Nothing new to check." if tests == "already on the remote" else " Checks passed.")
+            + " Ask the user to run the push.") if app == "codex" else ""
     return ask(f"push of {count} commit{'' if count == '1' else 's'} to {remote}/{branch}. "
                f"Tests: {tests}. Force: {'yes' if force else 'no'}.{done}")
 
