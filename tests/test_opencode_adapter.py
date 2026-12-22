@@ -133,6 +133,7 @@ class AdapterTest(RepoCase):
 
     def test_stop_loop(self):
         self.assertEqual(self.call("stop"), {})
+        self.write("a.py", "x = 1\n")
         self.call("post", "write", {"filePath": "a.py", "content": "x = 1\n"})
         out = self.call("stop")
         self.assertTrue(out["block"])

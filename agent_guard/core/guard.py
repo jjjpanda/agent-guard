@@ -1,6 +1,6 @@
 import os
 
-from . import allow, seed, shell, syntax
+from . import allow, risk, seed, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings
 from .event import Decision, Event, strongest
 from .rules import private, protected
@@ -62,6 +62,8 @@ def permit(decision: Decision, event: Event) -> Decision:
     if found.action == "allow" and (path := firewall_below(event.command, event.cwd)):
         return Decision("ask", f"agent-guard: {path} contains firewalled path(s); confirm before running.", decision.warnings)
     action = "pass" if found.action == "allow" and shell.wildcard(event.command) else found.action
+    if action == "pass" and (reason := risk.check(event, cfg)):
+        return Decision("ask", reason, decision.warnings)
     return Decision(action, found.reason, decision.warnings)
 
 

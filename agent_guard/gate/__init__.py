@@ -3,11 +3,13 @@ import importlib
 import shutil
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import scanners
-from ..core import leak, loop, verification
-from ..core.config import OUTSIDE, PLACEMENT, enabled, load, misplaced, trusted_repo
+from ..core import leak, loop, prose, verification
+from ..core.config import OUTSIDE, PLACEMENT, enabled, load, matches, misplaced, trusted_repo
+from ..core.ratchet import picked
 from . import checks, commit, files, local, tools
 from .install import check_hooks, install
 
@@ -25,6 +27,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--check-hooks", action="store_true", help="list repos whose commit and push hooks are missing or stale")
     parser.add_argument("--repo", default=".", help="repo path (default: cwd)")
     parser.add_argument("--dirty", metavar="SESSION", help="gate every repo this session edited and did not verify (ignores --repo)")
+    parser.add_argument("--trusted-only", action="store_true", help="with --dirty, skip repos that are not trusted")
     return parser.parse_args(argv)
 
 
@@ -58,6 +61,18 @@ def placement(root: Path, changed: dict, cfg: dict) -> list[str]:
     return [PLACEMENT.format(path=rel) for rel in sorted(changed) if misplaced(str(root / rel), cfg) and not files.in_head(root, rel)]
 
 
+def docs(root: Path, changed: dict, cfg: dict, staged: bool) -> list[str]:
+    rels = [rel for rel in sorted(changed) if matches(str(root / rel), cfg["prose_files"])]
+    args = prose.doc_args(cfg) if rels and enabled(cfg, "prose") else []
+    if not args:
+        return []
+    jobs = [(rel, start, text, args, root) for rel in rels
+            if (body := files.content(root, rel, staged)) and not files.binary(body)
+            for start, end, text in prose.sections(body) if text.strip() and picked(changed[rel], start, end)]
+    with ThreadPoolExecutor(4) as pool:
+        return [warning for found in pool.map(lambda job: prose.check_section(*job), jobs) for warning in found]
+
+
 def unchecked(rel: str) -> list[str]:
     if not scanners.scanner(rel):
         return [] if scanners.exempt(rel) else [f"no comment scanner for {scanners.kind(rel) or Path(rel).name}, not checked"]
@@ -73,6 +88,7 @@ def check(root: Path, cfg: dict, mode: str, plan: verification.Plan, edit_second
     except files.GitError as error:
         return [str(error)], []
     errors, warnings = file_checks(root, changed, cfg, mode == "staged")
+    warnings += docs(root, changed, cfg, mode == "staged") if mode != "all" else []
     errors += placement(root, changed, cfg) if mode == "staged" else []
     if plan.tools:
         found, warned = tools.run_tools(root, [r for r, lines in changed.items() if lines is None or lines], plan.tools)
@@ -98,10 +114,26 @@ def check_commit(root: Path, path: str) -> tuple[list[str], list[str]]:
 def main(argv: list[str]) -> int:
     args = parse(argv)
     paths = [args.repo] if args.dirty is None else loop.dirty(args.dirty)
+    if args.trusted_only and args.dirty is not None:
+        skipped = [path for path in paths if not trusted_path(path)]
+        paths = [path for path in paths if path not in skipped]
+        for path in skipped:
+            print(f"agent-guard gate: SKIPPED {path}: not in trusted_repos, still unverified")
     if not paths:
-        print("agent-guard gate: no unverified repos in this session")
+        print("agent-guard gate: no repos to check")
         return 0
     return max([gate(path, args) for path in paths])
+
+
+def trusted_path(path: str) -> bool:
+    root = files.toplevel(Path(path).resolve())
+    return root is not None and trusted_repo(load(root))
+
+
+def unsaved(root: Path) -> str:
+    changed = len((files.git(root, "status", "--porcelain") or "").splitlines())
+    ahead = (files.git(root, "rev-list", "--count", "HEAD", "--not", "--remotes") or "0").strip()
+    return f"{changed} uncommitted / {ahead} unpushed"
 
 
 def untrusted(root: Path) -> int:
@@ -145,5 +177,5 @@ def verify(root: Path, args: argparse.Namespace) -> int:
         return 1
     if args.run_tests and mode != "staged" and not args.commit_msg:
         loop.record_pass(root, started)
-    print(f"agent-guard gate: PASS in {root}")
+    print(f"agent-guard gate: PASS in {root}" + ("" if args.commit_msg else f" ({unsaved(root)})"))
     return 0

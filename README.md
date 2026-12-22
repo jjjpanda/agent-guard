@@ -109,9 +109,9 @@ Repositories start untrusted. To authorize automatic verification, add exact rep
 trusted_repos = ["~/projects/example"]
 ```
 
-Use absolute paths or `~/`. Paths resolve to their canonical location. Nested repositories and separate worktrees each need their own entry.
+Use absolute paths or `~/`. Paths resolve to their canonical location. Nested repositories and separate clones each need their own entry. A linked Git worktree shares its main repository's trust.
 Trust covers configured and discovered tests, local Python plugins and configured Node linters. These can execute arbitrary code from the checkout, including future changes.
-Explicit ask and deny rules still apply. A combined Stop gate asks if any repository needs approval.
+Explicit ask and deny rules still apply. A combined Stop gate asks if any repository needs approval. Add `--trusted-only` to check the trusted ones without asking; the rest stay unverified.
 Untrusted repositories cannot disable `protected`, `leak`, `commit`, `stop`, `tests`, `seed_tests` or `syntax`, and sessions in them start with a note to ask for trust.
 
 For a single verification, approve the gate in the harness or run `python -I -S guard.py gate --changed --run-tests` yourself.
@@ -147,6 +147,19 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 - A command is approved only if every part is allowed and it has no unquoted wildcard. The harness judges the rest. Denials take precedence over confirmation requests.
 - `[syntax]` sets `yes`, `pass`, `ask` or `no` per kind of shell syntax. `pass` never prompts, and never auto-approves an allowed command.
 
+## Local risk check
+
+Off by default. A model on your own `llama-server` reads script files that the rules would pass, and asks if one looks harmful.
+Set it in `~/.agents/guard.toml`; a repository cannot. The script text is sent to this address.
+
+```toml
+risk_check = { url = "http://127.0.0.1:8080", model = "ornith-1.5-9b" }
+```
+
+- It can only turn a pass into an ask. In Codex, that is a block.
+- It reads the first 12,000 characters of each file. It skips allow-listed commands, inline code and task runners such as `npm test`.
+- If the server fails or takes over 8 seconds, the normal rules apply and you are told once per session.
+
 ## Reply complexity
 
 Uses the [strata](https://github.com/jjjpanda/strata) submodule:
@@ -164,3 +177,6 @@ The last step downloads the `fastcoref` model (about 340 MB). Run it once during
 The Stop hook scores each reply. A miss never blocks; the agent gets a note on the next turn.
 `fastcoref` links pronouns to nouns. Set `prose_coref = false` in `guard.toml` to score without it.
 If an installed strata fails, the reply goes unscored and the next prompt says why.
+
+To score documents too, list them in `.agents/guard.toml`, such as `prose_files = ["README.md", "docs/**"]`.
+The gate then warns about each changed section, with looser limits than a reply. It never blocks.

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shlex
 import subprocess
 
@@ -8,6 +9,10 @@ from .state import session_file
 
 NEXT_TURN = "agent-guard: your previous reply missed strata. Keep your next reply short and clear for a human reader."
 UNSCORED = "agent-guard: your previous reply was not scored. Tell the user why:"
+
+HEADING = re.compile(r"#{2,4} ")
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+DOC_LIMITS = ("--reply-words", "300", "--code-spans", "30", "--peak-live", "8")
 
 
 def configured(cfg: dict) -> str:
@@ -77,3 +82,30 @@ def check(reply: str, command: str, cwd) -> tuple[list[str], dict | None]:
     if result["passed"]:
         return [], limits
     return [f"{NEXT_TURN}\n{result.get('report', '')}{fixes(result)}{detail(args)}"], limits
+
+
+def sections(text: str) -> list[tuple[int, int, str]]:
+    lines, starts, fence = text.splitlines(), [1], ""
+    for k, line in enumerate(lines, 1):
+        mark = FENCE.match(line)
+        if mark and not fence:
+            fence = mark[1]
+        elif mark and mark[1].startswith(fence) and line.strip() == mark[1]:
+            fence = ""
+        elif not fence and k > 1 and HEADING.match(line):
+            starts.append(k)
+    ends = [start - 1 for start in starts[1:]] + [len(lines)]
+    return [(start, end, "\n" * (start - 1) + "\n".join(lines[start - 1:end])) for start, end in zip(starts, ends)]
+
+
+def doc_args(cfg: dict) -> list[str]:
+    args = split(configured(cfg))
+    return [arg for arg in args if arg != "--ask"] + [*DOC_LIMITS] if "score" in args else []
+
+
+def check_section(rel: str, start: int, text: str, args: list[str], cwd) -> list[str]:
+    result = score(text, args, cwd)
+    if result.get("error"):
+        return [f"{rel}:{start}: section was not scored: {result['error']}"]
+    worst = {p["rule"]: p for p in reversed(result.get("problems") or [])}
+    return [f"{rel}:{p['line'] or start}: {p['fix']}" for p in worst.values()]

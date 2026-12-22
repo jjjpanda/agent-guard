@@ -36,6 +36,7 @@ class AdapterTest(RepoCase):
         self.assertIn("~/.agents/guard.toml", codex.CANNOT_ASK)
 
     def test_patch_edit_recorded_for_stop(self):
+        self.write("b.py", "y = 1\n")
         patch = "*** Begin Patch\n*** Add File: b.py\n+y = 1\n*** End Patch"
         codex.handle({"hook_event_name": "PostToolUse", "session_id": "x1", "cwd": str(self.repo),
                       "tool_name": "apply_patch", "tool_input": {"command": patch}})
@@ -49,6 +50,7 @@ class AdapterTest(RepoCase):
         out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "codex"], input=json.dumps(payload).encode(),
                              capture_output=True, check=True)
         self.assertEqual(out.stdout, b"")
+        self.write("app.py", "")
         codex.handle(payload | {"hook_event_name": "PostToolUse"})
         self.assertEqual(codex.handle(payload | {"hook_event_name": "Stop"})["decision"], "block")
 

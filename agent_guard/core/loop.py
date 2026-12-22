@@ -1,14 +1,19 @@
+import hashlib
+import re
 import subprocess
 import time
 from pathlib import Path
 
-from ..gate.files import toplevel
+from ..gate.files import git, toplevel
 from . import allow, shell
 from .allow import verify_command
-from .config import enabled, for_path, resolve
+from .config import enabled, for_path, resolve, trusted_repo
 from .event import Decision, Event
 from .prose import NEXT_TURN, UNSCORED, check, configured, limits_file
 from .state import load, pass_file, save, session_file, update, write
+
+COMMITS = re.compile(r"\bgit\b.*\b(?:commit|stash)\b", re.S)
+REFS = ("rev-parse", "--branches", "--glob=refs/stas[h]", "HEAD")
 
 
 def ignored(path: str, root) -> bool:
@@ -33,16 +38,22 @@ def record_edit(event: Event) -> None:
         cfg = for_path(path)
         root = cfg["root"] and toplevel(cfg["root"])
         if root and root not in marked and enabled(cfg, "stop") and not ignored(path, root):
-            record_repo(event.session_id, str(root))
+            record_repo(event.session_id, str(root), not COMMITS.search(event.command))
             marked.add(root)
 
 
-def record_repo(session_id: str, key: str) -> None:
+def refs(root) -> str:
+    return hashlib.sha1((git(root, *REFS) or "").encode()).hexdigest()
+
+
+def record_repo(session_id: str, key: str, undoable: bool = False) -> None:
     at = time.time()
 
     def mark(edits: dict) -> dict:
-        first = span(edits.get(key, 0))[0]
-        return {**edits, key: [first if first > last_pass(key) else at, at]}
+        old = span(edits.get(key, 0))
+        if old[0] > last_pass(key):
+            return {**edits, key: [old[0], at, *old[2:]]}
+        return {**edits, key: [at, at, *([refs(key)] if undoable else [])]}
 
     update(session_file(session_id, "edits"), {}, mark)
 
@@ -67,8 +78,13 @@ def last_pass(root) -> float:
         return 0.0
 
 
+def undone(root: str, base: list) -> bool:
+    return bool(base) and git(root, "status", "--porcelain", "--untracked-files=normal") == "" and refs(root) == base[0]
+
+
 def unverified(edits: dict) -> list[str]:
-    return sorted(root for root, at in edits.items() if Path(root).is_dir() and span(at)[1] > last_pass(root))
+    return sorted(root for root, at in edits.items()
+                  if Path(root).is_dir() and span(at)[1] > last_pass(root) and not undone(root, span(at)[2:]))
 
 
 def dirty(session_id: str) -> list[str]:
@@ -82,6 +98,14 @@ def dirty(session_id: str) -> list[str]:
     return kept
 
 
+def verify_steps(session_id: str, roots: list[str]) -> str:
+    trust = {trusted_repo(for_path(root)) for root in roots}
+    step = f"`{verify_command(session_id)}`"
+    if len(trust) == 1:
+        return step
+    return f"`{verify_command(session_id, '--trusted-only --changed --run-tests')}` for the trusted repos, then {step} for the rest"
+
+
 def stop(event: Event) -> Decision:
     blocks = session_file(event.session_id, "blocks")
     count = load(blocks, 0) if event.stop_retry else 0
@@ -91,7 +115,7 @@ def stop(event: Event) -> Decision:
     if roots:
         listed = ", ".join(Path(root).as_posix() for root in roots)
         return Decision("deny", f"agent-guard: edited repo(s) are not verified since the last edit: {listed}. "
-                        f"Run `{verify_command(event.session_id)}` and fix every failure before you stop. "
+                        f"Run {verify_steps(event.session_id, roots)} and fix every failure before you stop. "
                         "Do not repeat your prior reply; only run the check or report what changed.")
     prose(event)
     return Decision()

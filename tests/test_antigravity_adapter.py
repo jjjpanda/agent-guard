@@ -170,6 +170,7 @@ class AdapterTest(RepoCase):
 
     def test_stop_loop(self):
         self.assertEqual(self.stop(), {})
+        self.write("a.py", "x = 1\n")
         antigravity.handle(self.post("write_file", {"Path": "a.py", "Content": "x = 1\n"}))
         out = self.stop()
         self.assertEqual(out["decision"], "continue")

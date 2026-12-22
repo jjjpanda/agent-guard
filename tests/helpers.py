@@ -58,4 +58,17 @@ class RepoCase(unittest.TestCase):
 
     def commit(self):
         self.git("add", "-A")
-        self.git("commit", "-q", "-m", "base")
+        self.git("commit", "-q", "--no-verify", "-m", "base")
+
+    def link(self, target, link):
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                self.skipTest("links not permitted")
+            import _winapi
+
+            try:
+                _winapi.CreateJunction(str(target), str(link))
+            except OSError:
+                self.skipTest("links not permitted")

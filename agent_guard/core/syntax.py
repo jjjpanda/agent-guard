@@ -25,7 +25,7 @@ PATTERNS = {
 }
 SUDO = {"sudo", "doas", "su", "runuser", "pkexec", "gsudo"}
 KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac", "!", "{", "}"}
-GATE_FLAGS = {"--changed", "--staged", "--run-tests", "--check-hooks"}
+GATE_FLAGS = {"--changed", "--staged", "--run-tests", "--check-hooks", "--trusted-only"}
 GATE_VALUES = {"--repo", "--dirty"}
 PYTHON_FLAGS = {"-I", "-S", "-B", "-E", "-s"}
 REASONS = {
@@ -102,7 +102,7 @@ def gate_kind(rest: list[str], session_id: str = "") -> str:
 
 
 def gate_repo_exec(rest: list[str], cwd: str) -> bool:
-    if "--check-hooks" in rest or "--install-hooks" in rest:
+    if "--check-hooks" in rest or "--install-hooks" in rest or {"--dirty", "--trusted-only"} <= set(rest):
         return False
     if "--dirty" in rest and (i := rest.index("--dirty")) + 1 < len(rest):
         roots = [toplevel(r) for r in loop.dirty(rest[i + 1])] or [toplevel(resolve(".", cwd))]

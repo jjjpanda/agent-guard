@@ -252,14 +252,7 @@ class GuardTest(RepoCase):
         self.write(".agents/guard.toml", 'firewall = ["data/sealed"]\n')
         self.write("data/sealed/x.csv", "k\n")
         target, link = self.repo / "data" / "sealed", self.repo / "link"
-        try:
-            os.symlink(target, link, target_is_directory=True)
-        except OSError:
-            if os.name != "nt":
-                self.skipTest("symlinks not permitted")
-            import _winapi
-
-            _winapi.CreateJunction(str(target), str(link))
+        self.link(target, link)
         self.assertEqual(decide(Event("read", path="link/x.csv", cwd=str(self.repo))).action, "deny")
         self.assertEqual(self.write_event("link/new.py").action, "deny")
 
@@ -352,16 +345,6 @@ class GuardTest(RepoCase):
             self.assertEqual(self.write_event(rel).action, "force_ask", rel)
         cases = {"cp x .git/config": "force_ask", "git add config x": "pass", "cat .git/config": "pass"}
         self.assertEqual({c: screen(Event("bash", command=c, cwd=cwd)).action for c in cases}, cases)
-
-    def link(self, target, link):
-        try:
-            os.symlink(target, link, target_is_directory=True)
-        except OSError:
-            if os.name != "nt":
-                self.skipTest("symlinks not permitted")
-            import _winapi
-
-            _winapi.CreateJunction(str(target), str(link))
 
     def test_linked_private_files_ask(self):
         cwd = str(self.repo)

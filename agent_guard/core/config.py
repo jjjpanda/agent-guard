@@ -62,6 +62,8 @@ DEFAULTS = {
     "max_nesting": 4,
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
     "prose_coref": True,
+    "prose_files": [],
+    "risk_check": {},
     "syntax": {
         "plain": "yes", "chain": "yes", "pipe": "yes", "group": "pass", "quote": "yes", "nullout": "yes",
         "fileout": "pass", "envpre": "pass", "argvar": "pass", "cmdvar": "pass", "subst": "pass", "heredoc": "pass",
@@ -172,12 +174,25 @@ def bases(root: Path | None) -> list[Path]:
     return [top, *reversed(chain)]
 
 
+def main_checkout(root: Path) -> Path | None:
+    try:
+        pointer = (root / ".git").read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+        link = Path(os.path.realpath(root / pointer))
+        back = (link / "gitdir").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
+    common = link.parent.parent
+    linked = link.parent.name == "worktrees" and common.name == ".git" and same(link / back, root / ".git")
+    return common.parent if linked else None
+
+
 def trusted_repo(cfg: dict) -> bool:
     root, entries = cfg["root"], cfg["trusted_repos"]
     if root is None or not isinstance(entries, list):
         return False
-    paths = (Path(os.path.expanduser(p)) for p in entries if isinstance(p, str) and "\0" not in p)
-    return any(path.is_absolute() and same(path, root) for path in paths)
+    paths = [Path(os.path.expanduser(p)) for p in entries if isinstance(p, str) and "\0" not in p]
+    roots = [r for r in (root, main_checkout(root)) if r]
+    return any(path.is_absolute() and same(path, r) for path in paths for r in roots)
 
 
 def locked_on(cfg: dict, root: Path | None) -> list[str]:
@@ -190,6 +205,7 @@ def restrict(cfg: dict, data: dict, locks: list[str], trusted: bool) -> None:
     data["inherited"] += locks
     data.pop("prose_command", None)
     data.pop("trusted_repos", None)
+    data.pop("risk_check", None)
     if trusted:
         return
     for key in ("seed_tests", "stop_retries"):
@@ -242,6 +258,17 @@ def replaced(data: dict) -> dict:
     return {key: [] for key in LISTS if key in data or {key, "all"} & {*data.get("disable", ())}}
 
 
+def anchor_paths(data: dict, base: Path) -> None:
+    if data.get("placement"):
+        data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
+    if "prose_files" in data:
+        data["prose_files"] = [(base, p) for p in data["prose_files"]]
+    if "plugins" in data:
+        data["plugins"] = [local_plugin(base, p) if p.endswith(".py") else p for p in data["plugins"]]
+    if data.get("leak_patterns_file"):
+        data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
+
+
 def load(root: Path | None) -> dict:
     cfg, locks = builtin(), None
     for base in bases(root):
@@ -256,14 +283,9 @@ def load(root: Path | None) -> dict:
         if not own:
             locks = locked_on(cfg, root) if locks is None else locks
             restrict(cfg, data, locks, trusted)
-        if data.get("placement"):
-            data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
-        if "plugins" in data:
-            data["plugins"] = [local_plugin(base, p) if p.endswith(".py") else p for p in data["plugins"]]
+        anchor_paths(data, base)
         if "syntax" in data:
             data["syntax"] = merge_syntax(cfg["syntax"], data["syntax"], tighten_only(own, trusted))
-        if data.get("leak_patterns_file"):
-            data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
         cfg.update(data)
     cfg["root"] = root
     return cfg

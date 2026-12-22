@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -21,6 +22,8 @@ def gate(argv):
 
 class StopLoopTest(RepoCase):
     def post(self, rel):
+        if not (self.repo / rel).exists():
+            self.write(rel, "x = 1\n")
         claude.handle({"hook_event_name": "PostToolUse", "tool_name": "Write", "session_id": "s1", "cwd": str(self.repo),
                        "tool_input": {"file_path": rel, "content": "x = 1\n"}})
 
@@ -40,6 +43,8 @@ class StopLoopTest(RepoCase):
         self.assertNotEqual(gate(["--dirty", "s1"]), 0)
 
     def test_shell_mutations_dirty_the_affected_repos(self):
+        self.write("app.py", "")
+
         def post(command, code=0):
             claude.handle({"hook_event_name": "PostToolUse", "tool_name": "Bash", "session_id": "s1",
                            "cwd": str(self.repo), "tool_input": {"command": command}, "tool_response": {"exit_code": code}})
@@ -54,6 +59,7 @@ class StopLoopTest(RepoCase):
         self.assertEqual(self.stop()["decision"], "block")
         child = self.repo / "child"
         self.git("init", "-q", "child")
+        self.write("child/b.py", "x")
         loop.record_pass(self.repo, time.time())
         post("cd child && echo x > b.py")
         self.assertEqual(loop.dirty("s1"), [str(child)])
@@ -241,16 +247,61 @@ class StopLoopTest(RepoCase):
         state.update(path, {}, lambda edits: {"a": 1})
         self.assertEqual(state.load(path, {}), {"a": 1})
 
+    def shell(self, command):
+        subprocess.run(command, shell=True, cwd=self.repo, check=True, capture_output=True)
+        loop.record_edit(Event("bash", command=command, cwd=str(self.repo), session_id="s1"))
+
+    def test_clean_undo_clears_the_repo(self):
+        self.write("a.py", "x = 1\n")
+        self.commit()
+        self.write("a.py", "x = 2\n")
+        self.post("a.py")
+        self.assertEqual(self.stop()["decision"], "block")
+        self.shell("git restore a.py")
+        self.assertEqual(self.stop(), {})
+
+    def test_undo_works_before_the_first_commit(self):
+        self.write("a.py", "x = 1\n")
+        self.post("a.py")
+        self.assertEqual(self.stop()["decision"], "block")
+        (self.repo / "a.py").unlink()
+        self.assertEqual(self.stop(), {})
+
+    def test_saved_work_is_not_an_undo(self):
+        def keep(name, *steps):
+            with self.subTest(name):
+                loop.record_pass(self.repo, time.time())
+                for step in steps:
+                    self.shell(step)
+                self.assertEqual(self.git("status", "--porcelain"), "")
+                self.assertEqual(loop.dirty("s1"), [str(self.repo)])
+        self.write("a.py", "x = 1\n")
+        self.commit()
+        commit = "git commit -q --no-verify -am x"
+        keep("commit", "echo 2 > a.py", commit)
+        keep("one command", f"echo 3 > a.py && {commit}")
+        keep("stash", "echo 4 > a.py", "git stash")
+        keep("other branch", "echo 5 > a.py", f"git switch -q -c other && {commit} && git switch -q -")
+
+    def test_stop_splits_trusted_and_untrusted_repos(self):
+        child = self.repo / "child"
+        self.git("init", "-q", "child")
+        self.write(".gitignore", "child/\n")
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
+        for rel in ("a.py", "child/b.py"):
+            self.write(rel, "x = 1\n")
+            self.post(rel)
+        self.assertIn("--trusted-only", self.stop()["reason"])
+        only = ["--dirty", "s1", "--trusted-only", "--changed", "--run-tests"]
+        self.assertEqual(gate(only), 0)
+        self.assertEqual(loop.dirty("s1"), [str(child)])
+        self.assertNotIn("--trusted-only", self.stop()["reason"])
+        self.assertEqual(gate(only), 0)
+        self.assertEqual(loop.dirty("s1"), [str(child)])
+
     def test_pass_stamp_uses_real_path(self):
         link = self.repo.parent / "link"
-        try:
-            os.symlink(self.repo, link, target_is_directory=True)
-        except OSError:
-            if os.name != "nt":
-                self.skipTest("symlinks not permitted")
-            import _winapi
-
-            _winapi.CreateJunction(str(self.repo), str(link))
+        self.link(self.repo, link)
         self.assertEqual(state.pass_file(link), state.pass_file(self.repo))
 
     def test_warning_queue(self):

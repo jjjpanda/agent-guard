@@ -4,7 +4,7 @@ import sys
 
 from agent_guard import gate
 from agent_guard.core import loop, prose, syntax
-from agent_guard.core.config import DEFAULTS, ENTRY, STRATA
+from agent_guard.core.config import DEFAULTS, ENTRY, STRATA, load, trusted_repo
 from agent_guard.core.event import Event
 from agent_guard.core.guard import decide
 from agent_guard.gate.install import check_hooks, install
@@ -105,6 +105,29 @@ class SyntaxTest(RepoCase):
         self.assertEqual(self.action(gate), "ask")
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo", "~/repo/child"]\n')
         self.assertEqual(self.action(gate), "allow")
+
+    def test_linked_worktree_inherits_trust(self):
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
+        self.write("a.py", "")
+        self.commit()
+        tree, forged = self.repo.parent / "tree", self.repo.parent / "forged"
+        self.git("worktree", "add", "-q", str(tree))
+        self.assertTrue(trusted_repo(load(tree)))
+        forged.mkdir()
+        (forged / ".git").write_text((tree / ".git").read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertFalse(trusted_repo(load(forged)))
+        self.write("../.agents/guard.toml", "")
+        self.assertFalse(trusted_repo(load(tree)))
+
+    def test_trusted_only_gate_skips_untrusted_repos(self):
+        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
+        self.git("init", "-q", "child")
+        self.write("child/.agents/guard.toml", 'test_command = "pytest"\n')
+        for folder in (self.repo, self.repo / "child"):
+            loop.record_edit(Event("write", path="app.py", cwd=str(folder), session_id="s1"))
+        self.assertEqual(self.action(loop.verify_command("s1")), "ask")
+        self.assertEqual(self.action(loop.verify_command("s1", "--trusted-only --changed --run-tests")), "allow")
+        self.assertEqual(self.action(loop.verify_command("other", "--trusted-only --run-tests")), "pass")
 
     def test_auto_detected_execution_requires_approval(self):
         gate = loop.verify_command("s1")
