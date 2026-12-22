@@ -9,13 +9,14 @@ from agent_guard.core import allow, db
 from agent_guard.core.config import notes_dir, repo_key
 from agent_guard.gate import files
 
-from .test_push import PASSING, PushCheckTest, PushCase
+from . import test_push
+from .test_push import PASSING
 
 FOUND = [{"path": "a.py", "line": 1, "kind": "bug", "summary": "x is wrong", "evidence": "b.py expects 2"}]
 
 
-class ReviewTest(PushCase):
-    push, kind = PushCheckTest.push, PushCheckTest.kind
+class ReviewTest(test_push.PushCase):
+    push, kind = test_push.PushCheckTest.push, test_push.PushCheckTest.kind
 
     def setUp(self):
         super().setUp()
