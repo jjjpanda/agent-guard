@@ -37,6 +37,7 @@ LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox
              "jest", "vitest", "mocha", "bundle", "rails", "composer", "mix", "sbt", "swift", "stack", "cabal", "uv",
              "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke", "pip", "pip3", "pipx"}
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
+UNDOES = {"restore", "clean", "reset", "checkout", "switch"}
 LEADS = re.compile(r"\s*(?:cd|set-location)\s", re.I)
 SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
 
@@ -306,11 +307,7 @@ def one_folder(command: str, cwd: str) -> str:
 
 def undoes_task(words: list[str], cwd: str) -> bool:
     words, folder = git_folder(words, cwd)
-    if "git" not in names(words[0]):
-        return False
-    sub, rest = (words[1:2] or [""])[0], words[2:]
-    undoes = sub in ("restore", "clean") or (sub == "reset" and "--hard" in rest) or (sub == "checkout" and "--" in rest[:-1])
-    return undoes and task_folder(folder)
+    return "git" in names(words[0]) and bool(UNDOES & set(words[1:2])) and task_folder(folder)
 
 
 def rule_hits(command: str, cwd: str, key: str) -> list[bool]:

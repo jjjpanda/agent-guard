@@ -96,6 +96,7 @@ On Windows, use a full Python path in hook commands, since `cmd` runs a `python.
 - **Git hooks:** `python -I -S guard.py gate --install-hooks`.
   - Install and every session start write a global commit-msg hook to `~/.gitconfig`, unless `commit` is disabled there.
   - On Windows it starts without `sh`, which can't run in Codex's sandbox. This needs a working `python` on `PATH` and no space in the guard's path.
+    - If commits fail with "cannot spawn" in one app, that app has no `python` on its `PATH`.
   - A repo's own `sh` hooks, such as the guard's `pre-commit`, still fail in that sandbox. The user makes those commits.
   - It blocks commits in every repo unless author and committer use a GitHub noreply email, and blocks agent attribution lines.
   - Opt a repo out with `disable = ["commit"]`.
@@ -165,7 +166,7 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 
 - `allow`, `ask` and `deny` take patterns like `git status *`. An `allow` pattern also covers `git -C <folder> status`.
 - By default, the guard asks before acts that are hard to undo: deleting, discarding work, pushing, publishing and wiping disks.
-- In a task's own worktree, `<repo>/.worktrees/task-<number>`, these don't ask: `git reset --hard`, `git restore`, `git checkout -- <file>` and `git clean`.
+- In a task's own worktree, `<repo>/.worktrees/task-<number>`, undoing work with `git reset`, `restore`, `checkout`, `switch` or `clean` doesn't ask.
 - It also asks before touching `private` files, such as SSH keys, saved logins and `.env`. The default `.env.*` rule exempts `.env.example`, `.env.sample` and `.env.template`.
 - Folder searches and `git add .` do not look for private files inside. Naming a private file asks.
 - It also asks before `sudo`, Git hook installs, gate runs that could execute an untrusted repository's code, and edits to protected rules and config files.

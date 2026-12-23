@@ -59,7 +59,8 @@ class FullPathTest(TeamCase):
 
 class UndoTest(TeamCase):
     UNDO = ("git {}reset --hard", "git {}reset --hard HEAD~1", "git {}restore a.py", "git {}restore --staged .",
-            "git {}checkout -- a.py", "git {}checkout HEAD -- a.py", "git {}clean -fdx")
+            "git {}checkout -- a.py", "git {}checkout HEAD -- a.py", "git {}clean -fdx", "git {}checkout .",
+            "git {}checkout -f", "git {}switch -f task-1")
 
     def setUp(self):
         super().setUp()
@@ -102,6 +103,6 @@ class UndoTest(TeamCase):
 
     def test_other_rules_still_hold_in_a_task_folder(self):
         self.check(["rm a.py", "git push", "git branch -D x", "git clean -fd && rm a.py", "git checkout -- .env",
-                    "git restore AGENTS.md", "git checkout ."], "ask", self.task)
+                    "git restore AGENTS.md", "git stash drop"], "ask", self.task)
         self.write("../.agents/guard.toml", 'deny = ["git clean *"]\n')
         self.check(["git clean -fd"], "deny", self.task)
