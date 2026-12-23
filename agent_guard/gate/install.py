@@ -1,5 +1,7 @@
 import os
+import re
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,21 +13,66 @@ MARK = 'guard.py" gate'
 GLOBAL = "hook.agent-guard-msg"
 
 
+def launcher() -> Path:
+    return GUARD_ROOT / "commit-msg"
+
+
+def launcher_text() -> str:
+    args = [Path(sys.executable).as_posix(), "-I", "-S", (GUARD_ROOT / "guard.py").as_posix(), "gate", "--commit-msg"]
+    return f"#!/usr/bin/python\nimport subprocess, sys\nsys.exit(subprocess.call({args} + sys.argv[1:]))\n"
+
+
+def launcher_ready() -> bool:
+    try:
+        return f"'{(GUARD_ROOT / 'guard.py').as_posix()}', 'gate'" in launcher().read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def python_on_path() -> bool:
+    found = (Path(folder) / "python.exe" for folder in os.get_exec_path() if os.path.isabs(folder))
+    first = next((path for path in found if os.path.lexists(path)), None)
+    try:
+        return first is not None and subprocess.run([first, "-I", "-c", ""], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def skips_sh() -> bool:
+    return os.name == "nt" and bool(re.fullmatch(r"[\w./:+-]+", launcher().as_posix())) and python_on_path()
+
+
 def global_command() -> str:
+    if skips_sh():
+        return launcher().as_posix()
     return f'"{Path(sys.executable).as_posix()}" -I -S "{(GUARD_ROOT / "guard.py").as_posix()}" gate --commit-msg'
 
 
 def global_set() -> bool:
     events = (git(".", "config", "--global", "--get-all", f"{GLOBAL}.event") or "").split()
     command = (git(".", "config", "--global", "--get", f"{GLOBAL}.command") or "").strip()
-    return "commit-msg" in events and f'"{(GUARD_ROOT / "guard.py").as_posix()}" gate --commit-msg' in command
+    if "commit-msg" not in events:
+        return False
+    if command == launcher().as_posix():
+        return launcher_ready()
+    return f'"{(GUARD_ROOT / "guard.py").as_posix()}" gate --commit-msg' in command and not skips_sh()
+
+
+def write_command() -> bool:
+    command = global_command()
+    try:
+        if command == launcher().as_posix():
+            launcher().write_text(launcher_text(), encoding="utf-8", newline="\n")
+    except OSError:
+        return False
+    return git(".", "config", "--global", f"{GLOBAL}.command", command) is not None
 
 
 def ensure_global() -> str:
     if global_set():
         return ""
     events = (git(".", "config", "--global", "--get-all", f"{GLOBAL}.event") or "").split()
-    wrote = git(".", "config", "--global", f"{GLOBAL}.command", global_command()) is not None
+    wrote = write_command()
     if wrote and "commit-msg" not in events:
         wrote = git(".", "config", "--global", "--add", f"{GLOBAL}.event", "commit-msg") is not None
     if not wrote:

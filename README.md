@@ -95,6 +95,8 @@ On Windows, use a full Python path in hook commands, since `cmd` runs a `python.
 - **Tools:** `uv tool install pygments lizard ruff`.
 - **Git hooks:** `python -I -S guard.py gate --install-hooks`.
   - Install and every session start write a global commit-msg hook to `~/.gitconfig`, unless `commit` is disabled there.
+  - On Windows it starts without `sh`, which can't run in Codex's sandbox. This needs a working `python` on `PATH` and no space in the guard's path.
+  - A repo's own `sh` hooks, such as the guard's `pre-commit`, still fail in that sandbox. The user makes those commits.
   - It blocks commits in every repo unless author and committer use a GitHub noreply email, and blocks agent attribution lines.
   - Opt a repo out with `disable = ["commit"]`.
 
