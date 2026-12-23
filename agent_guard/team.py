@@ -396,15 +396,16 @@ def free(root: Path, args: argparse.Namespace) -> None:
 
 
 def clear(root: Path, args: argparse.Namespace) -> None:
-    if not db.rows("SELECT 1 FROM goals WHERE repo = ? AND head = ? AND state <> 'done'", repo_key(root), args.name):
+    repo = repo_key(root)
+    if not db.rows("SELECT 1 FROM goals WHERE repo = ? AND head = ? AND state <> 'done'", repo, args.name):
         raise ValueError(f"{args.name} is not the head of a goal here")
     if task := holding(args.agent):
-        reopen(head_task(task["id"], repo_key(root), args.name, "claimed"))
+        reopen(head_task(task["id"], repo, args.name, "claimed"))
         print(f"Task {task['id']} is open again.")
-    if not db.rows("DELETE FROM agents WHERE name = ? RETURNING name", args.agent) and not task:
-        raise ValueError(f"there is no agent {args.agent}")
+    if not db.rows("DELETE FROM agents WHERE name = ? AND repo = ? RETURNING name", args.agent, repo) and not task:
+        raise ValueError(f"there is no agent {args.agent} in {repo}")
     print(f"{args.agent} is cleared.")
-    tell_head(repo_key(root), args.name)
+    tell_head(repo, args.name)
 
 
 def stop(root: Path, args: argparse.Namespace) -> None:

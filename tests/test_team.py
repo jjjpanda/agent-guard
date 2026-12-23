@@ -331,6 +331,8 @@ class TeamTest(CommandCase):
             team.tell_head(repo_key(other), self.HEAD)
         self.assertNotIn("task 1 was handed", other_out.getvalue())
         self.assertEqual(team.news(repo_key(other), self.HEAD), {})
+        self.assertIn("no agent " + self.ONE, self.refused(self.HEAD, "clear", self.ONE, repo=other))
+        self.assertIn(self.ONE, self.ok(self.HEAD, "status"))
 
     def test_a_folder_that_cannot_be_made_opens_the_task_again(self):
         self.start("one")
