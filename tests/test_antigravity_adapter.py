@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from agent_guard.adapters import antigravity
-from agent_guard.core import brevity, loop, prose
+from agent_guard.core import allow, brevity, loop, prose
 
 from .helpers import RepoCase
 
@@ -30,13 +30,6 @@ class AdapterTest(RepoCase):
     def pre(self, name, args, **extra):
         return {"hookEventName": "PreToolUse", "conversationId": "c1", "cwd": str(self.repo),
                 "toolCall": {"id": "t1", "name": name, "args": args}} | extra
-
-    def post(self, name, args, **extra):
-        return self.pre(name, args, **extra) | {"hookEventName": "PostToolUse"}
-
-    def stop(self, active=False, reason="NO_TOOL_CALL"):
-        return antigravity.handle({"hookEventName": "Stop", "conversationId": "c1", "cwd": str(self.repo),
-                                   "continuationActive": active, "terminationReason": reason})
 
     def test_captured_payloads_map(self):
         events = {}
@@ -64,7 +57,7 @@ class AdapterTest(RepoCase):
         self.assertEqual(out["decision"], "force_ask")
 
     def test_risky_commands_force_ask_but_gate_allowed(self):
-        gate = loop.verify_command("c1")
+        gate = allow.guard_command("gate", "--changed", "--run-tests")
         self.assertEqual(antigravity.handle(self.pre("run_command", {"CommandLine": gate}))["decision"], "allow")
         for command in ("git push", "git reset --hard"):
             self.assertEqual(antigravity.handle(self.pre("run_command", {"CommandLine": command}))["decision"], "force_ask", command)
@@ -87,13 +80,10 @@ class AdapterTest(RepoCase):
         self.assertEqual(event.cwd, "D:\\other")
 
     def test_relative_command_cwd_uses_session_directory(self):
-        child = self.repo / "child"
         self.git("init", "-q", "child")
         self.write("child/.agents/guard.toml", 'firewall = ["secret"]\n')
         args = {"Cwd": "child", "CommandLine": "cat secret"}
         self.assertEqual(antigravity.handle(self.pre("run_command", args))["decision"], "deny")
-        antigravity.handle(self.post("run_command", args | {"CommandLine": "touch a.py"}))
-        self.assertEqual(loop.dirty("c1"), [str(child)])
 
     def test_read_tools(self):
         self.write(".agents/guard.toml", 'firewall = ["secret"]\n')
@@ -168,24 +158,6 @@ class AdapterTest(RepoCase):
         self.assertEqual(stop(bad), {})
         self.assertIn(prose.NEXT_TURN, pre_msg(3))
 
-    def test_stop_loop(self):
-        self.assertEqual(self.stop(), {})
-        self.write("a.py", "x = 1\n")
-        antigravity.handle(self.post("write_file", {"Path": "a.py", "Content": "x = 1\n"}))
-        out = self.stop()
-        self.assertEqual(out["decision"], "continue")
-        self.assertIn("gate --dirty \"c1\" --changed --run-tests", out["reason"])
-        self.assertEqual(self.stop(active=True)["decision"], "continue")
-        self.assertEqual(self.stop(active=True), {})
-
-    def test_stop_ignores_abnormal_end(self):
-        antigravity.handle(self.post("write_file", {"Path": "a.py", "Content": "x = 1\n"}))
-        for reason in ("USER_CANCELED", "ERROR", "MAX_INVOCATIONS"):
-            self.assertEqual(self.stop(reason=reason), {}, reason)
-
-    def test_failed_tool_not_recorded(self):
-        antigravity.handle(self.post("write_file", {"Path": "a.py", "Content": "x = 1\n"}, error="exit status 1"))
-        self.assertEqual(self.stop(), {})
 
 
 class WiringTest(unittest.TestCase):
@@ -196,8 +168,7 @@ class WiringTest(unittest.TestCase):
             return "^(" + "|".join(name for name, kind in antigravity.TOOLS.items() if kind in kinds) + ")$"
 
         self.assertEqual(spec["PreToolUse"][0]["matcher"], matcher("edit", "write", "bash", "read"))
-        self.assertEqual(spec["PostToolUse"][0]["matcher"], matcher("edit", "write", "bash"))
-        self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "Stop", "PreInvocation"})
+        self.assertEqual(set(spec), {"PreToolUse", "Stop", "PreInvocation"})
 
 
 class FailSafeTest(RepoCase):
@@ -210,10 +181,9 @@ class FailSafeTest(RepoCase):
                    "toolCall": {"name": "edit_file", "args": {"Path": ["bad"]}}}
         self.assertEqual(run_hook(json.dumps(payload).encode())["decision"], "force_ask")
 
-    def test_stop_error_continues_once(self):
+    def test_stop_error_does_not_block(self):
         payload = {"hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL", "conversationId": ["bad"]}
-        self.assertEqual(run_hook(json.dumps(payload).encode())["decision"], "continue")
-        self.assertEqual(run_hook(json.dumps(payload | {"continuationActive": True}).encode()), {})
+        self.assertEqual(run_hook(json.dumps(payload).encode()), {})
 
     def test_end_to_end_deny(self):
         self.write(".agents/guard.toml", 'firewall = ["sealed"]\n')

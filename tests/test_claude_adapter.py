@@ -6,7 +6,8 @@ from pathlib import Path
 from unittest import mock
 
 from agent_guard.adapters import claude
-from agent_guard.core import brevity, loop, prose
+from agent_guard.core import allow, brevity, loop, prose
+from agent_guard.core.event import USER
 from agent_guard.core.rules import MANUAL_ONLY
 from agent_guard.core.state import load, session_file
 
@@ -31,7 +32,7 @@ class AdapterTest(RepoCase):
             out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": command},
                                      "permission_mode": "auto"}))
             self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), expected, command)
-        gate = loop.verify_command("s1")
+        gate = allow.guard_command("gate", "--changed", "--run-tests")
         out = claude.handle(pre({"tool_name": "Bash", "cwd": str(self.repo), "tool_input": {"command": gate},
                                  "permission_mode": "auto"}))
         self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), "allow")
@@ -69,7 +70,7 @@ class AdapterTest(RepoCase):
             specific = claude.handle(payload | ({"permission_mode": mode} if mode else {}))["hookSpecificOutput"]
             self.assertEqual(specific["permissionDecision"], action, mode)
             if action == "deny":
-                self.assertTrue(specific["permissionDecisionReason"].startswith(MANUAL_ONLY))
+                self.assertTrue(specific["permissionDecisionReason"].startswith(f"{USER}\n{MANUAL_ONLY}"))
 
     def test_plain_ask_stays_ask_in_auto_mode(self):
         powershell = pre({"tool_name": "PowerShell", "cwd": str(self.repo), "tool_input": {"command": "Set-Content CLAUDE.md x"}})
@@ -170,17 +171,16 @@ class AdapterTest(RepoCase):
     def test_self_on_session_start(self):
         payload = {"hook_event_name": "SessionStart", "session_id": "s1", "cwd": str(self.repo)}
         self.assertIn("Act as a self", brevity.SELF)
+        self.assertIn("replies, docs, specs and PRs.\n", brevity.SELF)
+        self.assertNotIn("Human owns the boundaries", brevity.SELF)
         note = brevity.UNTRUSTED.format(root=self.repo.as_posix())
         def context():
             return claude.handle(payload)["hookSpecificOutput"]["additionalContext"]
         self.assertEqual(context(), f"{brevity.SELF}\n{note}")
-        self.write(".agents/guard.toml", 'disable = ["self", "leak"]\n')
+        self.write(".agents/guard.toml", 'disable = ["self"]\n')
         self.assertEqual(context(), note)
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         self.assertEqual(claude.handle(payload), {})
-        self.write(".agents/guard.toml", 'disable = ["leak"]\n')
-        self.assertEqual(context(), brevity.SELF.replace(brevity.LEAK_CLAUSE, ""))
-        self.assertIn(brevity.LEAK_CLAUSE, brevity.SELF)
 
     def test_self_empty_without_readme(self):
         with mock.patch.object(brevity, "GUARD_ROOT", self.repo):
@@ -205,10 +205,8 @@ class AdapterTest(RepoCase):
 class WiringTest(unittest.TestCase):
     def test_sample_hooks(self):
         spec = json.loads(SAMPLE.read_text(encoding="utf-8"))["hooks"]
-        self.assertEqual(set(spec), {"PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
+        self.assertEqual(set(spec), {"PreToolUse", "SessionStart", "UserPromptSubmit", "Stop"})
         self.assertEqual(set(spec["PreToolUse"][0]["matcher"].split("|")), set(claude.TOOLS))
-        edits = {name for name, kind in claude.TOOLS.items() if kind in ("edit", "write", "bash")}
-        self.assertEqual(set(spec["PostToolUse"][0]["matcher"].split("|")), edits)
 
 
 class FailSafeTest(RepoCase):

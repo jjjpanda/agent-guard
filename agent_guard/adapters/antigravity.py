@@ -2,8 +2,8 @@ import json
 import sys
 from pathlib import Path
 
-from ..core import brevity, guard, loop
-from ..core.event import Decision, Event
+from ..core import brevity, db, guard, loop
+from ..core.event import Decision, Event, explained
 from ..gate.install import sync_global
 from . import working_directory
 
@@ -38,7 +38,7 @@ def last_reply(path: str) -> str:
 
 
 def tool_name(payload: dict) -> str:
-    return payload["toolCall"]["name"] if payload.get("hookEventName") in ("PreToolUse", "PostToolUse") else ""
+    return payload["toolCall"]["name"] if payload.get("hookEventName") == "PreToolUse" else ""
 
 
 def search_patterns(data: dict) -> list[str]:
@@ -63,23 +63,24 @@ def to_event(payload: dict) -> Event:
         patterns=search_patterns(data),
         cwd=working_directory(payload.get("cwd", ""), data.get("Cwd")),
         session_id=payload.get("conversationId", ""),
-        stop_retry=bool(payload.get("continuationActive")),
         reply=stop_reply(payload),
+        app="antigravity",
     )
 
 
 def pre_output(decision: Decision) -> dict:
     if decision.action == "pass":
         return NEUTRAL
-    return {"decision": DECISIONS[decision.action], "reason": decision.reason or APPROVED}
+    return {"decision": DECISIONS[decision.action], "reason": explained(decision) or APPROVED}
 
 
 def pre_invocation(payload: dict) -> dict:
-    messages = loop.take_warnings(payload.get("conversationId", ""))
+    session = payload.get("conversationId", "")
+    messages = [*loop.take_warnings(session), db.freeze_note("antigravity", session)]
     first = payload.get("invocationNum", 0) == 0
     cwd = payload.get("cwd", "")
     texts = [brevity.session_prompt(cwd), sync_global(cwd), brevity.prompt(cwd)] if first else []
-    messages += [text for text in texts if text]
+    messages = [text for text in messages + texts if text]
     return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}
 
 
@@ -96,13 +97,8 @@ def handle(payload: dict) -> dict:
     event = to_event(payload)
     if event_name == "PreToolUse":
         return pre_tool(event)
-    if event_name == "PostToolUse":
-        if event.tool == "bash" or not payload.get("error"):
-            loop.record_edit(event)
-        return {}
     if event_name == "Stop" and payload.get("terminationReason") in STOP_REASONS:
-        decision = loop.stop(event)
-        return {"decision": "continue", "reason": decision.reason} if decision.action != "pass" else {}
+        loop.score_reply(event)
     return {}
 
 
@@ -117,9 +113,7 @@ def main() -> int:
         reason = f"agent-guard: hook failed ({type(error).__name__}: {error}); manual review required."
         fields = payload if isinstance(payload, dict) else {}
         event_name = fields.get("hookEventName")
-        if event_name == "Stop":
-            out = {} if fields.get("continuationActive") else {"decision": "continue", "reason": reason}
-        else:
-            out = {} if event_name in ("PostToolUse", "PreInvocation") else pre_output(Decision("ask", reason))
+        silent = ("Stop", "PostToolUse", "PreInvocation")
+        out = {} if event_name in silent else pre_output(Decision("ask", reason))
     sys.stdout.write(json.dumps(out))
     return 0

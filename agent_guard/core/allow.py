@@ -40,10 +40,10 @@ GIT_CONFIG = ("-c", "--config-env", "--exec-path")
 SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
 
 
-def verify_command(session_id: str, flags: str = "--changed --run-tests") -> str:
+def guard_command(*args) -> str:
     exe = sys.executable.replace("\\", "/")
     python = f'"{exe}"' if " " in exe else exe
-    return f'{python} -I -S "{ENTRY}" gate --dirty "{session_id}" {flags}'
+    return " ".join([python, "-I", "-S", f'"{ENTRY}"', *map(str, args)])
 
 
 def strip_exe(path: str) -> str:
@@ -146,14 +146,19 @@ def heads(command: str):
             yield item
 
 
-def located(command: str, cwd: str):
+def placed(command: str, cwd: str):
     here = cwd
     for head in heads(command):
-        if cwd != here:
-            yield head, cwd
         yield head, here
         if names(head[0]) & CHDIR and (dirs := operands(head[1:])):
             here = resolve(dirs[-1], here)
+
+
+def located(command: str, cwd: str):
+    for head, here in placed(command, cwd):
+        if cwd != here:
+            yield head, cwd
+        yield head, here
 
 
 def write_commands(command: str, cwd: str) -> Iterator[tuple[str, str]]:

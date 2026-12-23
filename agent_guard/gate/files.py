@@ -2,6 +2,10 @@ import re
 import subprocess
 from pathlib import Path
 
+EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+DIFF = ("diff", "-U0", "--no-color", "--no-ext-diff", "--diff-filter=ACMR")
+HISTORY = ("-c", "log.showRoot=true", "log", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--remerge-diff",
+           "--format=commit %h")
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 
 
@@ -79,29 +83,62 @@ def listed(out: str) -> list[str]:
 def collect(root: Path, mode: str) -> dict[str, set[int] | None]:
     untracked = {p: None for p in listed(required(root, "ls-files", "--others", "--exclude-standard"))}
     has_head = git(root, "rev-parse", "--verify", "-q", "HEAD") is not None
-    diff_args = ["diff", "-U0", "--no-color", "--no-ext-diff", "--diff-filter=ACMR"]
     if mode == "staged":
-        found = parse_diff(required(root, *diff_args, "--cached"))
+        found = parse_diff(required(root, *DIFF, "--cached"))
     elif mode == "changed" and has_head:
-        found = {**parse_diff(required(root, *diff_args, "HEAD")), **untracked}
+        found = {**parse_diff(required(root, *DIFF, "HEAD")), **untracked}
     else:
         found = {**{p: None for p in listed(required(root, "ls-files"))}, **untracked}
     return {p: lines for p, lines in found.items() if mode == "staged" or (root / p).is_file()}
+
+
+def starts(root: Path, remote: str = "") -> list[str]:
+    known = f"--remotes={remote}" if remote else "--remotes"
+    lines = listed(required(root, "rev-list", "--boundary", "HEAD", "--not", known))
+    return [line[1:] for line in lines if line.startswith("-")] or [EMPTY] if lines else []
+
+
+def base(root: Path, found: list[str]) -> str:
+    return found[0] if len(found) == 1 else (git(root, "merge-base", "--octopus", *found) or EMPTY).strip()
+
+
+def new_since(root: Path, found: list[str]) -> dict[str, set[int] | None]:
+    diffs = [parse_diff(required(root, *DIFF, start, "HEAD")) for start in found]
+    new = {}
+    for rel in set.intersection(*map(set, diffs)) if diffs else ():
+        parts = [diff[rel] for diff in diffs if diff[rel] is not None]
+        new[rel] = set.intersection(*parts) if parts else None
+    return {rel: lines for rel, lines in new.items() if (lines is None or lines) and (root / rel).is_file()}
+
+
+def added_lines(root: Path, remote: str):
+    commit, rel, body = "", "", False
+    for line in required(root, *HISTORY, "HEAD", "--not", f"--remotes={remote}").split("\n"):
+        if line.startswith("commit "):
+            commit = line[len("commit "):]
+        elif line.startswith("diff --git "):
+            body = False
+        elif line.startswith("@@ "):
+            body = True
+        elif line.startswith("+++ ") and not body:
+            rel = target(line) or ""
+        elif line.startswith("+") and body:
+            yield commit, rel, line[1:]
 
 
 def in_head(root: Path, rel: str) -> bool:
     return git(root, "cat-file", "-e", f"HEAD:{rel}") is not None
 
 
-def origin(root: Path, rel: str, staged: bool) -> str:
-    out = git(root, "diff", "-M", "--name-status", "--diff-filter=R", *(["--cached"] if staged else []), "HEAD") or ""
+def origin(root: Path, rel: str, staged: bool, start: str = "HEAD") -> str:
+    out = git(root, "diff", "-M", "--name-status", "--diff-filter=R", *(["--cached"] if staged else []), start) or ""
     return next((old for _, old, new in (line.split("\t") for line in out.splitlines()) if new == rel), rel)
 
 
-def head_lines(root: Path, rel: str, staged: bool = False) -> int:
-    text = git(root, "show", f"HEAD:{rel}")
+def head_lines(root: Path, rel: str, staged: bool = False, start: str = "HEAD") -> int:
+    text = git(root, "show", f"{start}:{rel}")
     if text is None:
-        text = git(root, "show", f"HEAD:{origin(root, rel, staged)}")
+        text = git(root, "show", f"{start}:{origin(root, rel, staged, start)}")
     return len((text or "").splitlines())
 
 

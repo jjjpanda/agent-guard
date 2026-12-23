@@ -3,7 +3,7 @@ import sys
 
 from ..gate.files import toplevel
 from ..gate.install import installed
-from . import allow, loop, verification
+from . import allow, verification
 from .config import ENTRY, STRATA, load, resolve, same
 from .event import Decision
 from .shell import HEREDOC, masked
@@ -25,13 +25,13 @@ PATTERNS = {
 }
 SUDO = {"sudo", "doas", "su", "runuser", "pkexec", "gsudo"}
 KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac", "!", "{", "}"}
-GATE_FLAGS = {"--changed", "--staged", "--run-tests", "--check-hooks", "--trusted-only"}
-GATE_VALUES = {"--repo", "--dirty"}
+GATE_FLAGS = {"--changed", "--staged", "--run-tests", "--check-hooks"}
+GATE_VALUES = {"--repo", "--push"}
 PYTHON_FLAGS = {"-I", "-S", "-B", "-E", "-s"}
 REASONS = {
     "plain": "This command is allow-listed",
     "unlisted": "This command is missing from the allow list",
-    "gate": "This command runs the verification gate",
+    "gate": "This is one of the guard's own commands",
     "install": "This command installs Git hooks",
     "strata": "This command runs Strata",
     "fileout": "This command redirects output to a file",
@@ -73,26 +73,22 @@ def kinds(command: str) -> list[str]:
     return sorted(found)
 
 
-def gate_args(args: list[str], cwd: str) -> list[str] | None:
+def guard_args(args: list[str], cwd: str) -> list[str] | None:
     i = 0
     while i < len(args) and args[i] in PYTHON_FLAGS:
         i += 1
-    if i + 1 >= len(args) or not same(resolve(args[i], cwd), ENTRY) or args[i + 1] != "gate":
+    if i + 1 >= len(args) or not same(resolve(args[i], cwd), ENTRY):
         return None
-    return args[i + 2:]
+    return args[i + 1:]
 
 
-def valid_gate_value(flag: str, value: str, session_id: str) -> bool:
-    return bool(value) and not (flag == "--dirty" and session_id and value != session_id)
-
-
-def gate_kind(rest: list[str], session_id: str = "") -> str:
+def gate_kind(rest: list[str]) -> str:
     i, kind = 0, "gate"
     while i < len(rest):
         if rest[i] == "--install-hooks":
             kind = "install"
         elif rest[i] in GATE_VALUES and i + 1 < len(rest):
-            if rest.count(rest[i]) > 1 or not valid_gate_value(rest[i], rest[i + 1], session_id):
+            if rest.count(rest[i]) > 1 or not rest[i + 1]:
                 return ""
             i += 1
         elif rest[i] not in GATE_FLAGS:
@@ -102,15 +98,11 @@ def gate_kind(rest: list[str], session_id: str = "") -> str:
 
 
 def gate_repo_exec(rest: list[str], cwd: str) -> bool:
-    if "--check-hooks" in rest or "--install-hooks" in rest or {"--dirty", "--trusted-only"} <= set(rest):
+    if "--check-hooks" in rest or "--install-hooks" in rest:
         return False
-    if "--dirty" in rest and (i := rest.index("--dirty")) + 1 < len(rest):
-        roots = [toplevel(r) for r in loop.dirty(rest[i + 1])] or [toplevel(resolve(".", cwd))]
-    elif "--repo" in rest and (i := rest.index("--repo")) + 1 < len(rest):
-        roots = [toplevel(resolve(rest[i + 1], cwd))]
-    else:
-        roots = [toplevel(resolve(".", cwd))]
-    return any(r is None or verification.plan(load(r), "--run-tests" in rest) is None for r in roots)
+    named = rest[rest.index("--repo") + 1] if "--repo" in rest[:-1] else "."
+    root = toplevel(resolve(named, cwd))
+    return root is None or verification.plan(load(root), bool({"--run-tests", "--push"} & set(rest))) is None
 
 
 def interpreter(token: str, cwd: str) -> bool:
@@ -119,14 +111,16 @@ def interpreter(token: str, cwd: str) -> bool:
     return same(allow.program(token, cwd), allow.strip_exe(sys.executable))
 
 
-def own(words: list[str], cwd: str, session_id: str = "") -> str:
+def own(words: list[str], cwd: str) -> str:
     if not words:
         return ""
     if same(allow.program(words[0], cwd) + (".exe" if STRATA.suffix else ""), STRATA):
         return "strata" if words[1:2] in (["check"], ["score"]) and "--ask" not in words else ""
-    if interpreter(words[0], cwd) and (rest := gate_args(words[1:], cwd)) is not None:
-        kind = gate_kind(rest, session_id)
-        return "gate_exec" if kind == "gate" and gate_repo_exec(rest, cwd) else kind
+    if interpreter(words[0], cwd) and (rest := guard_args(words[1:], cwd)):
+        if rest[0] != "gate":
+            return "gate" if rest == ["freezes"] or rest[0] == "review" or (rest[0] == "report" and len(rest) == 3) else ""
+        kind = gate_kind(rest[1:])
+        return "gate_exec" if kind == "gate" and gate_repo_exec(rest[1:], cwd) else kind
     return ""
 
 
@@ -157,11 +151,11 @@ def verdict(values: dict, approved: bool, runner: str = "") -> Decision | None:
     return Decision("allow") if approved and "pass" not in values.values() else None
 
 
-def decide(command: str, cwd: str, table: dict | None, allow_enabled: bool = True, session_id: str = "") -> Decision | None:
+def decide(command: str, cwd: str, table: dict | None, allow_enabled: bool = True) -> Decision | None:
     values = {k: table.get(k, "ask") for k in kinds(command)} if table is not None else {}
     parts, owned = [], []
     for words, here in allow.located(command, cwd):
-        kind = own(words, here, session_id)
+        kind = own(words, here)
         listed, checks = policy(words, here, kind, table, allow_enabled)
         parts.append(listed)
         owned.append(kind in ("gate", "strata"))

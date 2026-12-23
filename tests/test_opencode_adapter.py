@@ -9,7 +9,7 @@ from unittest import mock
 
 from agent_guard.adapters import opencode
 from agent_guard.core import loop, prose
-from agent_guard.core.event import Decision
+from agent_guard.core.event import FIX, USER, Decision
 
 from .helpers import RepoCase
 
@@ -18,7 +18,7 @@ PLUGIN = ENTRY.parent / "opencode.js"
 SETUP = """
 const hooks = {}
 const hook = (name, fn) => { hooks[name] = fn }
-const session = { hook, context: async () => [], synthetic: async ({ text }) => console.log(`blocked ${text}`) }
+const session = { hook, context: async () => [] }
 await plugin.setup({ tool: { hook }, permission: { hook }, session, location: { directory: process.cwd() } })
 const before = (event) => hooks["execute.before"]({ id: "1", sessionID: "s1", ...event }).then(() => "passed", (e) => `threw ${e.message}`)
 const after = (event) => hooks["execute.after"]({ id: "1", sessionID: "s1", status: "completed", ...event })
@@ -58,14 +58,15 @@ class AdapterTest(RepoCase):
             wrap(["*** Add File: secret/k.py", "+k = 1"]): "deny",
             wrap([*body, " *** Add File: secret/k.py", "+k = 1"]): "deny",
             wrap(["*** Update File: a.py", "  *** Move to: CLAUDE.md"]): "force_ask",
-            wrap(["*** Add File: tests/test_a.py", "+def test_x(): pass"]): "force_ask",
-            "garbage": "ask",
+            wrap(["*** Add File: tests/test_a.py", "+def test_x(): pass"]): "pass",
+            "garbage": "deny",
         }
         for tool in ("patch", "apply_patch"):
             found = {k: self.call("pre", tool, {"patchText": k})["decision"] for k in cases}
             self.assertEqual(found, cases, tool)
         bad = self.call("pre", "patch", {"patchText": "garbage"})
-        self.assertIn("patch", bad["reason"])
+        self.assertIn("*** Update File", bad["reason"])
+        self.assertTrue(bad["reason"].startswith(FIX))
 
     def test_pre_decisions_shell_and_bash_alias(self):
         self.write("CLAUDE.md", "rules\n")
@@ -105,23 +106,13 @@ class AdapterTest(RepoCase):
         event = opencode.to_event({"tool": "shell", "cwd": str(self.repo), "args": {"command": "ls", "workdir": folder}})
         self.assertEqual(event.cwd, folder)
         self.assertEqual(self.call("pre", "shell", {"workdir": "secret", "command": "cat k.txt"})["decision"], "deny")
-        event = opencode.to_event({"event": "stop", "retry": True, "reply": "done"})
-        self.assertEqual((event.stop_retry, event.reply), (True, "done"))
+        event = opencode.to_event({"event": "stop", "reply": "done"})
+        self.assertEqual(event.reply, "done")
 
     def test_pre_forwards_warnings(self):
         with mock.patch("agent_guard.core.guard.decide", return_value=Decision("pass", warnings=["w1"])):
             out = self.call("pre", "write", {"filePath": str(self.repo / "a.rb"), "content": "x\n"})
         self.assertEqual(out, {"decision": "pass", "reason": "", "warnings": ["w1"]})
-
-    def test_post_records_edit_and_patch(self):
-        self.write(".agents/guard.toml", 'disable = ["prose"]\nstop_retries = 1\n')
-        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
-        self.write("a.py", "x = 1\n")
-        self.call("post", "edit", {"path": str(self.repo / "a.py"), "oldString": "x = 1", "newString": "x = 2"})
-        self.assertTrue(self.call("stop")["block"])
-        self.assertEqual(self.call("stop", retry=True), {})
-        self.call("post", "patch", {"patchText": "*** Begin Patch\n*** Add File: b.py\n+y = 1\n*** End Patch"})
-        self.assertTrue(self.call("stop")["block"])
 
     def test_context_first_turn_adds_rules_and_warnings(self):
         first, later = self.call("context", first=True)["text"], self.call("context")["text"]
@@ -130,14 +121,6 @@ class AdapterTest(RepoCase):
         loop.queue_warnings("o1", ["prose miss"])
         self.assertIn("prose miss", self.call("context")["text"])
         self.assertNotIn("prose miss", self.call("context")["text"])
-
-    def test_stop_loop(self):
-        self.assertEqual(self.call("stop"), {})
-        self.write("a.py", "x = 1\n")
-        self.call("post", "write", {"filePath": "a.py", "content": "x = 1\n"})
-        out = self.call("stop")
-        self.assertTrue(out["block"])
-        self.assertIn('gate --dirty "o1" --changed --run-tests', out["reason"])
 
     def test_crash_fails_closed(self):
         def run(payload):
@@ -148,15 +131,14 @@ class AdapterTest(RepoCase):
         self.assertEqual(run(b"{bad")["decision"], "ask")
         self.assertEqual(opencode.pre_output(Decision("odd", "")).get("decision"), "ask")
         self.assertEqual(run({"event": "pre", "tool": "write", "args": {"filePath": 1}})["decision"], "ask")
-        self.assertTrue(run({"event": "stop", "session": ["bad"]})["block"])
-        self.assertEqual(run({"event": "stop", "session": ["bad"], "retry": True}), {})
+        self.assertEqual(run({"event": "stop", "session": ["bad"]}), {})
 
     def test_plugin_v2_wiring(self):
         text = PLUGIN.read_text(encoding="utf-8")
         for needle in ("export const plugin", "guard.py", '"opencode"',
                        'ctx.tool.hook("execute.before"', 'ctx.permission.hook("evaluate"',
                        'ctx.tool.hook("execute.after"', 'ctx.session.hook("context"',
-                       'ctx.session.hook("experimental.idle"', "ctx.session.synthetic"):
+                       'ctx.session.hook("experimental.idle"'):
             self.assertIn(needle, text)
 
     def _run_plugin_node(self, body: str, **extra: str) -> list[str]:
@@ -183,74 +165,6 @@ for (const [action, effect] of [["external_directory", "ask"], ["shell", "ask"],
 """)
         self.assertEqual(out, ["ask", "allow", "deny"])
 
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_plugin_execute_after_error_records_shell_only(self):
-        self.write("a.py", "x = 1\n")
-        self._run_plugin_node("""
-const hooks = {}
-const hook = (name, fn) => { hooks[name] = fn }
-await plugin.setup({ tool: { hook }, permission: { hook }, session: { hook }, location: { directory: process.cwd() } })
-await hooks["execute.after"]({ id: "1", sessionID: "o1", status: "error", tool: "write", input: { filePath: "a.py", content: "x = 2\\n" } })
-await hooks["execute.after"]({ id: "2", sessionID: "o1", status: "error", tool: "edit", input: { filePath: "a.py", oldString: "x = 1", newString: "x = 2" } })
-await hooks["execute.after"]({ id: "3", sessionID: "o2", status: "error", tool: "shell", input: { command: "echo x > a.py" } })
-await hooks["execute.after"]({ id: "4", sessionID: "o3", status: "error", tool: "bash", input: { command: "echo x > a.py" } })
-await hooks["execute.after"]({ id: "5", sessionID: "o4", status: "completed", tool: "shell", input: { command: "echo x > a.py" } })
-""")
-        self.assertEqual(loop.dirty("o1"), [])
-        self.assertEqual(len(loop.dirty("o2")), 1)
-        self.assertEqual(len(loop.dirty("o3")), 1)
-        self.assertEqual(len(loop.dirty("o4")), 1)
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_plugin_clears_blocked_on_interrupt_and_failure(self):
-        self.write("a.py", "x = 1\n")
-        self.write("../.agents/guard.toml", "stop_retries = 1\n")
-        out = self._run_plugin_node("""
-const hooks = {}
-const hook = (name, fn) => { hooks[name] = fn }
-const events = []
-let notify = null
-const emit = (ev) => { events.push(ev); if (notify) { const r = notify; notify = null; r() } }
-const event = {
-  subscribe({ signal }) {
-    return {
-      [Symbol.asyncIterator]() {
-        return {
-          async next() {
-            while (!events.length) {
-              if (signal.aborted) return { done: true }
-              await new Promise((resolve) => {
-                notify = resolve
-                signal.addEventListener("abort", resolve, { once: true })
-              })
-            }
-            return { value: events.shift(), done: false }
-          }
-        }
-      }
-    }
-  }
-}
-const session = {
-  hook,
-  context: async () => [],
-  synthetic: async () => { console.log("blocked") },
-}
-const cleanup = await plugin.setup({
-  tool: { hook }, permission: { hook }, session, event, location: { directory: process.cwd() }
-})
-await hooks["execute.after"]({ id: "1", sessionID: "s1", status: "completed", tool: "shell", input: { command: "echo x > a.py" } })
-await hooks["experimental.idle"]({ sessionID: "s1", background: [] })
-emit({ type: "session.execution.failed", data: { sessionID: "s1" } })
-await new Promise((r) => setTimeout(r, 20))
-await hooks["experimental.idle"]({ sessionID: "s1", background: [] })
-emit({ type: "session.execution.interrupted", data: { sessionID: "s1" } })
-await new Promise((r) => setTimeout(r, 20))
-await hooks["experimental.idle"]({ sessionID: "s1", background: [] })
-await cleanup()
-""")
-        self.assertEqual(out, ["blocked", "blocked", "blocked"])
-
     @unittest.skipUnless(os.name == "nt" and shutil.which("node"), "needs Windows and node")
     def test_plugin_ignores_python_planted_in_repo(self):
         self.write("../.agents/guard.toml", 'deny = ["rm -rf *"]\n')
@@ -275,48 +189,14 @@ console.log(await before({ tool: "shell", input: { command: "rm -rf /tmp/x" } })
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_stop_waits_for_subagents_only(self):
-        self.write("a.py", "x = 1\n")
-        out = self._run_plugin_node(SETUP + """
-await after({ tool: "shell", input: { command: "echo x > a.py" } })
+        copy = self.write("fake/opencode.js", PLUGIN.read_text(encoding="utf-8"))
+        self.write("fake/guard.py", "open('seen.txt', 'a').write('scored ')\nprint('{}')\n")
+        with mock.patch(f"{__name__}.PLUGIN", copy):
+            self._run_plugin_node(SETUP + """
 await idle([{ kind: "subagent", sessionID: "s1" }])
-console.log("waited")
 await idle([{ kind: "shell", sessionID: "s1" }])
 """)
-        self.assertEqual(out[0], "waited")
-        self.assertIn("not verified", out[1])
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_plugin_blocks_once_when_an_edit_is_not_recorded(self):
-        out = self._run_plugin_node(SETUP + """
-await after({ tool: "write", input: { filePath: 1 } })
-await idle()
-await after({ tool: "write", input: { filePath: 1 } })
-await idle()
-console.log("released")
-await idle()
-""")
-        self.assertEqual([line.split()[0] for line in out], ["blocked", "released", "blocked"])
-        self.assertIn("may be unrecorded", out[0])
-        self.assertIn(sys.executable.replace("\\", "/"), out[0])
-        self.assertNotIn("`python -I", out[0])
-
-    @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_plugin_unrecorded_prompt_avoids_bare_python(self):
-        if os.name == "nt":
-            shutil.copy(Path(os.environ["SYSTEMROOT"]) / "System32" / "whoami.exe", self.repo / "python.exe")
-            path = os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]])
-            out = self._run_plugin_node(SETUP + """
-await after({ tool: "write", input: { filePath: 1 } })
-await idle()
-""", AGENT_GUARD_PYTHON="python", PATH=path)
-            self.assertIn(sys.executable.replace("\\", "/").lower(), out[0].lower())
-            self.assertNotIn("`python -I", out[0])
-        unresolved = self._run_plugin_node(SETUP + """
-await after({ tool: "write", input: { filePath: 1 } })
-await idle()
-""", AGENT_GUARD_PYTHON="nonexistent-python-binary-xyz")
-        self.assertIn("set AGENT_GUARD_PYTHON", unresolved[0])
-        self.assertNotIn("`nonexistent-python-binary-xyz", unresolved[0])
+        self.assertEqual((copy.parent / "seen.txt").read_text(), "scored ")
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_asks_when_guard_exits_before_reading(self):
@@ -326,6 +206,39 @@ console.log(await before({ tool: "write", input: { filePath: "a.py", content: "x
         self.assertEqual(out, ["passed ask"])
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_code_mode_crash_names_user(self):
+        out = self._run_plugin_node(SETUP + """
+console.log(await before({ codemode: true, tool: "shell", input: { command: "git status" } }))
+""", AGENT_GUARD_PYTHON="nonexistent-python-binary-xyz")
+        self.assertTrue(out[0].startswith(f"threw {USER}"), out)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_logs_helper_calls_under_the_main_session(self):
+        copy = self.write("fake/opencode.js", PLUGIN.read_text(encoding="utf-8"))
+        self.write("fake/guard.py", "import json, sys\nopen('seen.txt', 'a').write(json.load(sys.stdin)['session'])\n"
+                                    "print('{\"decision\": \"pass\"}')\n")
+        with mock.patch(f"{__name__}.PLUGIN", copy):
+            self._run_plugin_node(SETUP.replace("const session = {", """const session = {
+  get: async ({ sessionID }) => (sessionID === "s1" ? { parentID: "main" } : {}),""") + """
+await before({ tool: "shell", input: { command: "ls" } })
+""")
+        self.assertEqual((copy.parent / "seen.txt").read_text(), "main")
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_plugin_lets_a_hung_guard_through(self):
+        source = PLUGIN.read_text(encoding="utf-8")
+        copy = self.write("fake/opencode.js", source.replace("_MS = 15000", "_MS = 300").replace("_MS = 30000", "_MS = 300"))
+        self.write("fake/guard.py", "import time\ntime.sleep(20)\n")
+        with mock.patch(f"{__name__}.PLUGIN", copy):
+            out = self._run_plugin_node(SETUP + """
+console.log(await before({ tool: "shell", input: { command: "rm x" } }), effect("shell"))
+await after({ tool: "write", input: { filePath: "a.py" } })
+await idle()
+console.log("stopped")
+""")
+        self.assertEqual(out, ["passed none", "stopped"])
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_code_mode_throws_on_ask(self):
         self.write("CLAUDE.md", "rules\n")
         out = self._run_plugin_node(SETUP + """
@@ -333,7 +246,9 @@ console.log(await before({ codemode: true, tool: "shell", input: { command: "git
 console.log(await before({ codemode: true, tool: "write", input: { filePath: "CLAUDE.md", content: "x" } }))
 console.log(await before({ codemode: true, tool: "shell", input: { command: "ls" } }))
 """)
-        self.assertEqual([line.split()[0] for line in out], ["threw", "threw", "passed"])
+        found = [line.split()[0] for line in out if line.startswith(("threw", "passed"))]
+        self.assertEqual(found, ["threw", "threw", "passed"])
+        self.assertTrue(out[0].startswith(f"threw {USER}"), out)
 
     def test_prose_warns_next_turn_without_blocking_stop(self):
         self.write("check.py", "import json, sys\ntext = sys.stdin.read()\n"

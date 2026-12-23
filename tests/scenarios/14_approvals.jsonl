@@ -2,6 +2,7 @@
 {"step":"fs","write":"tools/check.py","content":"x = 1\n"}
 {"step":"pre","tool":"bash","command":"python tools/check.py --fast","expect":"pass"}
 {"step":"pre","tool":"bash","command":"rm tools/check.py","expect":"ask"}
+{"step":"pre","tool":"bash","command":"git log --help","expect":"deny","kind_line":"fix"}
 {"step":"pre","tool":"bash","command":"timeout 60 rm tools/check.py","expect":"ask"}
 {"step":"pre","tool":"bash","command":"git status","expect":"pass"}
 {"step":"pre","tool":"bash","command":"{verify}","expect":"ask"}

@@ -1,9 +1,13 @@
 import os
+import re
 
-from . import allow, risk, seed, shell, syntax
+from . import allow, db, push, risk, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings
 from .event import Decision, Event, strongest
 from .rules import private, protected
+
+MOVES = re.compile(r"\b(?:cd|chdir|sl|set-location|pushd|push-location|popd|pop-location)\b|[()]", re.I)
+LEADS = re.compile(r"\s*(?:cd|set-location)\s", re.I)
 
 
 def private_file(event: Event) -> Decision:
@@ -15,11 +19,9 @@ def check_file(event: Event) -> Decision:
     cfg = for_path(path)
     if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
         return Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
-    if event.tool == "read":
-        return private_file(event)
-    if enabled(cfg, "protected") and protected(path, cfg):
+    if event.tool != "read" and enabled(cfg, "protected") and protected(path, cfg):
         return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
-    return strongest([private_file(event), seed.check(path, cfg) if enabled(cfg, "seed_tests") else Decision()])
+    return private_file(event)
 
 
 def check_read(event: Event) -> Decision:
@@ -52,7 +54,7 @@ def permit(decision: Decision, event: Event) -> Decision:
     cfg = for_path(resolve(".", event.cwd))
     allow_on = enabled(cfg, "allow")
     table = cfg["syntax"] if enabled(cfg, "syntax") else None
-    found = syntax.decide(event.command, event.cwd, table, allow_on, event.session_id) or decision
+    found = syntax.decide(event.command, event.cwd, table, allow_on) or decision
     if found.action == "deny":
         return Decision("deny", found.reason, decision.warnings)
     if decision.action != "pass":
@@ -69,7 +71,9 @@ def permit(decision: Decision, event: Event) -> Decision:
 
 def check_shell(command: str, cwd: str) -> list[Decision]:
     bare = shell.without_heredocs(command)
-    commands = dict.fromkeys((text, base) for text, here in allow.write_commands(bare, cwd) for base in (here, cwd))
+    lasting = bool(LEADS.match(bare)) and len(MOVES.findall(bare)) == 1
+    commands = dict.fromkeys((text, base) for text, here in allow.write_commands(bare, cwd)
+                             for base in ((here,) if lasting and os.path.isdir(here) and "[" not in here else (here, cwd)))
     bases = {base for _, base in commands} if bare != command else ()
     named = (d for base in bases for d in shell.touched(command, base, set(), shell.Configs()))
     return [*(d for text, here in commands for d in shell.check_segment(text, here)), *named]
@@ -85,16 +89,18 @@ def screen(event: Event) -> Decision:
         return strongest(check_shell(event.command, event.cwd) + denied(event.command, event.cwd))
 
 
-def decide(event: Event) -> Decision:
-    with remembered():
-        return judge(event)
+def decide(*events: Event) -> Decision:
+    with db.logged(events[0]), remembered():
+        return strongest([judge(event) for event in events])
 
 
 def judge(event: Event) -> Decision:
     if event.tool == "bash":
-        return permit(screen(event), event)
+        found, rest = push.check(event), permit(screen(event), event)
+        return rest if found.action == "pass" else strongest([found, rest])
     if event.tool == "unparsed":
-        return Decision("ask", f"agent-guard: could not parse {event.name or 'tool input'}; confirm before running.")
+        return Decision("deny", f"agent-guard: could not read this {event.name or 'patch'} call. Name each file on its own line, "
+                                "such as `*** Update File: <path>`.", fix=True)
     if event.tool in ("edit", "write"):
         return check_file(event)
     if event.tool == "read":
