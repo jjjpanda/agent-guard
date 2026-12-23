@@ -152,10 +152,12 @@ class FreezeTest(RepoCase):
         store_dir().mkdir(parents=True)
         with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
             con.execute(db.TABLES[0])
-        code = ("import sys; sys.path.insert(0, sys.argv[1]); from agent_guard.core import db; sys.stdin.readline()\n"
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from agent_guard.core import db; print(flush=True); sys.stdin.readline()\n"
                 "for _ in range(10): db.rows(\"INSERT INTO guard_calls (app, session, action) VALUES ('a', 's', 'x')\")")
-        running = [subprocess.Popen([sys.executable, "-B", "-c", code, str(ROOT)], stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                   for _ in range(8)]
+        running = [subprocess.Popen([sys.executable, "-B", "-c", code, str(ROOT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True) for _ in range(8)]
+        for process in running:
+            process.stdout.readline()
         for process in running:
             process.stdin.write("\n")
             process.stdin.flush()
