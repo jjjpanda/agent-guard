@@ -148,6 +148,23 @@ class FreezeTest(RepoCase):
             self.assertEqual(reason, f"{FIX}\n{guard.TIMED_OUT}", app)
         self.assertEqual(self.rows(), [])
 
+    def test_an_old_database_switches_to_wal_while_many_open_it(self):
+        store_dir().mkdir(parents=True)
+        with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
+            con.execute(db.TABLES[0])
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from agent_guard.core import db; sys.stdin.readline()\n"
+                "for _ in range(10): db.rows(\"INSERT INTO guard_calls (app, session, action) VALUES ('a', 's', 'x')\")")
+        running = [subprocess.Popen([sys.executable, "-B", "-c", code, str(ROOT)], stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                   for _ in range(8)]
+        for process in running:
+            process.stdin.write("\n")
+            process.stdin.flush()
+        for process in running:
+            self.assertEqual((process.communicate(timeout=30)[1], process.returncode), ("", 0))
+        with db.opened() as con:
+            self.assertEqual(con.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+            self.assertEqual(con.execute("SELECT count(*) FROM guard_calls").fetchone(), (80,))
+
     def test_a_busy_database_counts_toward_the_time_limit(self):
         with db.opened():
             pass

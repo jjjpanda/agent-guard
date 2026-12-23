@@ -81,6 +81,7 @@ NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}
 def opened(wait: float = 5):
     notes_dir().mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(store_dir() / "agent-guard.db", timeout=wait)) as con, con:
+        con.execute("PRAGMA journal_mode = WAL")
         for table in TABLES:
             con.execute(table)
         yield con
