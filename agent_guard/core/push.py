@@ -26,17 +26,12 @@ def ask(reason: str) -> Decision:
 
 
 def pushes(command: str, cwd: str) -> tuple[list[tuple[list[str], str]], bool]:
-    found, before, last = [], False, None
-    for words, here in allow.located(command, cwd):
+    found, before = [], False
+    for words, here in allow.placed(command, cwd):
         names = allow.names(words[0])
         if "git" in names and shell.git_invocation(words[1:], here)[0] == "push":
-            if found and words == last:
-                found.pop()
-            found.append((words, here))
-            last = words
-        elif found:
-            last = None if "git" in names else last
-        elif not (names & (shell.CHDIR | allow.WRAPPERS | allow.SHELLS) or words[0].isdigit() or words[0] == "push"):
+            found += [(words, here)] if (words, here) not in found else []
+        elif not found and not (names & (shell.CHDIR | allow.WRAPPERS | allow.SHELLS) or words[0].isdigit() or words[0] == "push"):
             before = True
     return found, before
 

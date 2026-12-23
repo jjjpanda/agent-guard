@@ -204,7 +204,7 @@ class PushCheckTest(PushCase):
         repo, parent = self.repo.as_posix(), self.repo.parent
         for command in ("git push", "git push origin", "git push -u origin main", "git push -u origin main 2>&1 | tail -3",
                         "git push --force-with-lease origin HEAD", "git push origin main && gh pr view", "time git push",
-                        "timeout 60 git push origin main", "bash -c 'git push origin main'", "git push origin topic",
+                        "timeout 60 git push origin main", "env X=1 git push origin main", "bash -c 'git push origin main'", "git push origin topic",
                         "git push origin --delete topic", "git push -d origin topic", "git push origin :topic",
                         "git subtree push --prefix=a origin b", "git push --dry-run --all",
                         "git push -uf origin main", "git push -fu origin main", "git push -qu origin main",
@@ -227,6 +227,7 @@ class PushCheckTest(PushCase):
         other.mkdir()
         subprocess.run(["git", "init", "-q", str(other)], check=True)
         self.assertEqual(self.kind(f"git --work-tree={repo} push origin main", other), "fix")
+        self.assertEqual(self.kind(f"git push origin main && cd {other.as_posix()} && git push origin main"), "fix")
         self.assertIn("git remote add", self.push("git push https://example.invalid/a.git main").reason)
         for command in ("git status", "echo 'git push'", "git commit -m 'git push later'", "git stash push"):
             self.assertEqual(self.kind(command), "pass", command)
