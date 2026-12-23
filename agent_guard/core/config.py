@@ -14,7 +14,7 @@ ENTRY = (GUARD_ROOT / "guard.py").as_posix()
 HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 GLOB = re.compile(r"[*?\[]")
-MEMO = {"depth": 0, "roots": {}, "loaded": {}, "sealed": {}}
+MEMO = {"depth": 0, "roots": {}, "loaded": {}, "args": {}}
 RISKY = [
     "rm *", "del *", "erase *", "rmdir *", "rd *", "Remove-Item *", "ri *", "unlink *", "shred *", "srm *",
     "truncate *", "dd *", "find * -delete *", "git reset * --hard *", "git clean *", "git restore *",
@@ -241,7 +241,7 @@ def remembered():
     finally:
         MEMO["depth"] -= 1
         if not MEMO["depth"]:
-            for key in ("roots", "loaded", "sealed"):
+            for key in ("roots", "loaded", "args"):
                 MEMO[key].clear()
 
 

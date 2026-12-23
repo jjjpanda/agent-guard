@@ -5,7 +5,7 @@ import shlex
 import sys
 from collections.abc import Iterator
 
-from .config import ENTRY, enabled, for_path, home, resolve, same, trusted_repo
+from .config import ENTRY, enabled, for_path, home, recall, resolve, same, trusted_repo
 from .shell import (
     ASSIGNMENT,
     CHDIR,
@@ -57,6 +57,10 @@ def program(token: str, base: str) -> str:
 
 
 def path_args(words: list[str], base: str) -> list[str]:
+    return recall("args", (tuple(words), base), lambda key: resolved_args(*key))
+
+
+def resolved_args(words: tuple[str, ...], base: str) -> list[str]:
     args = [words[0]]
     for token in words[1:]:
         path = resolve(token, base)
