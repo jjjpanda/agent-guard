@@ -378,9 +378,28 @@ class TeamTest(CommandCase):
         with ThreadPoolExecutor(1) as pool:
             timer = pool.submit(lambda: (time.sleep(0.4), db.rows("UPDATE goals SET state = 'stopped' WHERE id = ?", goal)))
             began = time.monotonic()
-            self.assertIn("No goal is active here", self.ok(self.ONE, "take", "--wait", 30))
+            out = self.ok(self.ONE, "take", "--wait", 30)
+            self.assertIn("The goal has ended. Stop here", out)
+            self.assertNotIn("--wait", out)
             self.assertLess(time.monotonic() - began, 10)
             timer.result()
+
+    def test_a_worker_that_joins_before_the_head_keeps_waiting(self):
+        for wait in (0, 1):
+            out = self.ok(self.ONE, "take", "--wait", wait)
+            self.assertIn("No goal is active here yet", out)
+            self.assertIn("--wait 90 ", out)
+
+    def test_a_worker_that_asks_after_the_end_is_told_to_stop(self):
+        goal = self.start("one")
+        self.ok(self.ONE, "take")
+        self.hand_in(self.ONE, 1)
+        self.merge(goal, 1)
+        self.ok(self.HEAD, "merged", 1)
+        self.ok(self.HEAD, "finish", goal)
+        out = self.ok(self.ONE, "take")
+        self.assertIn("The goal has ended. Stop here", out)
+        self.assertNotIn("--wait", out)
 
     def test_a_stopped_wait_loses_nothing(self):
         self.start()

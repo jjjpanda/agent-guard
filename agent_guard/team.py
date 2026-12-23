@@ -166,6 +166,11 @@ def active(repo: str, head: str = "") -> bool:
     return bool(db.rows("SELECT 1 FROM goals WHERE repo = ? AND state = 'active' AND ? IN ('', head)", repo, head))
 
 
+def worked(repo: str, me: str) -> bool:
+    return bool(db.rows("SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE g.repo = ? "
+                        "AND instr(t.past || ' ' || ifnull(t.worker, ''), ?)", repo, me))
+
+
 def holding(me: str) -> dict | None:
     return next(iter(db.rows(TASK + "WHERE t.state = 'claimed' AND t.worker = ?", me)), None)
 
@@ -271,7 +276,7 @@ def hand_over(task: dict, me: str) -> None:
 
 def take(root: Path, args: argparse.Namespace) -> None:
     me, repo, wait = args.name, repo_key(root), 0 if args.new else args.wait
-    end, began = time.monotonic() + wait, active(repo)
+    end, began = time.monotonic() + wait, active(repo) or worked(repo, me)
     while True:
         if task := holding(me) or claim(repo, me, args.task):
             if args.task not in (None, task["id"]):
@@ -289,8 +294,10 @@ def take(root: Path, args: argparse.Namespace) -> None:
             break
         began = live
         pause(end, me, repo)
-    print("Nothing to take yet." if live else "No goal is active here. If you worked on one, it has ended: stop, and tell the user.\n"
-          "If a head is still setting one up, wait for it.")
+    if began and not live:
+        print("The goal has ended. Stop here, and tell the user.")
+        return
+    print("Nothing to take yet." if live else "No goal is active here yet.")
     print(wait_command(root, me, "take", wait))
 
 
