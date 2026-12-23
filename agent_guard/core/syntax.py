@@ -114,18 +114,22 @@ def interpreter(token: str, cwd: str) -> bool:
     return same(allow.program(token, cwd), allow.strip_exe(sys.executable))
 
 
+def guard_kind(rest: list[str], cwd: str) -> str:
+    if rest[0] == "team" and rest[1:]:
+        return "user_only" if rest[1] in USER_TEAM else "gate"
+    if rest[0] != "gate":
+        return "gate" if rest == ["freezes"] or rest[0] == "review" or (rest[0] == "report" and len(rest) == 3) else ""
+    kind = gate_kind(rest[1:])
+    return "gate_exec" if kind == "gate" and gate_repo_exec(rest[1:], cwd) else kind
+
+
 def own(words: list[str], cwd: str) -> str:
     if not words:
         return ""
     if same(allow.program(words[0], cwd) + (".exe" if STRATA.suffix else ""), STRATA):
         return "strata" if words[1:2] in (["check"], ["score"]) and "--ask" not in words else ""
     if interpreter(words[0], cwd) and (rest := guard_args(words[1:], cwd)):
-        if rest[0] == "team" and rest[1:]:
-            return "user_only" if rest[1] in USER_TEAM else "gate"
-        if rest[0] != "gate":
-            return "gate" if rest == ["freezes"] or rest[0] == "review" or (rest[0] == "report" and len(rest) == 3) else ""
-        kind = gate_kind(rest[1:])
-        return "gate_exec" if kind == "gate" and gate_repo_exec(rest[1:], cwd) else kind
+        return guard_kind(rest, cwd)
     return ""
 
 
