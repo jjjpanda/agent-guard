@@ -260,7 +260,8 @@ class GuardTest(RepoCase):
         for command in (f"Remove-Item -LiteralPath {out}/zz.txt -Confirm:$false", f"rm -rf {out}/zz",
                         f"cd {out} && sed -i s/a/b/ build.py", f"cd {out} && for f in a b; do cp $f x/$f; done",
                         f"cd {out} && cat > t.py", "git reset --soft f8b552f", f"cd {out} && echo x > t.py; cd ..",
-                        f"cd {out}; (sed -i s/a/b/ build.py)", f"cd {out}; cd missing; sed -i s/a/b/ build.py"):
+                        f"cd {out}; (sed -i s/a/b/ build.py)", f"cd {out}; cd missing; sed -i s/a/b/ build.py",
+                        'cd "$HOME/repo" && sed -i s/a/b/ build.py'):
             with self.subTest(command):
                 decision = decide(Event("bash", command=command, cwd=str(GUARD_ROOT)))
                 self.assertNotIn("protected", decision.reason)
@@ -272,7 +273,7 @@ class GuardTest(RepoCase):
                         f"true || cd {out}; sed -i s/a/b/ guard.py", "cd missing; sed -i s/a/b/ guard.py",
                         f"cd {out}; cd -; sed -i s/a/b/ guard.py", f"cd {out}; cd $OLDPWD; sed -i s/a/b/ guard.py",
                         f'cd {out} && ls; cd "$CLAUDE_PROJECT_DIR" && sed -i s/a/b/ guard.py',
-                        f"cd {out}; cd $env:CLAUDE_PROJECT_DIR; sed -i s/a/b/ guard.py",
+                        f"cd {out}; cd $env:CLAUDE_PROJECT_DIR; sed -i s/a/b/ guard.py", 'cd "$X" && sed -i s/a/b/ guard.py',
                         f"cd {out}; cd `git rev-parse --show-toplevel`; sed -i s/a/b/ guard.py",
                         f"cd {out}; cd {GUARD_ROOT.as_posix()}; sed -i s/a/b/ guard.py", f"cd {out}; cat > {ENTRY}",
                         "cd agent_guard; cd missing; sed -i s/a/b/ cli.py", "cd agent_guard && cd .. && rm guard.py"):

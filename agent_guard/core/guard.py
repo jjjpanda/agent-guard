@@ -72,7 +72,8 @@ def permit(decision: Decision, event: Event) -> Decision:
 def check_shell(command: str, cwd: str) -> list[Decision]:
     bare = shell.without_heredocs(command)
     placed = list(allow.write_commands(bare, cwd))
-    first = next((here for _, here in placed if here != cwd), "") if LEADS.match(bare) and not BACK.search(bare) else ""
+    lead = LEADS.match(bare)
+    first = next((here for _, here in placed if here != cwd), "") if lead and not BACK.search(bare, lead.end()) else ""
     start = first if os.path.isdir(first) and "[" not in first else cwd
     commands = dict.fromkeys((text, base) for text, here in placed for base in (here, start))
     bases = {base for _, base in commands} if bare != command else ()
