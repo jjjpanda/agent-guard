@@ -97,7 +97,7 @@ On Windows, use a full Python path in hook commands, since `cmd` runs a `python.
 - **Git hooks:** `python -I -S guard.py gate --install-hooks`.
   - Install and every session start write a global commit-msg hook to `~/.gitconfig`, unless `commit` is disabled there.
   - On Windows it starts without `sh`, which can't run in Codex's sandbox. This needs a working `python` on `PATH` and no space in the guard's path.
-    - If commits fail with "cannot spawn" in one app, that app has no `python` on its `PATH`.
+    - If commits fail with "cannot spawn", check that `python` is on that app's `PATH`, and that `commit-msg` is in the guard's folder. A new session writes it again.
   - A repo's own `sh` hooks, such as the guard's `pre-commit`, still fail in that sandbox. The user makes those commits.
   - It blocks commits in every repo unless author and committer use a GitHub noreply email, and blocks agent attribution lines.
   - Opt a repo out with `disable = ["commit"]`.

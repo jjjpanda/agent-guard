@@ -12,7 +12,7 @@ from agent_guard import scanners
 from agent_guard.core import verification
 from agent_guard.core.config import GUARD_ROOT, enabled, load
 from agent_guard.gate import files, main, tools
-from agent_guard.gate.install import check_hooks, current, ensure_global, global_command, global_set, installed, launcher, python_on_path, sync_global
+from agent_guard.gate.install import check_hooks, current, ensure_global, global_command, global_set, installed, launcher, launcher_text, python_on_path, sync_global
 
 from .helpers import IDENTITY, RepoCase
 
@@ -379,8 +379,11 @@ class GateTest(RepoCase):
         self.assertIn("wrote the global commit-msg hook", ensure_global())
         self.assertEqual(self.git(*command).strip(), launcher().as_posix())
         self.assertTrue(launcher().read_text(encoding="utf-8").startswith("#!/usr/bin/python\n"))
-        with mock.patch("agent_guard.gate.install.launcher_ready", return_value=False):
+        with mock.patch.object(sys, "executable", "C:/gone/python.exe"):
+            gone = launcher_text()
+        with mock.patch.object(Path, "read_text", return_value=gone):
             self.assertFalse(global_set())
+        self.assertTrue(global_set())
 
     @unittest.skipUnless(os.name == "nt", "Git only needs this on Windows")
     def test_python_on_path_ignores_the_opened_folder_and_broken_ones(self):

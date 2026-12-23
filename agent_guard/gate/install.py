@@ -24,7 +24,8 @@ def launcher_text() -> str:
 
 def launcher_ready() -> bool:
     try:
-        return f"'{(GUARD_ROOT / 'guard.py').as_posix()}', 'gate'" in launcher().read_text(encoding="utf-8")
+        found = re.search(r"\['([^']+)', '-I', '-S', '([^']+)', 'gate'", launcher().read_text(encoding="utf-8"))
+        return bool(found) and Path(found[1]).is_file() and found[2] == (GUARD_ROOT / "guard.py").as_posix()
     except (OSError, UnicodeDecodeError):
         return False
 
