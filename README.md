@@ -7,7 +7,7 @@ Guardrails for Claude Code, Antigravity, Codex and opencode. Python 3.11+; the h
 A small set of shared rules for coding agents. It runs as a hook in each one.
 
 - **Commands:** your safe list runs. Risky ones, like `rm` or `git push`, ask first.
-- **Pushing:** in a trusted repo, a commit must pass its checks before an agent can push it. The user approves each push.
+- **Pushing:** in a trusted repo, a commit needs passing checks and a review before an agent can push it. The user approves each push.
 - **Replies:** they should be short and clear.
 
 Each agent app, or harness, has its own permission checks. The guard goes first, and the harness judges the rest.
@@ -108,6 +108,21 @@ On Windows, use a full Python path in hook commands, since `cmd` runs a `python.
 - Push one branch by name, in a command of its own. Other forms are blocked, and the message says what to run.
 - On a first push to an empty remote, every line is new. For an old project, turn off `comments` and `ratchet`.
 - In an untrusted repo a push only asks. In Codex the user runs the push.
+
+## Review before a push
+
+A fresh agent, in any app, looks at each push after the checks pass. All commands start with `python -I -S guard.py review` and take `--repo <path>`.
+
+| Command | What it does |
+|---|---|
+| `ask <remote> --as <name> --brief <file>` | Opens a review of the current commit, and says what to tell the reviewer |
+| `take <number> --as <name>` | Claims it, and prints the commits, the goal and what to do |
+| `answer <number> --as <name> <answer>` | Saves `pass`, `skip`, `second`, or `findings --findings <file>` |
+| `show <number>` | Prints everything about it |
+
+- **Name:** give your app, such as `codex`, and you get a name such as `codex-7f3a`. Use that from then on.
+- **Reviewer:** never the author, or someone who already reviewed that commit.
+- **Findings:** the agent fixes them and asks again. After three rounds, the user decides.
 
 ## Repository trust
 

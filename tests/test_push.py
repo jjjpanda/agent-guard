@@ -175,9 +175,14 @@ class PushCheckTest(PushCase):
         found = self.push(command, cwd)
         return "fix" if found.action == "deny" and found.fix else found.action
 
-    def check(self, *names):
-        code, out = self.gate("--push", *(names or ("origin",)))
+    def check(self):
+        code, out = self.gate("--push", "origin")
         self.assertEqual(code, 0, out)
+        self.assertEqual(self.kind("git push origin HEAD"), "fix")
+        key = (repo_key(self.repo), "origin", self.head())
+        number = db.add_review(*key[:2], "main", db.saved_check(*key)[1], key[2], "goal", "claude-0001")
+        db.take_review(number, "codex-7f3a")
+        db.answer_review(number, "codex-7f3a", "pass", None)
 
     def test_block_names_the_command_and_a_new_commit_blocks_again(self):
         found = self.push("git push origin main")
@@ -187,7 +192,7 @@ class PushCheckTest(PushCase):
         self.check()
         found = self.push("git push origin main")
         self.assertEqual(found.action, "ask")
-        self.assertIn("push of 1 commit to origin/main. Tests: none in this project. Force: no.", found.reason)
+        self.assertIn("push of 1 commit to origin/main. Tests: none in this project. Review 1 by codex-7f3a: pass, round 1. Force: no.", found.reason)
         self.assertIn("Force: yes.", self.push("git push -f origin HEAD").reason)
         self.assertIn("Ask the user to run the push.", self.push("git push", app="codex").reason)
         self.save("b.py", "y = 1\n")
