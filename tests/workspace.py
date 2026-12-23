@@ -64,7 +64,7 @@ def init_repo(root: Path) -> None:
 
 def commit_all(root: Path, message: str = "base") -> None:
     git(root, "add", "-A")
-    git(root, "commit", "-q", "-m", message)
+    git(root, "commit", "-q", "--no-verify", "-m", message)
 
 
 def _single_toml() -> str:

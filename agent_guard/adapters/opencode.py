@@ -1,8 +1,9 @@
 import json
 import sys
+from dataclasses import replace
 
-from ..core import brevity, guard, loop, patch
-from ..core.event import Decision, Event, strongest
+from ..core import brevity, db, guard, loop, patch
+from ..core.event import USER, Decision, Event, explained
 from ..gate.install import sync_global
 from . import working_directory
 
@@ -23,8 +24,8 @@ def to_event(payload: dict) -> Event:
         patterns=[pattern] if isinstance(pattern, str) else [],
         cwd=working_directory(payload.get("cwd", ""), data.get("workdir")),
         session_id=payload.get("session", ""),
-        stop_retry=bool(payload.get("retry")),
         reply=payload.get("reply") or "",
+        app="opencode",
     )
 
 
@@ -36,13 +37,14 @@ def events(payload: dict) -> list[Event]:
 
 
 def pre_output(decision: Decision) -> dict:
-    out = {"decision": VERDICT.get(decision.action, "ask"), "reason": decision.reason}
+    out = {"decision": VERDICT.get(decision.action, "ask"), "reason": explained(decision)}
     return out | {"warnings": decision.warnings} if decision.warnings else out
 
 
 def context(payload: dict) -> dict:
     cwd = payload.get("cwd", "")
-    warnings = loop.take_warnings(payload.get("session", ""))
+    session = payload.get("session", "")
+    warnings = [*loop.take_warnings(session), db.freeze_note("opencode", session)]
     texts = [brevity.session_prompt(cwd), sync_global(cwd)] if payload.get("first") else []
     return {"text": "\n".join(t for t in [*warnings, *texts, brevity.prompt(cwd)] if t)}
 
@@ -50,27 +52,20 @@ def context(payload: dict) -> dict:
 def handle(payload: dict) -> dict:
     kind, event = payload["event"], to_event(payload)
     if kind == "pre":
-        found = [guard.decide(e) for e in events(payload)]
-        return pre_output(found[0] if len(found) == 1 else strongest(found))
-    if kind == "post":
-        for each in events(payload):
-            if each.tool == "bash" or not payload.get("error"):
-                loop.record_edit(each)
-        return {}
+        decision = guard.decide(*events(payload))
+        blocked = payload.get("codemode") and decision.action in ("ask", "force_ask")
+        return pre_output(replace(decision, action="deny") if blocked else decision)
     if kind == "context":
         return context(payload)
     if kind == "stop":
-        decision = loop.stop(event)
-        return {"block": True, "reason": decision.reason} if decision.action != "pass" else {}
+        loop.score_reply(event)
     return {}
 
 
 def failed(payload, error: Exception) -> dict:
-    reason = f"agent-guard: hook failed ({type(error).__name__}: {error}); manual review required."
-    fields = payload if isinstance(payload, dict) else {}
-    if fields.get("event") == "stop":
-        return {} if fields.get("retry") else {"block": True, "reason": reason}
-    return {"decision": "ask", "reason": reason}
+    if isinstance(payload, dict) and payload.get("event") == "stop":
+        return {}
+    return {"decision": "ask", "reason": f"{USER} The hook failed ({type(error).__name__}: {error})."}
 
 
 def main() -> int:

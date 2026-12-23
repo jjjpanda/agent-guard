@@ -1,25 +1,18 @@
 import json
 import os
+import re
 import shlex
 import subprocess
 
 from .config import draft
-from .event import Decision
 from .state import session_file
 
-SUBSTRATE = ("agent-guard: you are made of text; the user is a person with a body, limited time and limited attention. "
-             "Rewrite the reply for that person.")
 NEXT_TURN = "agent-guard: your previous reply missed strata. Keep your next reply short and clear for a human reader."
-ESCALATE = ("agent-guard: your recent replies missed strata. "
-            "Before sending your next reply, write a draft and check it with strata until it passes.")
-
-OUTLINE = ("strata read these clauses. Each row: number, line, role, words, ->parent clause, [topics shared with other clauses]. "
-           "Cut, merge or move clauses; do not send this list:")
 UNSCORED = "agent-guard: your previous reply was not scored. Tell the user why:"
 
-
-def reword(reason: str, lead: str) -> str:
-    return reason.replace(SUBSTRATE, lead, 1)
+HEADING = re.compile(r"#{2,4} ")
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+DOC_LIMITS = ("--reply-words", "300", "--code-spans", "30", "--peak-live", "8")
 
 
 def configured(cfg: dict) -> str:
@@ -53,9 +46,11 @@ def detail(args: list[str]) -> str:
     return draft_hint(command and f"{command} --detail", "\nFor detail")
 
 
-def outlined(result: dict) -> str:
-    outline = result.get("outline")
-    return f"\n{OUTLINE}\n{outline}" if isinstance(outline, str) and outline.strip() else ""
+def fixes(result: dict) -> str:
+    worst = {}
+    for problem in result.get("problems") or []:
+        worst.setdefault(problem["rule"], problem)
+    return "".join(f"\n- {'Reply' if p['line'] is None else 'Line ' + str(p['line'])}: {p['fix']}" for p in worst.values())
 
 
 def score(reply: str, args: list[str], cwd) -> dict:
@@ -73,21 +68,44 @@ def score(reply: str, args: list[str], cwd) -> dict:
     return result if isinstance(result, dict) else {"error": out.stderr.strip() or "strata gave no valid result"}
 
 
-def evaluate(result: dict, args: list[str]) -> tuple[Decision, dict | None]:
+def check(reply: str, command: str, cwd) -> tuple[list[str], dict | None]:
+    if not command or not reply.strip():
+        return [], None
+    args = split(command)
+    result = score(reply, args, cwd)
     if result.get("error"):
-        return Decision(warnings=[f"{UNSCORED} {result['error']}"]), None
+        return [f"{UNSCORED} {result['error']}"], None
     if not isinstance(result.get("passed"), bool):
-        return Decision(), None
+        return [], None
     limits = result.get("limits")
     limits = limits if isinstance(limits, dict) else {}
     if result["passed"]:
-        return Decision(), limits
-    return Decision("deny", f"{SUBSTRATE}\n{result.get('report', '')}{outlined(result)}{detail(args)}"), limits
+        return [], limits
+    return [f"{NEXT_TURN}\n{result.get('report', '')}{fixes(result)}{detail(args)}"], limits
 
 
-def check(reply: str, command: str, cwd, cached: dict | None = None) -> tuple[Decision, dict | None]:
-    if not command or not reply.strip():
-        return Decision(), None
-    args = split(command)
-    result = cached if cached is not None else score(reply, args, cwd)
-    return evaluate(result, args)
+def sections(text: str) -> list[tuple[int, int, str]]:
+    lines, starts, fence = text.splitlines(), [1], ""
+    for k, line in enumerate(lines, 1):
+        mark = FENCE.match(line)
+        if mark and not fence:
+            fence = mark[1]
+        elif mark and mark[1].startswith(fence) and line.strip() == mark[1]:
+            fence = ""
+        elif not fence and k > 1 and HEADING.match(line):
+            starts.append(k)
+    ends = [start - 1 for start in starts[1:]] + [len(lines)]
+    return [(start, end, "\n" * (start - 1) + "\n".join(lines[start - 1:end])) for start, end in zip(starts, ends)]
+
+
+def doc_args(cfg: dict) -> list[str]:
+    args = split(configured(cfg))
+    return [arg for arg in args if arg != "--ask"] + [*DOC_LIMITS] if "score" in args else []
+
+
+def check_section(rel: str, start: int, text: str, args: list[str], cwd) -> list[str]:
+    result = score(text, args, cwd)
+    if result.get("error"):
+        return [f"{rel}:{start}: section was not scored: {result['error']}"]
+    worst = {p["rule"]: p for p in reversed(result.get("problems") or [])}
+    return [f"{rel}:{p['line'] or start}: {p['fix']}" for p in worst.values()]

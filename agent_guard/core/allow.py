@@ -5,7 +5,7 @@ import shlex
 import sys
 from collections.abc import Iterator
 
-from .config import ENTRY, enabled, for_path, home, resolve, same, trusted_repo
+from .config import ENTRY, enabled, for_path, home, recall, resolve, same, trusted_repo
 from .shell import (
     ASSIGNMENT,
     CHDIR,
@@ -23,26 +23,27 @@ from .shell import (
 
 RUNNERS = {"py", "node", "npx", "deno", "bun", "bunx", "tsx", "ts-node", "ruby", "perl", "php", "lua"}
 PYTHON_NAME = re.compile(r"^python(?:\d[\d.]*|w)?$")
-SUBSTAGE = re.compile(r"&&|\|\||[;|\r\n`]|(?<![<>])&|&(?!(?:\d+|-)(?:[\s;|&<>()`]|$))|[$<>]\(")
+SUBSTAGE = re.compile(r"&&|\|\||[;|\r\n`]|(?<![<>])&|&(?!(?:\d+|-)(?:[\s;|&<>()`]|$))|[$<>]\(|(?<!\S)[{}](?!\S)")
 EXTS = (".exe", ".cmd", ".bat")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "eval", "parallel", "iex",
           "invoke-expression", "trap", "su", "runuser", "script", "flock", "taskset", "chrt", "source", "."}
 EXEC_FLAGS = {"-exec", "-execdir", "-ok", "-okdir"}
 WRAPPERS = {"timeout", "nice", "env", "sudo", "doas", "xargs", "stdbuf", "nohup", "time", "command", "builtin", "exec",
             "ionice", "watch", "coproc", "setsid", "unbuffer", "if", "then", "else", "elif", "do", "while", "until",
-            "!", "{"}
+            "!"}
 FRONTENDS = {"uv": ("run", ""), "poetry": ("run", ""), "npm": ("exec", "npx")}
 LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox", "nox", "npm", "pnpm", "yarn", "cargo",
              "go", "gradle", "gradlew", "mvn", "mvnw", "ant", "dotnet", "cmake", "ctest", "ninja", "meson", "bazel",
              "jest", "vitest", "mocha", "bundle", "rails", "composer", "mix", "sbt", "swift", "stack", "cabal", "uv",
              "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke", "pip", "pip3", "pipx"}
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
+SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
 
 
-def verify_command(session_id: str) -> str:
+def guard_command(*args) -> str:
     exe = sys.executable.replace("\\", "/")
     python = f'"{exe}"' if " " in exe else exe
-    return f'{python} -I -S "{ENTRY}" gate --dirty "{session_id}" --changed --run-tests'
+    return " ".join([python, "-I", "-S", f'"{ENTRY}"', *map(str, args)])
 
 
 def strip_exe(path: str) -> str:
@@ -56,6 +57,10 @@ def program(token: str, base: str) -> str:
 
 
 def path_args(words: list[str], base: str) -> list[str]:
+    return recall("args", (tuple(words), base), lambda key: resolved_args(*key))
+
+
+def resolved_args(words: tuple[str, ...], base: str) -> list[str]:
     args = [words[0]]
     for token in words[1:]:
         path = resolve(token, base)
@@ -69,11 +74,33 @@ def folded(text: str, i: int, loose: bool) -> str:
     return os.path.normcase(text) if loose or i == 0 or ("/" in text and not text.startswith("-")) else text
 
 
+def word_fits(word: str, pat: str, index: int, loose: bool) -> bool:
+    if not SHORT_FLAG.fullmatch(pat):
+        word, pat = folded(word, index, loose), folded(pat, index, loose)
+    return fnmatch.fnmatchcase(word, pat)
+
+
 def fits(words: list[str], pattern: list[str], loose: bool = False) -> bool:
-    if pattern and pattern[-1] == "*":
-        return len(words) >= len(pattern) - 1 and fits(words[:len(pattern) - 1], pattern[:-1], loose)
-    return len(words) == len(pattern) and all(
-        fnmatch.fnmatchcase(folded(w, i, loose), folded(p, i, loose)) for i, (w, p) in enumerate(zip(words, pattern)))
+    if not loose:
+        if pattern[-1:] == ["*"]:
+            return len(words) >= len(pattern) - 1 and fits(words[:len(pattern) - 1], pattern[:-1])
+        return len(words) == len(pattern) and all(word_fits(w, p, i, loose) for i, (w, p) in enumerate(zip(words, pattern)))
+    wi = pi = 0
+    star = -1
+    mark = 0
+    while wi < len(words):
+        if pi < len(pattern) and pattern[pi] == "*":
+            star, mark, pi = pi, wi, pi + 1
+        elif pi < len(pattern) and word_fits(words[wi], pattern[pi], wi, loose):
+            wi, pi = wi + 1, pi + 1
+        elif star >= 0:
+            mark += 1
+            wi, pi = mark, star + 1
+        else:
+            return False
+    while pi < len(pattern) and pattern[pi] == "*":
+        pi += 1
+    return pi == len(pattern)
 
 
 def strip_ext(name: str) -> str:
@@ -123,14 +150,19 @@ def heads(command: str):
             yield item
 
 
-def located(command: str, cwd: str):
+def placed(command: str, cwd: str):
     here = cwd
     for head in heads(command):
-        if cwd != here:
-            yield head, cwd
         yield head, here
         if names(head[0]) & CHDIR and (dirs := operands(head[1:])):
             here = resolve(dirs[-1], here)
+
+
+def located(command: str, cwd: str):
+    for head, here in placed(command, cwd):
+        if cwd != here:
+            yield head, cwd
+        yield head, here
 
 
 def write_commands(command: str, cwd: str) -> Iterator[tuple[str, str]]:
@@ -170,6 +202,16 @@ def named_heads(found: set[str], rest: list[str]):
         yield from command_heads(rest[1:])
 
 
+def wrapper_heads(found: set[str], rest: list[str]):
+    for j, word in enumerate(rest):
+        if word.startswith("-") and "=" in word:
+            yield word.split("=", 1)[1]
+        elif not word.startswith("-"):
+            if "watch" in found or ("env" in found and j > 0 and rest[j - 1] in ("-S", "--split-string")):
+                yield word
+            yield from command_heads(rest[j:])
+
+
 def command_heads(words: list[str]):
     i = 0
     while i < len(words) and ASSIGNMENT.match(words[i]):
@@ -186,14 +228,8 @@ def command_heads(words: list[str]):
                 yield from command_heads(words[j:])
     yield from frontend_heads(found, words[i + 1:])
     yield from named_heads(found, words[i + 1:])
-    if not found & WRAPPERS:
-        return
-    for j in range(i + 1, len(words)):
-        if words[j].startswith("-") and "=" in words[j]:
-            yield words[j].split("=", 1)[1]
-        elif not words[j].startswith("-"):
-            yield words[j]
-            yield from command_heads(words[j:])
+    if found & WRAPPERS:
+        yield from wrapper_heads(found, words[i + 1:])
 
 
 def skips(rest: list[str]):
@@ -248,8 +284,8 @@ def trusted(base, cfg: dict, key: str, words: list[str]) -> bool:
 def ruled(words: list[str], cwd: str, key: str) -> bool:
     if (cfg := asking(" ".join(words), cwd, key)) is None:
         return False
-    return any(matches_rule(words, p, str(base), cwd, key == "allow") for base, p in cfg[key]
-               if trusted(base, cfg, key, words))
+    return any(matches_rule(words, p, str(base), cwd, key == "allow") and trusted(base, cfg, key, words)
+               for base, p in cfg[key])
 
 
 def rule_hits(command: str, cwd: str, key: str) -> list[bool]:
@@ -262,7 +298,7 @@ def rule_hit(command: str, cwd: str, key: str) -> bool:
 
 def rule_reason(command: str, cwd: str) -> str:
     if rule_hit(command, cwd, "ask"):
-        return "agent-guard: command matches ask rule in .agents/guard.toml; confirm before running."
+        return "agent-guard: command matches an ask rule (built in, or from .agents/guard.toml); confirm before running."
     return ""
 
 
@@ -284,9 +320,3 @@ def runner(command: str, cwd: str) -> str:
     found = (runner_name(words[0]) for text in dict.fromkeys((command, expanded(command)))
              for words, _ in located(text, cwd))
     return next((name for name in found if name), "")
-
-
-def runner_reason(command: str, cwd: str) -> str:
-    if not (name := runner(command, cwd)):
-        return ""
-    return f"agent-guard: {name} is not allow-listed; confirm before running."

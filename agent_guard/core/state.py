@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import re
@@ -13,11 +12,6 @@ from .config import state_dir
 def session_file(session_id: str, kind: str) -> Path:
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", session_id or "default")
     return state_dir() / kind / f"{safe}.json"
-
-
-def pass_file(root) -> Path:
-    digest = hashlib.sha1(os.path.normcase(os.path.realpath(root)).encode()).hexdigest()[:16]
-    return state_dir() / "passed" / digest
 
 
 def load(path: Path, default):

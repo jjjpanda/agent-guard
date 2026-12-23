@@ -3,14 +3,23 @@ import re
 import shlex
 from itertools import islice
 
-from . import seed
-from .config import enabled, for_path, matches, resolve, sealed_below
+from .config import (
+    GLOB,
+    enabled,
+    for_path,
+    matches,
+    repo_root,
+    resolve,
+    sealed_below,
+    spellings,
+)
 from .event import Decision
-from .rules import protected
+from .rules import private, protected
 
 MOVES = {"mv", "move", "move-item", "mi"}
 TARGET_DIRECTORY = {"cp", "mv", "install", "ln"}
-TRANSFERS = MOVES | {"cp", "copy", "copy-item", "cpi", "install", "rsync", "ln"}
+COPIES = {"cp", "copy", "copy-item", "cpi"}
+TRANSFERS = MOVES | COPIES | {"install", "rsync", "ln"}
 WRITERS = TRANSFERS | {"set-content", "add-content", "out-file", "tee-object", "tee", "sc", "ac", "new-item",
                        "rename-item", "remove-item", "rm", "rmdir", "del", "erase", "ren", "touch", "ni",
                        "rni", "ri", "truncate", "patch"}
@@ -26,6 +35,8 @@ ANY_REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:(?<!\S)\d+)?"
                           rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(?:\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)|{INPUT_REDIRECT})")
 PS_ARROW = re.compile(r"(?<!\S)([\w.:\\/]*[-=])>(?![>&|])")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
+NO_ATTACHED = {"rm", "rmdir", "del", "erase", "copy", "copy-item", "cpi", "move", "move-item", "mi"}
+PS_SWITCHES = {"-force", "-recurse", "-passthru", "-whatif", "-confirm"}
 GIT_MUTATORS = {"mv", "rm", "checkout", "restore", "apply", "reset"}
 GIT_VALUE_OPTS = {"-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
 PS_PATH_FLAGS = {"-path", "-filepath", "-literalpath", "-lp", "-pspath"}
@@ -36,10 +47,6 @@ PS_CREATORS = {"new-item", "ni"}
 PS_RENAMERS = {"rename-item", "rni", "ren"}
 PS_REMOVERS = {"remove-item", "ri"}
 PS_WRITERS = PS_CREATORS | PS_RENAMERS | PS_CONTENT | PS_REMOVERS
-POSIX_VALUE_FLAGS = {
-    "touch": {"-d", "--date", "-r", "--reference", "-t"},
-    "truncate": {"-s", "--size", "-r", "--reference"},
-}
 CHDIR = {"cd", "chdir", "set-location", "sl", "pushd", "push-location"}
 TOKEN = re.compile(r'"([^"]+)"|\'([^\']+)\'|([^\s"\'<>|;&(),]+)')
 SEGMENTS = re.compile(r";|&&|\|\||[\r\n]")
@@ -50,6 +57,34 @@ DECLARERS = {"export", "declare", "local", "readonly", "typeset"}
 DQUOTE_BAD = set("$`\r\n")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC = re.compile(r"<<-?\s*[\\'\"]?[A-Za-z_]")
+HEREDOC_BODY = re.compile(r"(?<!<)<<-?[ \t]*['\"\\]?([A-Za-z_][\w.-]*)['\"]?([^\n]*)\n(?:.*?\n)??[ \t]*\1[ \t]*\r?(?=\n|$)", re.DOTALL)
+DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
+REMOTE = re.compile(r"^(?!file:)[a-z][a-z0-9+.-]+://", re.I)
+UPLOAD = re.compile(r"(?:-[A-Za-z]|[\w.-]+=)?@+(?=.)")
+
+
+def operand_names(token: str) -> tuple[list[str], str]:
+    if token.startswith("-") and (":" in token or "=" in token):
+        flag, value = ps_split_flag(token)
+        token = value if "@" not in flag else token
+    if found := UPLOAD.match(token):
+        names, tail = operand_names(token[found.end():])
+        return [token, *names], tail
+    if token.startswith("-") or not token or REMOTE.match(token):
+        return [], ""
+    drive = 2 if DRIVE_PATH.match(token) else 0
+    head, _, tail = token[drive:].partition(":")
+    if os.name == "nt" and tail.startswith("//"):
+        tail = ""
+    return list(dict.fromkeys([token, token[:drive] + head if head else token])), tail
+
+
+def operand_paths(token: str, here: str) -> list[str]:
+    names, tail = operand_names(token)
+    root = repo_root(resolve(".", here))
+    pairs = [(name, here) for name in (*names, tail) if name]
+    pairs += [(tail, str(root))] if tail and root is not None else []
+    return [path for name, base in pairs for path in spellings(name, base)]
 
 
 def quote_end(command: str, start: int) -> int | None:
@@ -106,6 +141,10 @@ def masked(command: str) -> str | None:
     return "".join(out)
 
 
+def wildcard(command: str) -> bool:
+    return bool(GLOB.search(masked(command) or command))
+
+
 def without_arrows(text: str) -> str:
     mask = masked(text) or ""
     arrows = {m.end() - 1 for m in PS_ARROW.finditer(mask)}
@@ -138,7 +177,10 @@ def lex_words(text: str) -> list[str] | None:
 
 
 def command(stage: str) -> tuple[str, list[str]]:
-    words = tokens(stage)
+    return named(tokens(stage))
+
+
+def named(words: list[str]) -> tuple[str, list[str]]:
     while words and ASSIGNMENT.match(words[0]):
         words.pop(0)
     if not words:
@@ -150,14 +192,14 @@ def operands(args: list[str]) -> list[str]:
     return [a for a in args if not a.startswith("-")]
 
 
-def candidates(args: list[str]) -> list[str]:
+def candidates(args: list[str], attached: bool = True) -> list[str]:
     found = []
     for arg in args:
         if not arg.startswith("-"):
             found.append(arg)
         elif "=" in arg:
             found.append(arg.split("=", 1)[1])
-        elif not arg.startswith("--"):
+        elif attached and not arg.startswith("--") and arg.lower() not in PS_SWITCHES:
             found += [arg[k:] for k in range(2, len(arg))]
     return found
 
@@ -285,35 +327,38 @@ def ps_writer_targets(name: str, args: list[str], cwd: str) -> list[str]:
     return []
 
 
-def git_write_targets(args: list[str], cwd: str, after: bool) -> list[str]:
+def git_write_targets(args: list[str], cwd: str) -> list[str]:
     sub, rest, base = git_invocation(args, cwd)
-    if sub not in GIT_MUTATORS:
+    if sub not in GIT_MUTATORS or "--check" in rest or (sub == "reset" and "--soft" in rest):
         return []
-    return [base] if after else [resolve(t, base) for t in candidates(rest)] or [base]
+    return [resolve(t, base) for t in candidates(rest)] or [base]
 
 
-def ps_or_writer_targets(name: str, args: list[str], stage: str, cwd: str, after: bool) -> list[str]:
+def ps_or_writer_targets(name: str, args: list[str], stage: str, cwd: str) -> list[str]:
     if name in PS_WRITERS:
-        found = ps_writer_targets(name, args, cwd)
-        return found if after else found + candidates(args)
-    if call := DOTNET_WRITER.search(stage):
-        return operands(tokens(stage[call.end():]))[:1] if after else candidates(args)
-    if after and name == "patch":
-        return [".", *operands(args)]
+        return ps_writer_targets(name, args, cwd) + candidates(args, False)
+    if DOTNET_WRITER.search(stage):
+        return candidates(args)
     if name in WRITERS:
-        return ps_positional(args, POSIX_VALUE_FLAGS.get(name, set())) if after else candidates(args)
-    return git_write_targets(args, cwd, after) if name == "git" else []
+        return candidates(args, name not in NO_ATTACHED)
+    return git_write_targets(args, cwd) if name == "git" else []
 
 
-def write_targets(stage: str, cwd: str, after: bool) -> list[str]:
+def copy_targets(name: str, args: list[str], cwd: str) -> list[str]:
+    sources, dest, _ = destinations(name, args)
+    only_read = {s for s in sources if len(sources) == 1 and s != dest and os.path.isfile(resolve(s, cwd))}
+    return [a for a in candidates(args, name not in NO_ATTACHED) if a not in only_read]
+
+
+def write_targets(stage: str, cwd: str) -> list[str]:
     name, args = command(stage)
     if name == "dd":
         return dd_targets(stage)
-    if after and name in TRANSFERS:
-        return transfer_edits(name, args, cwd)
+    if name in COPIES:
+        return copy_targets(name, args, cwd)
     if name in IN_PLACE and any(IN_PLACE[name].match(a) for a in args):
-        return in_place_files(name, args) if after else candidates(args)
-    return ps_or_writer_targets(name, args, stage, cwd, after)
+        return in_place_files(name, named([w for w in lex_words(stage) or tokens(stage) if w])[1])
+    return ps_or_writer_targets(name, args, stage, cwd)
 
 
 def git_help(stage: str) -> bool:
@@ -332,6 +377,10 @@ class Configs(dict):
         return self[directory]
 
 
+def without_heredocs(command: str) -> str:
+    return HEREDOC_BODY.sub(r"\2", command)
+
+
 def without_redirects(segment: str) -> str:
     return REDIRECT.sub(lambda m: m[0] if m[0][0] in "\"'" else " ", segment)
 
@@ -340,10 +389,10 @@ def strip_redirects(segment: str) -> str:
     return ANY_REDIRECT.sub(lambda m: m[0] if m[0][0] in "\"'" else " ", segment)
 
 
-def write_set(segment: str, cwd: str, *, after: bool = False) -> set[str]:
+def write_set(segment: str, cwd: str) -> set[str]:
     targets = {resolve(t, cwd) for t in REDIRECT.findall(segment) if t and t.strip("\"'").lower() not in NULL_TARGETS}
     stages = pipes(without_redirects(segment))
-    return targets | {resolve(t, cwd) for stage in stages for t in write_targets(stage, cwd, after)}
+    return targets | {resolve(t, cwd) for stage in stages for t in write_targets(stage, cwd)}
 
 
 def written_path(path: str, cfg: dict) -> Decision | None:
@@ -354,15 +403,20 @@ def written_path(path: str, cfg: dict) -> Decision | None:
     return None
 
 
+def check_path(path: str, targets: set[str], configs: Configs) -> Decision | None:
+    cfg = configs.of(path)
+    if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
+        return Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
+    if path in targets and (decision := written_path(path, cfg)):
+        return decision
+    decision = private(path, cfg)
+    return decision if decision.action != "pass" else None
+
+
 def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
-    for token in [*tokens(segment), *sorted(targets)]:
-        path = resolve(token, cwd)
-        if token.startswith("-") and path not in targets:
-            continue
-        cfg = configs.of(path)
-        if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
-            yield Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
-        elif path in targets and (decision := written_path(path, cfg)):
+    paths = [p for token in tokens(segment) for p in operand_paths(token, cwd)]
+    for path in dict.fromkeys([*paths, *sorted(targets)]):
+        if decision := check_path(path, targets, configs):
             yield decision
 
 
@@ -397,15 +451,6 @@ def transfer(name: str, args: list[str], cwd: str):
         yield source, path
 
 
-def transfer_edits(name: str, args: list[str], cwd: str) -> list[str]:
-    paths = []
-    for source, dest in transfer(name, args, cwd):
-        if name in MOVES:
-            paths.append(source)
-        paths.append(dest)
-    return paths or operands(args)
-
-
 def landed(segment: str, cwd: str):
     pending = []
     for stage in pipes(without_redirects(segment)):
@@ -423,17 +468,10 @@ def landed(segment: str, cwd: str):
                 yield path
 
 
-def seeding(targets: set[str], configs: Configs):
-    seeded = set()
-    for path in sorted(targets):
-        cfg = configs.of(path)
-        if enabled(cfg, "seed_tests") and (first := seed.check(path, cfg, seeded)).action != "pass":
-            yield first
-
-
 def check_segment(segment: str, cwd: str):
     if enabled(for_path(cwd or "."), "git_help") and any(git_help(stage) for stage in pipes(segment)):
-        yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.")
+        yield Decision("deny", "agent-guard: git --help opens a browser on Windows; use `git <command> -h` instead.",
+                       fix=True)
     targets, configs = write_set(segment, cwd), Configs()
     for decision in touched(segment, cwd, targets, configs):
         yield decision
@@ -446,9 +484,7 @@ def check_segment(segment: str, cwd: str):
         return
     if len(paths) > COPY_LIMIT:
         yield Decision("force_ask", f"agent-guard: copy or move exceeds {COPY_LIMIT} paths. Review the destination manually.")
-    extra = set(paths) - targets
-    yield from touched("", cwd, extra, configs)
-    yield from seeding(targets | extra, configs)
+    yield from touched("", cwd, set(paths) - targets, configs)
 
 
 def expand(segment: str, values: dict[str, str]) -> str:

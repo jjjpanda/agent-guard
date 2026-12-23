@@ -14,12 +14,37 @@ ENTRY = (GUARD_ROOT / "guard.py").as_posix()
 HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 GLOB = re.compile(r"[*?\[]")
-MEMO = {"depth": 0, "roots": {}, "loaded": {}, "sealed": {}}
+MEMO = {"depth": 0, "roots": {}, "loaded": {}, "args": {}}
+RISKY = [
+    "rm *", "del *", "erase *", "rmdir *", "rd *", "Remove-Item *", "ri *", "unlink *", "shred *", "srm *",
+    "truncate *", "dd *", "find * -delete *", "git reset * --hard *", "git clean *", "git restore *",
+    "git checkout * -- *", "git checkout * . *", "git checkout * ./ *", "git checkout * -f* *", "git checkout * --force *",
+    "git switch * -f* *", "git switch * --force *", "git switch * --discard-changes *",
+    "git stash drop *", "git stash clear *", "git branch * -D *", "git branch * --delete *",
+    "git branch * -f *", "git branch * --force *", "git branch * -M *", "git worktree remove *",
+    "git push *", "git subtree push *", "gh pr create *", "gh pr merge *", "gh pr close *", "gh pr comment *", "gh pr edit *",
+    "gh pr review *", "gh issue create *", "gh issue close *", "gh issue comment *", "gh issue edit *",
+    "gh release create *", "gh release delete* *", "gh release edit *", "gh release upload *",
+    "gh repo create *", "gh repo edit *", "gh repo delete *",
+    "gh api * -X *", "gh api * -X?* *", "gh api * --method *", "gh api * --method=* *",
+    "gh api * -f *", "gh api * -f?* *", "gh api * -F *", "gh api * -F?* *",
+    "gh api * --field *", "gh api * --field=* *", "gh api * --raw-field *", "gh api * --raw-field=* *",
+    "gh api * --input *", "gh api * --input=* *",
+    "npm publish *", "yarn publish *", "pnpm publish *", "cargo publish *", "twine upload *", "uv publish *", "docker push *",
+    "format * ?: *", "Format-Volume *", "Clear-Disk *", "mkfs* *", "wipefs *", "diskpart *",
+    "shutdown *", "reg delete *", "terraform destroy *",
+]
+PRIVATE = [
+    ".ssh", ".aws", ".gnupg", ".netrc", ".git-credentials", ".config/gh", "AppData/Roaming/GitHub CLI",
+    ".codex/auth.json", ".claude/.credentials.json", ".gemini/oauth_creds.json", "**/.env", "**/.env.*",
+]
+PUBLIC_ENV = {".env.example", ".env.sample", ".env.template"}
 DEFAULTS = {
     "disable": [],
     "protected": [],
     "firewall": [],
-    "ask": [],
+    "private": PRIVATE,
+    "ask": RISKY,
     "allow": [],
     "trusted_repos": [],
     "deny": [],
@@ -27,9 +52,6 @@ DEFAULTS = {
     "leak_patterns_file": "",
     "test_command": "",
     "test_timeout": 150,
-    "seed_tests": 3,
-    "stop_retries": 2,
-    "prose_strikes": 2,
     "plugins": [],
     "placement": {},
     "max_file_lines": 800,
@@ -38,19 +60,20 @@ DEFAULTS = {
     "max_nesting": 4,
     "prose_command": f'"{STRATA.as_posix()}" score - --ask --prefs "{PREFS.as_posix()}"',
     "prose_coref": True,
+    "prose_files": [],
+    "risk_check": {},
     "syntax": {
-        "plain": "yes", "chain": "yes", "pipe": "yes", "group": "ask", "quote": "yes", "nullout": "yes",
-        "fileout": "ask", "envpre": "ask", "argvar": "ask", "cmdvar": "ask", "subst": "ask", "heredoc": "ask",
-        "func": "ask", "wrap": "ask", "sudo": "ask", "bg": "ask", "comment": "ask", "malformed": "ask",
-        "unlisted": "yes", "runner": "ask", "gate": "yes", "install": "ask", "strata": "yes",
+        "plain": "yes", "chain": "yes", "pipe": "yes", "group": "pass", "quote": "yes", "nullout": "yes",
+        "fileout": "pass", "envpre": "pass", "argvar": "pass", "cmdvar": "pass", "subst": "pass", "heredoc": "pass",
+        "func": "pass", "wrap": "pass", "sudo": "ask", "bg": "pass", "comment": "pass", "malformed": "pass",
+        "unlisted": "yes", "runner": "pass", "gate": "yes", "install": "ask", "strata": "yes",
     },
 }
-LISTS = ("protected", "firewall", "ask", "deny", "allow")
-LOCKED = ("protected", "firewall", "ask", "deny")
+LISTS = ("protected", "firewall", "private", "ask", "deny", "allow")
+LOCKED = ("protected", "firewall", "private", "ask", "deny")
 USER_ONLY_SYNTAX = ("runner", "gate", "strata")
-TRUST_TO_DISABLE = ("protected", "leak", "leak_email", "leak_home", "leak_user", "commit", "stop", "tests", "seed_tests",
-                    "syntax")
-SYNTAX_RANK = {"yes": 0, "ask": 1, "no": 2}
+TRUST_TO_DISABLE = ("protected", "leak", "leak_email", "leak_home", "leak_user", "commit", "tests", "syntax")
+SYNTAX_RANK = {"yes": 0, "pass": 1, "ask": 2, "no": 3}
 OUTSIDE = "outside:"
 PLACEMENT = "{path}: outside the folders .agents/guard.toml allows for this file type (placement)"
 
@@ -66,9 +89,27 @@ def user() -> str:
         return str(os.getuid()) if hasattr(os, "getuid") else "user"
 
 
+def host_temp(base: str) -> str:
+    lower = base.replace("/", "\\").rstrip("\\").lower()
+    marker = "\\appdata\\local\\packages\\"
+    if marker in lower and lower.endswith("\\ac\\temp"):
+        return base[:lower.index(marker)] + "\\AppData\\Local\\Temp"
+    return base
+
+
 def state_dir() -> Path:
     base = os.environ.get("TMPDIR") or os.environ.get("TEMP") or os.environ.get("TMP")
+    if base and os.name == "nt" and not os.environ.get("TMPDIR"):
+        base = host_temp(base)
     return Path(os.path.realpath(Path(base) / "agent-guard" if base else Path("/tmp") / f"agent-guard-{user()}"))
+
+
+def store_dir() -> Path:
+    return home() / ".agents" / "state"
+
+
+def notes_dir() -> Path:
+    return store_dir() / "notes"
 
 
 def draft() -> Path:
@@ -84,6 +125,11 @@ def resolve(path: str, cwd: str) -> str:
     return os.path.realpath(os.path.join(cwd or os.getcwd(), plain(path)))
 
 
+def spellings(path: str, cwd: str) -> list[str]:
+    name, real = os.path.abspath(os.path.join(cwd or os.getcwd(), plain(path))), resolve(path, cwd)
+    return [real] if os.path.normcase(name) == os.path.normcase(real) else [real, name]
+
+
 def under(path, root) -> bool:
     key, base = os.path.normcase(os.path.normpath(path)), os.path.normcase(os.path.normpath(root))
     return key == base or key.startswith(base.rstrip(os.sep) + os.sep)
@@ -95,7 +141,7 @@ def same(a, b) -> bool:
 
 def repo_root(path: str) -> Path | None:
     start = Path(path)
-    return next((d for d in (start, *start.parents) if (d / ".git").exists()), None)
+    return next((d for d in (start, *start.parents) if os.path.exists(d / ".git")), None)
 
 
 def local_plugin(base: Path, name: str) -> str:
@@ -103,10 +149,15 @@ def local_plugin(base: Path, name: str) -> str:
     return path if under(path, base) else OUTSIDE + name
 
 
-def merge(cfg: dict, data: dict, base: Path) -> None:
+def anchor(key: str, base: Path, pattern: str, own: bool) -> Path | None:
+    return None if own and key == "private" and pattern.replace("\\", "/").lstrip("/").startswith("**/") else base
+
+
+def merge(cfg: dict, data: dict, base: Path, own: bool = False) -> None:
     off = {*data.get("disable", cfg["disable"])}
     for key in LISTS:
-        data[key] = cfg[key] + ([] if {key, "all"} & off else [(base, pattern) for pattern in data.get(key, [])])
+        added = [] if {key, "all"} & off else [(anchor(key, base, pattern, own), pattern) for pattern in data.get(key, [])]
+        data[key] = cfg[key] + added
     data["inherited"] = [key for key in LOCKED if cfg[key]]
 
 
@@ -128,12 +179,29 @@ def bases(root: Path | None) -> list[Path]:
     return [top, *reversed(chain)]
 
 
+def main_checkout(root: Path) -> Path | None:
+    try:
+        pointer = (root / ".git").read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+        link = Path(os.path.realpath(root / pointer))
+        back = (link / "gitdir").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
+    common = link.parent.parent
+    linked = link.parent.name == "worktrees" and common.name == ".git" and same(link / back, root / ".git")
+    return common.parent if linked else None
+
+
+def repo_key(root: Path) -> str:
+    return Path(os.path.realpath(main_checkout(root) or root)).as_posix()
+
+
 def trusted_repo(cfg: dict) -> bool:
     root, entries = cfg["root"], cfg["trusted_repos"]
     if root is None or not isinstance(entries, list):
         return False
-    paths = (Path(os.path.expanduser(p)) for p in entries if isinstance(p, str) and "\0" not in p)
-    return any(path.is_absolute() and same(path, root) for path in paths)
+    paths = [Path(os.path.expanduser(p)) for p in entries if isinstance(p, str) and "\0" not in p]
+    roots = [r for r in (root, main_checkout(root)) if r]
+    return any(path.is_absolute() and same(path, r) for path in paths for r in roots)
 
 
 def locked_on(cfg: dict, root: Path | None) -> list[str]:
@@ -146,11 +214,9 @@ def restrict(cfg: dict, data: dict, locks: list[str], trusted: bool) -> None:
     data["inherited"] += locks
     data.pop("prose_command", None)
     data.pop("trusted_repos", None)
+    data.pop("risk_check", None)
     if trusted:
         return
-    for key in ("seed_tests", "stop_retries"):
-        if key in data:
-            data[key] = max(data[key], cfg[key]) if isinstance(data[key], int) else cfg[key]
     data["leak_patterns"] = cfg["leak_patterns"] + list(data.get("leak_patterns", []))
     if cfg["leak_patterns_file"]:
         data.pop("leak_patterns_file", None)
@@ -175,7 +241,7 @@ def remembered():
     finally:
         MEMO["depth"] -= 1
         if not MEMO["depth"]:
-            for key in ("roots", "loaded", "sealed"):
+            for key in ("roots", "loaded", "args"):
                 MEMO[key].clear()
 
 
@@ -187,26 +253,45 @@ def recall(kind: str, key, find):
     return MEMO[kind][key]
 
 
+def builtin() -> dict:
+    return DEFAULTS | {
+        key: [(anchor(key, home(), p, True), p) for p in DEFAULTS[key]]
+        for key in LISTS
+    }
+
+
+def replaced(data: dict) -> dict:
+    return {key: [] for key in LISTS if key in data or {key, "all"} & {*data.get("disable", ())}}
+
+
+def anchor_paths(data: dict, base: Path) -> None:
+    if data.get("placement"):
+        data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
+    if "prose_files" in data:
+        data["prose_files"] = [(base, p) for p in data["prose_files"]]
+    if "plugins" in data:
+        data["plugins"] = [local_plugin(base, p) if p.endswith(".py") else p for p in data["plugins"]]
+    if data.get("leak_patterns_file"):
+        data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
+
+
 def load(root: Path | None) -> dict:
-    cfg, locks = dict(DEFAULTS), None
+    cfg, locks = builtin(), None
     for base in bases(root):
         if not (base / CONFIG).is_file():
             continue
         own = same(base, home())
         data = parsed(base / CONFIG)
-        merge(cfg, data, base)
+        if own:
+            cfg |= replaced(data)
+        merge(cfg, data, base, own)
         trusted = own or trusted_repo(dict(cfg, root=root))
         if not own:
             locks = locked_on(cfg, root) if locks is None else locks
             restrict(cfg, data, locks, trusted)
-        if data.get("placement"):
-            data["placement"] = {ext.lower(): [(base, p) for p in pats] for ext, pats in data["placement"].items()}
-        if "plugins" in data:
-            data["plugins"] = [local_plugin(base, p) if p.endswith(".py") else p for p in data["plugins"]]
+        anchor_paths(data, base)
         if "syntax" in data:
             data["syntax"] = merge_syntax(cfg["syntax"], data["syntax"], tighten_only(own, trusted))
-        if data.get("leak_patterns_file"):
-            data["leak_patterns_file"] = str(base / data["leak_patterns_file"])
         cfg.update(data)
     cfg["root"] = root
     return cfg
@@ -247,13 +332,30 @@ def reaches(path: str, entry: str) -> bool:
     return under(fixed, path) or (os.path.isdir(path) and under(path, fixed))
 
 
-def matches(path: str, patterns: list[tuple[Path, str]]) -> bool:
+def unanchored_match(path: str, pat: str) -> bool:
+    leaf = pat.removeprefix("**/")
+    if "/" in leaf:
+        full = "/" + path.replace(os.sep, "/")
+        return fnmatch.fnmatch(full, f"*/{leaf}") or fnmatch.fnmatch(full, f"*/{leaf}/*")
+    return any(fnmatch.fnmatch(part, leaf) and not (leaf == ".env.*" and part in PUBLIC_ENV) for part in Path(path).parts)
+
+
+def matches(path: str, patterns: list[tuple[Path | None, str]]) -> bool:
     fold = str.lower if os.name == "nt" else str
     for base, pattern in patterns:
+        pat = fold(pattern.replace("\\", "/").strip("/"))
+        if base is None:
+            if unanchored_match(fold(path), pat):
+                return True
+            continue
         rel = relative(path, base)
         if rel is None:
             continue
-        rel, pattern = fold(rel), fold(pattern.replace("\\", "/").strip("/"))
-        if rel == pattern or rel.startswith(pattern + "/") or fnmatch.fnmatch(rel, pattern):
+        rel = fold(rel)
+        if pat.startswith("**/"):
+            if unanchored_match(rel, pat):
+                return True
+            continue
+        if rel == pat or rel.startswith(pat + "/") or fnmatch.fnmatch(rel, pat):
             return True
     return False

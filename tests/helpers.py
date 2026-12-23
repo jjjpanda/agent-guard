@@ -1,4 +1,6 @@
+import functools
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +13,20 @@ from agent_guard.gate.install import ensure_global
 IDENTITY = {"home": "/home/zed-tester", "user": "zed-tester", "email": "zed@example.invalid"}
 
 
+@functools.cache
+def template():
+    root = Path(tempfile.mkdtemp(prefix="ag-template-"))
+    unittest.addModuleCleanup(template.cache_clear)
+    unittest.addModuleCleanup(shutil.rmtree, root, ignore_errors=True)
+    with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(root / "gitconfig")}):
+        ensure_global()
+        for args in (("init", "-q", str(root / "repo")),
+                     ("-C", str(root / "repo"), "config", "user.email", "1+tester@users.noreply.github.com"),
+                     ("-C", str(root / "repo"), "config", "user.name", "tester")):
+            subprocess.run(["git", *args], capture_output=True, check=True)
+    return root
+
+
 class RepoCase(unittest.TestCase):
     def setUp(self):
         real_home, bases = Path.home(), config.bases
@@ -20,17 +36,13 @@ class RepoCase(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.repo = Path(os.path.realpath(temp.name)) / "repo"
-        self.repo.mkdir()
+        shutil.copytree(template() / "repo", self.repo)
         self.state = Path(temp.name) / "agent-guard"
-        self.gitconfig = Path(temp.name) / "gitconfig"
+        self.gitconfig = Path(shutil.copy(template() / "gitconfig", temp.name))
         patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.gitconfig), "TMPDIR": temp.name,
                                              "HOME": temp.name, "USERPROFILE": temp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
-        ensure_global()
-        self.git("init", "-q")
-        self.git("config", "user.email", "1+tester@users.noreply.github.com")
-        self.git("config", "user.name", "tester")
         patcher = mock.patch("agent_guard.core.leak.identity", return_value=IDENTITY)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -46,4 +58,17 @@ class RepoCase(unittest.TestCase):
 
     def commit(self):
         self.git("add", "-A")
-        self.git("commit", "-q", "-m", "base")
+        self.git("commit", "-q", "--no-verify", "-m", "base")
+
+    def link(self, target, link):
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                self.skipTest("links not permitted")
+            import _winapi
+
+            try:
+                _winapi.CreateJunction(str(target), str(link))
+            except OSError:
+                self.skipTest("links not permitted")

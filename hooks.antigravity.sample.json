@@ -6,12 +6,6 @@
         "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py antigravity", "timeout": 15}]
       }
     ],
-    "PostToolUse": [
-      {
-        "matcher": "^(edit_file|replace_file_content|write_file|write_to_file|run_command|notebook_edit|edit_notebook)$",
-        "hooks": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py antigravity", "timeout": 15}]
-      }
-    ],
     "Stop": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py antigravity", "timeout": 30}],
     "PreInvocation": [{"type": "command", "command": "python -I -S /path/to/agent-guard/guard.py antigravity", "timeout": 10}]
   }

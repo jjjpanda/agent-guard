@@ -3,7 +3,7 @@ from dataclasses import replace
 
 from .event import Event
 
-HEADER = re.compile(r"^\*\*\* (Add|Delete|Update) File: (.+)$")
+HEADER = re.compile(r"^\s*\*\*\* (Add|Delete|Update) File: (.+)$")
 MOVE = "*** Move to: "
 
 
@@ -12,8 +12,8 @@ def sections(text: str) -> list[tuple[str, str]]:
     for line in text.splitlines():
         if m := HEADER.match(line):
             found.append((m[1], m[2].strip()))
-        elif found and line.startswith(MOVE):
-            found.append(("Move", line[len(MOVE):].strip()))
+        elif found and line.lstrip().startswith(MOVE):
+            found.append(("Move", line.lstrip()[len(MOVE):].strip()))
     return found
 
 
