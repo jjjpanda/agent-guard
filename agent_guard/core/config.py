@@ -191,6 +191,12 @@ def main_checkout(root: Path) -> Path | None:
     return common.parent if linked else None
 
 
+def task_folder(path: str) -> bool:
+    root = repo_root(path) if os.path.isdir(path) else None
+    main = main_checkout(root) if root and re.fullmatch(r"task-\d+", root.name) else None
+    return main is not None and same(root, main / ".worktrees" / root.name)
+
+
 def repo_key(root: Path) -> str:
     return Path(os.path.realpath(main_checkout(root) or root)).as_posix()
 

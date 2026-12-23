@@ -7,7 +7,6 @@ from .event import Decision, Event, strongest
 from .rules import private, protected
 
 BACK = re.compile(r"\b(?:cd|chdir|sl|set-location)\s+(?:-(?=[\s;|&)]|$)|[\"']?[$`])", re.I)
-LEADS = re.compile(r"\s*(?:cd|set-location)\s", re.I)
 
 
 def private_file(event: Event) -> Decision:
@@ -72,7 +71,7 @@ def permit(decision: Decision, event: Event) -> Decision:
 def check_shell(command: str, cwd: str) -> list[Decision]:
     bare = shell.without_heredocs(command)
     placed = list(allow.write_commands(bare, cwd))
-    lead = LEADS.match(bare)
+    lead = allow.LEADS.match(bare)
     first = next((here for _, here in placed if here != cwd), "") if lead and not BACK.search(bare, lead.end()) else ""
     start = first if os.path.isdir(first) and "[" not in first else cwd
     commands = dict.fromkeys((text, base) for text, here in placed for base in (here, start))

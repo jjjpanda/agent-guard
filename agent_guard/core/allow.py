@@ -5,7 +5,7 @@ import shlex
 import sys
 from collections.abc import Iterator
 
-from .config import ENTRY, enabled, for_path, home, recall, resolve, same, trusted_repo
+from .config import ENTRY, enabled, for_path, home, recall, resolve, same, task_folder, trusted_repo
 from .shell import (
     ASSIGNMENT,
     CHDIR,
@@ -37,6 +37,7 @@ LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox
              "jest", "vitest", "mocha", "bundle", "rails", "composer", "mix", "sbt", "swift", "stack", "cabal", "uv",
              "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke", "pip", "pip3", "pipx"}
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
+LEADS = re.compile(r"\s*(?:cd|set-location)\s", re.I)
 SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
 
 
@@ -295,8 +296,26 @@ def ruled(words: list[str], cwd: str, key: str) -> bool:
                for form in forms for base, p in cfg[key])
 
 
+def one_folder(command: str, cwd: str) -> str:
+    found = list(placed(command, cwd))
+    moves = [words for words, _ in found if names(words[0]) & CHDIR]
+    if not moves:
+        return cwd
+    return found[-1][1] if len(moves) == 1 and LEADS.match(command) and operands(moves[0][1:]) else ""
+
+
+def undoes_task(words: list[str], cwd: str) -> bool:
+    words, folder = git_folder(words, cwd)
+    if "git" not in names(words[0]):
+        return False
+    sub, rest = (words[1:2] or [""])[0], words[2:]
+    undoes = sub in ("restore", "clean") or (sub == "reset" and "--hard" in rest) or (sub == "checkout" and "--" in rest[:-1])
+    return undoes and task_folder(folder)
+
+
 def rule_hits(command: str, cwd: str, key: str) -> list[bool]:
-    return [ruled(words, here, key) for words, here in located(command, cwd)]
+    folder = one_folder(command, cwd) if key == "ask" else ""
+    return [ruled(words, here, key) for words, here in located(command, cwd) if not (folder and undoes_task(words, folder))]
 
 
 def rule_hit(command: str, cwd: str, key: str) -> bool:

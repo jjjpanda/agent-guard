@@ -13,7 +13,7 @@ class TeamCase(RepoCase):
                                   "toolCall": {"name": "run_command", "args": {"CommandLine": command}}})
         found["antigravity"] = "pass" if out == antigravity.NEUTRAL else out["decision"].removeprefix("force_")
         out = opencode.handle({"event": "pre", "session": "s1", "cwd": cwd, "tool": "shell", "args": {"command": command}})
-        return found | {"opencode": out["decision"]}
+        return found | {"opencode": out["decision"].removeprefix("force_")}
 
     def every(self, action):
         return dict.fromkeys(("claude", "antigravity", "opencode"), action) | {"codex": {"ask": "deny", "allow": "pass"}.get(action, action)}
@@ -34,3 +34,53 @@ class FullPathTest(TeamCase):
         self.assertEqual(self.verdicts("git -C sub status"), self.every("pass"))
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         self.assertEqual(self.verdicts("git -C sub status"), self.every("allow"))
+
+
+class UndoTest(TeamCase):
+    UNDO = ("git {}reset --hard", "git {}reset --hard HEAD~1", "git {}restore a.py", "git {}restore --staged .",
+            "git {}checkout -- a.py", "git {}checkout HEAD -- a.py", "git {}clean -fdx")
+
+    def setUp(self):
+        super().setUp()
+        self.write("a.py", "x = 1\n")
+        self.write("AGENTS.md", "x\n")
+        self.commit()
+        self.task = self.repo / ".worktrees" / "task-1"
+        self.git("worktree", "add", "-q", "-b", "task-1", str(self.task))
+
+    def check(self, commands, action, cwd=""):
+        self.assertEqual({c: self.verdicts(c, cwd) for c in commands}, dict.fromkeys(commands, self.every(action)))
+
+    def test_undoing_work_in_a_task_folder_does_not_ask(self):
+        there = f"-C {self.task.as_posix()} "
+        self.check([c.format(there) for c in self.UNDO], "pass")
+        self.check([c.format("") for c in self.UNDO[:2]], "pass", self.task)
+        (self.task / "sub").mkdir()
+        self.check([f"cd {self.task.as_posix()} && git reset --hard", f'cd "{self.task / "sub"}"; git clean -fd',
+                    "git -C .worktrees/task-1 restore a.py && git -C .worktrees/task-1 status"], "pass")
+
+    def test_undoing_work_elsewhere_still_asks(self):
+        self.check([c.format("") for c in self.UNDO], "ask")
+        self.check(["git -C ../.. reset --hard", "git -C $MAIN reset --hard", "cd $MAIN && git clean -fd", "cd && git clean -fd",
+                    "cd - && git clean -fd", "cd ../.. && git reset --hard", "git --work-tree=../.. reset --hard",
+                    "git -c core.worktree=../.. clean -fd"], "ask", self.task)
+        self.check(["(cd .worktrees/task-1 && ls); git reset --hard", "cd .worktrees/task-1 && ls; cd ../..; git reset --hard",
+                    "git -C .worktrees/task-1 clean -fd && git clean -fd", "git -C .worktrees/task-9 clean -fd"], "ask")
+
+    def test_only_a_real_task_worktree_counts(self):
+        self.git("worktree", "add", "-q", "-b", "other", str(self.repo / ".worktrees" / "other"))
+        self.git("worktree", "add", "-q", "-b", "task-2", str(self.repo.parent / "task-2"))
+        plain, forged = self.repo / ".worktrees" / "task-3", self.repo / ".worktrees" / "task-4"
+        plain.mkdir()
+        forged.mkdir()
+        (forged / ".git").write_text((self.task / ".git").read_text(encoding="utf-8"), encoding="utf-8")
+        nested = self.task / "nested"
+        self.git("init", "-q", str(nested))
+        for folder in (self.repo / ".worktrees" / "other", self.repo.parent / "task-2", plain, forged, nested):
+            self.check([f"git -C {folder.as_posix()} reset --hard"], "ask")
+
+    def test_other_rules_still_hold_in_a_task_folder(self):
+        self.check(["rm a.py", "git push", "git branch -D x", "git clean -fd && rm a.py", "git checkout -- .env",
+                    "git restore AGENTS.md", "git checkout ."], "ask", self.task)
+        self.write("../.agents/guard.toml", 'deny = ["git clean *"]\n')
+        self.check(["git clean -fd"], "deny", self.task)
