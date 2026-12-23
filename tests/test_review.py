@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
@@ -168,6 +169,28 @@ class ReviewTest(test_push.PushCase):
     def test_a_finding_may_have_no_line(self):
         self.reviewed("findings", found=[FOUND[0] | {"line": None}])
         self.assertIn("- a.py [bug] x is wrong", self.push("git push").reason)
+
+    def test_reviewer_gets_only_new_work_after_a_merge(self):
+        for theirs in ("other.py", "a.py"):
+            with self.subTest(theirs):
+                self.git("checkout", "-q", "main")
+                self.save("a.py", f"x = '{theirs}'\n")
+                self.send()
+                self.git("checkout", "-q", "-B", "topic")
+                self.save("old.py", f"old = '{theirs}'\n")
+                self.save("a.py", "x = 4\n")
+                self.git("push", "-q", "-f", "--no-verify", "origin", "topic")
+                self.git("checkout", "-q", "main")
+                self.save(theirs, "x = 5\n")
+                self.send()
+                self.git("checkout", "-q", "topic")
+                subprocess.run(["git", "-C", str(self.repo), "merge", "-q", "main"], capture_output=True)
+                self.save("a.py", "x = 6\n")
+                self.save("new.py", "new = 1\n")
+                self.assertEqual(self.gate("--push", "origin")[0], 0)
+                scope = re.search(r"scope `(\w+)\.\.(\w+)`", self.ok("take", self.ask(), "--as", "codex-7f3a"))
+                self.assertEqual(self.git("diff", "--name-only", *scope.groups()).split(), ["a.py", "new.py"])
+                self.assertEqual(self.git("rev-list", "..".join(scope.groups())), self.git("rev-list", "HEAD", "--not", "--remotes=origin"))
 
     def test_show_prints_the_goal_and_findings(self):
         out = self.ok("show", self.reviewed("findings"))

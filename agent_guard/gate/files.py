@@ -9,7 +9,7 @@ HISTORY = ("-c", "log.showRoot=true", "log", "-p", "-U0", "--no-color", "--no-ex
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 
 
-def git(root, *args) -> str | None:
+def git(root, *args, codes=(0,)) -> str | None:
     try:
         out = subprocess.run(
             ["git", "-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-C", str(root), *args],
@@ -17,7 +17,7 @@ def git(root, *args) -> str | None:
         )
     except OSError:
         return None
-    return out.stdout if out.returncode == 0 else None
+    return out.stdout if out.returncode in codes else None
 
 
 def toplevel(path) -> Path | None:
@@ -92,14 +92,24 @@ def collect(root: Path, mode: str) -> dict[str, set[int] | None]:
     return {p: lines for p, lines in found.items() if mode == "staged" or (root / p).is_file()}
 
 
-def starts(root: Path, remote: str = "") -> list[str]:
+def starts(root: Path, remote: str = "", tip: str = "HEAD") -> list[str]:
     known = f"--remotes={remote}" if remote else "--remotes"
-    lines = listed(required(root, "rev-list", "--boundary", "HEAD", "--not", known))
+    lines = listed(required(root, "rev-list", "--boundary", tip, "--not", known))
     return [line[1:] for line in lines if line.startswith("-")] or [EMPTY] if lines else []
 
 
 def base(root: Path, found: list[str]) -> str:
     return found[0] if len(found) == 1 else (git(root, "merge-base", "--octopus", *found) or EMPTY).strip()
+
+
+def joined(root: Path, found: list[str]) -> str:
+    whole, *rest = found or [""]
+    for start in rest:
+        tree = (git(root, "merge-tree", "--write-tree", whole, start, codes=(0, 1)) or "").split("\n")[0]
+        whole = (git(root, "commit-tree", tree, "-p", whole, "-p", start, "-m", "already pushed") or "").strip() if tree else ""
+        if not whole:
+            break
+    return whole
 
 
 def new_since(root: Path, found: list[str]) -> dict[str, set[int] | None]:

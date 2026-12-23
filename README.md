@@ -106,6 +106,7 @@ On Windows, use a full Python path in hook commands, since `cmd` runs a `python.
 - Personal data in any unpushed commit fails, even if a later commit removed it.
 - Tests that fail, run too long or can't start fail the check. A project without tests passes, and the user is told.
 - Push one branch by name, in a command of its own. Other forms are blocked, and the message says what to run.
+- Pushing one tag by name asks, if the remote already has its commit. Otherwise, push the branch first.
 - On a first push to an empty remote, every line is new. For an old project, turn off `comments` and `ratchet`.
 - In an untrusted repo a push only asks. In Codex the user runs the push.
 

@@ -13,8 +13,9 @@ QUIET = {"--quiet", "--verbose", "--no-verify", "--verify", "--set-upstream", "-
 SHORT_FLAGS = re.compile(r"-[qvuf]+")
 FORCE = re.compile(r"--force|--force-with-lease(=.*)?")
 NAME = re.compile(r"[^-+:*?\s][^:*?\s]*")
+NOT_COMMANDS = re.compile(r"#.*|push|\d+(\.\d+)?[smhd]?")
 ROUNDS = 3
-ONE = "Push one branch by name, such as `git push {remote} {branch}`."
+ONE = "Push one branch or tag by name, such as `git push {remote} {branch}`."
 
 
 def fix(reason: str) -> Decision:
@@ -31,7 +32,7 @@ def pushes(command: str, cwd: str) -> tuple[list[tuple[list[str], str]], bool]:
         names = allow.names(words[0])
         if "git" in names and shell.git_invocation(words[1:], here)[0] == "push":
             found += [(words, here)] if (words, here) not in found else []
-        elif not found and not (names & (shell.CHDIR | allow.WRAPPERS | allow.SHELLS) or words[0].isdigit() or words[0] == "push"):
+        elif not found and not (names & (shell.CHDIR | allow.WRAPPERS | allow.SHELLS) or NOT_COMMANDS.fullmatch(words[0])):
             before = True
     return found, before
 
@@ -73,22 +74,31 @@ def deletes(names: list[str]) -> bool:
     return bool({"-d", "--delete"} & set(names)) or (len(names) > 1 and all(name.startswith(":") for name in names[1:]))
 
 
+def known(root: Path, remote: str) -> bool:
+    return remote in (git(root, "remote") or "").split()
+
+
 def unclear(root: Path, names: list[str], remote: str, branch: str, current: str) -> str:
-    known = (git(root, "remote") or "").split()
-    if remote not in known and (NAME.fullmatch(remote) or "://" in remote or "@" in remote):
+    if not known(root, remote) and (NAME.fullmatch(remote) or "://" in remote or "@" in remote):
         return f"{remote} is not a named remote here. Add it with `git remote add <name> <address>`, then push to that name."
-    example = ONE.format(remote=remote if remote in known else "origin", branch=current or "<branch>")
+    example = ONE.format(remote=remote if known(root, remote) else "origin", branch=current or "<branch>")
     if len(names) > 2 or not all(map(NAME.fullmatch, names)):
         return f"this push doesn't send one clear branch. {example}"
     if not branch:
         return "no branch is checked out here. Check out the branch you want to push first."
     if sends_more(root, remote, len(names) == 2):
         return f"Git's settings don't make clear which branch this sends. {example}"
-    return "" if commit_of(root, branch) else f"{branch} is not a branch here. {example}"
+    return "" if commit_of(root, branch) else f"{branch} is not a branch or tag here. {example}"
 
 
-def commit_of(root: Path, branch: str) -> str:
-    return (git(root, "rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}") or "").strip()
+def commit_of(root: Path, name: str, kind: str = "heads") -> str:
+    return (git(root, "rev-parse", "--verify", "-q", f"refs/{kind}/{name}^{{commit}}") or "").strip()
+
+
+def tag_push(root: Path, remote: str, tag: str, commit: str, force: bool) -> Decision:
+    if not on_remote(root, commit, remote):
+        return fix(f"tag {tag} is on commit {commit[:7]}, which {remote} doesn't have. Push the branch that holds it first, then the tag.")
+    return ask(f"push of tag {tag} to {remote}. Its commit {commit[:7]} is already there. Force: {'yes' if force else 'no'}.")
 
 
 def split_args(args: list[str]) -> tuple[bool, list[str]]:
@@ -123,6 +133,9 @@ def one_push(root: Path, args: list[str], app: str) -> Decision:
     current = (git(root, "branch", "--show-current") or "").strip()
     remote = names[0] if names else default_remote(root, current)
     branch = names[1] if len(names) == 2 and names[1] != "HEAD" else current
+    tag = branch.removeprefix("refs/tags/")
+    if len(names) == 2 and not commit_of(root, branch) and (tagged := commit_of(root, tag, "tags")) and known(root, remote):
+        return tag_push(root, remote, tag, tagged, force)
     if reason := unclear(root, names, remote, branch, current):
         return fix(reason)
     return verdict(root, remote, branch, commit_of(root, branch), force, app)

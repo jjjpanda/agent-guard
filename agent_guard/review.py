@@ -9,7 +9,7 @@ from pathlib import Path
 from .core import db, push
 from .core.allow import guard_command
 from .core.config import repo_key, resolve
-from .gate.files import EMPTY, git, toplevel
+from .gate.files import EMPTY, git, joined, starts, toplevel
 
 APPS = ("claude", "antigravity", "codex", "opencode")
 NAME = re.compile(rf"(?:{'|'.join(APPS)})-[0-9a-f]{{4}}")
@@ -116,6 +116,7 @@ def take(root: Path, args: argparse.Namespace) -> None:
     again = bool(db.answers(row, "second"))
     forms = [("pass",), ("findings", "--findings", "<file>"), ("skip",), *([] if again else [("second",)])]
     print(TAKEN.format(**row | {
+        "base_sha": joined(root, starts(root, row["remote"], row["commit_sha"])) or row["base_sha"],
         "name": args.name, "folder": root.as_posix(), "commits": push.counted(root, row["commit_sha"], row["remote"]),
         "earlier": "".join(f"\nAn earlier reviewer of these commits found:\n{push.listed(found)}\n" for found in before),
         "second": "" if again else SECOND,

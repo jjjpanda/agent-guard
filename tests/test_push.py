@@ -204,7 +204,8 @@ class PushCheckTest(PushCase):
         repo, parent = self.repo.as_posix(), self.repo.parent
         for command in ("git push", "git push origin", "git push -u origin main", "git push -u origin main 2>&1 | tail -3",
                         "git push --force-with-lease origin HEAD", "git push origin main && gh pr view", "time git push",
-                        "timeout 60 git push origin main", "env X=1 git push origin main", "bash -c 'git push origin main'", "git push origin topic",
+                        "timeout 60 git push origin main", "env X=1 git push origin main",
+                        "timeout 60s git push origin main", "# send it\ngit push origin main", "bash -c 'git push origin main'", "git push origin topic",
                         "git push origin --delete topic", "git push -d origin topic", "git push origin :topic",
                         "git subtree push --prefix=a origin b", "git push --dry-run --all",
                         "git push -uf origin main", "git push -fu origin main", "git push -qu origin main",
@@ -279,8 +280,18 @@ class PushCheckTest(PushCase):
         self.save("b.py", "y = 1\n")
         self.git("tag", "-a", "main", "HEAD~1", "-m", "tag main")
         self.assertEqual(self.kind("git push origin main"), "fix")
-        self.git("tag", "-a", "v1", "HEAD~1", "-m", "v1")
-        self.assertIn("not a branch here", self.push("git push origin v1").reason)
+
+    def test_tag_asks_once_its_commit_is_on_the_remote(self):
+        self.send()
+        self.git("tag", "-a", "v1", "-m", "v1")
+        for command in ("git push origin v1", "git push origin refs/tags/v1"):
+            self.assertIn("push of tag v1 to origin.", self.push(command).reason)
+            self.assertEqual(self.kind(command), "ask")
+        self.save("b.py", "y = 1\n")
+        self.git("tag", "v2")
+        self.assertIn("Push the branch that holds it first", self.push("git push origin v2").reason)
+        for command in ("git push origin v2", "git push --tags", "git push nowhere v1", "git push origin v3"):
+            self.assertEqual(self.kind(command), "fix", command)
 
     def test_untrusted_repo_asks_in_any_form(self):
         self.write("../.agents/guard.toml", "")
