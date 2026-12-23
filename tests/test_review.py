@@ -104,6 +104,17 @@ class ReviewTest(test_push.PushCase):
         self.ok("answer", number, "--as", "codex-0002", "pass")
         self.assertIn("pass, round 2.", self.push("git push").reason)
 
+    def test_ask_names_agents_waiting_in_other_apps(self):
+        repo = repo_key(self.repo)
+        for name, app, place in (("codex-0005", "codex", repo), ("claude-0005", "claude", repo), ("codex-0006", "codex", "other"),
+                                 ("codex-0007", "codex", repo)):
+            db.rows("INSERT INTO agents (name, app, repo) VALUES (?, ?, ?)", name, app, place)
+        db.rows("UPDATE agents SET last_seen = datetime('now', '-5 minutes') WHERE name = 'codex-0007'")
+        out = self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("goal"))
+        self.assertIn("in another app: codex-0005. One", out)
+        db.rows("DELETE FROM agents WHERE name = 'codex-0005'")
+        self.assertNotIn("in another app", self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("goal")))
+
     def test_second_opens_one_more_review(self):
         number = self.ask()
         self.assertIn("answer `second`", self.ok("take", number, "--as", "codex-7f3a"))

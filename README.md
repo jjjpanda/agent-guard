@@ -128,6 +128,29 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 - **Reviewer:** never the author, or someone who already reviewed that commit.
 - **Findings:** the agent fixes them and asks again. After three rounds, the user decides.
 
+## Shared work
+
+One head agent splits a goal into tasks, and agents in any app take them. All commands start with `python -I -S guard.py team`, and take `--as <name>` and `--repo <path>`. Each one prints what to run next.
+
+| Who | Command | What it does |
+|---|---|---|
+| Anyone | `status [--wait <seconds>]` | Lists goals, tasks and agents. The head can wait for news |
+| Head | `goal <file>` | Adds a goal: its title on the first line, and what done means below |
+| Head | `tasks <goal> <file>` | Adds tasks from a JSON list with `title` and `done_when` |
+| Head | `split <task> <file>` | Replaces a task that was handed back with smaller ones |
+| Head | `merged <task>` | Checks that the branch is merged, then drops the task's folder |
+| Head | `free <task> [file]` | Opens a task again, with a note |
+| Head | `clear <agent>` | Removes a dead agent, and opens its task again |
+| Head | `stop <goal>`, `finish <goal>` | Ends a goal |
+| Worker | `take [task] [--wait <seconds>]` | Takes the next task, or a review of someone else's work |
+| Worker | `done`, `note`, `back` `<task> <file>` | Hands in the result, saves why it is stuck, or hands the task back |
+| User | `start <goal>`, `head <goal> <name>` | Restarts a stopped goal, or picks a new head. Always asks |
+
+- **Folders:** goal 3 is on branch `goal-3` in `<repo>/.worktrees/goal-3`, and task 12 on `task-12` beside it. Git ignores them.
+- **Setup:** a new task folder lacks files that Git doesn't save. Set `setup_command`, such as `npm ci`, in the repo's `.agents/guard.toml`, and `take` runs it there in trusted repos.
+- **Dead agents:** nothing expires. `status` shows how long each one has been quiet, and the head clears it.
+- The guard's own live folder can't hold a goal. Use a separate clone.
+
 ## Repository trust
 
 Repositories start untrusted. To authorize automatic verification, add exact repository roots to the top level of `~/.agents/guard.toml`.

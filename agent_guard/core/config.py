@@ -52,6 +52,7 @@ DEFAULTS = {
     "leak_patterns_file": "",
     "test_command": "",
     "test_timeout": 150,
+    "setup_command": "",
     "plugins": [],
     "placement": {},
     "max_file_lines": 800,
