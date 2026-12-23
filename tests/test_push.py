@@ -205,7 +205,7 @@ class PushCheckTest(PushCase):
         for command in ("git push", "git push origin", "git push -u origin main", "git push -u origin main 2>&1 | tail -3",
                         "git push --force-with-lease origin HEAD", "git push origin main && gh pr view", "time git push",
                         "timeout 60 git push origin main", "env X=1 git push origin main",
-                        "timeout 60s git push origin main", "# send it\ngit push origin main", "bash -c 'git push origin main'", "git push origin topic",
+                        "timeout 60s git push origin main", "# don't wait (it's reviewed)\ngit push origin main # send it", "bash -c 'git push origin main'", "git push origin topic",
                         "git push origin --delete topic", "git push -d origin topic", "git push origin :topic",
                         "git subtree push --prefix=a origin b", "git push --dry-run --all",
                         "git push -uf origin main", "git push -fu origin main", "git push -qu origin main",
@@ -216,7 +216,8 @@ class PushCheckTest(PushCase):
         self.assertIn("Force: yes.", self.push("git push -uf origin main").reason)
         for command in (f"git -C {repo} push origin main", f"cd {repo} && git push", f"cd {repo}; git push origin main"):
             self.assertEqual(self.kind(command, parent), "ask", command)
-        for command in ("git commit -m x && git push", "git add -A; git push origin main", "git push origin main topic",
+        for command in ("git commit -m x && git push", "git commit -m 'a # b' && git push", 'git commit -m "a \\" # b" && git push',
+                        "# note\ngit commit -m x && git push","git add -A; git push origin main", "git push origin main topic",
                         "git push origin main; git push origin topic", "git push origin main:other", "git push --all origin",
                         "git push --tags", "git push origin +main", "git push --mirror", "git push origin nowhere",
                         "for b in main topic; do git push origin $b; done", "git push nowhere main",

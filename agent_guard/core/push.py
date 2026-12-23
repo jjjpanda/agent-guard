@@ -13,7 +13,8 @@ QUIET = {"--quiet", "--verbose", "--no-verify", "--verify", "--set-upstream", "-
 SHORT_FLAGS = re.compile(r"-[qvuf]+")
 FORCE = re.compile(r"--force|--force-with-lease(=.*)?")
 NAME = re.compile(r"[^-+:*?\s][^:*?\s]*")
-NOT_COMMANDS = re.compile(r"#.*|push|\d+(\.\d+)?[smhd]?")
+NOT_COMMANDS = re.compile(r"push|\d+(\.\d+)?[smhd]?")
+COMMENT = re.compile(r""""(?:\\.|[^"\\])*"|'[^']*'|(?<![^\s;&|(])#[^\n]*""")
 ROUNDS = 3
 ONE = "Push one branch or tag by name, such as `git push {remote} {branch}`."
 
@@ -55,7 +56,8 @@ def sends_more(root: Path, remote: str, named: bool) -> bool:
 def check(event: Event) -> Decision:
     if "push" not in event.command:
         return Decision()
-    found, before = pushes(shell.without_heredocs(event.command), event.cwd)
+    command = COMMENT.sub(lambda m: "" if m[0][0] == "#" else m[0], shell.without_heredocs(event.command))
+    found, before = pushes(command, event.cwd)
     places = [shell.git_invocation(words[1:], here) for words, here in found]
     configs = [for_path(folder) for _, _, folder in places]
     has_dir_flag = any(word.startswith(("--git-dir", "--work-tree")) for words, _ in found for word in words)
