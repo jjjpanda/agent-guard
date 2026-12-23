@@ -311,7 +311,7 @@ class GuardTest(RepoCase):
         cwd = str(self.repo)
         cases = {"git status -s": "allow", "echo hi && git status": "allow", "echo hi && rm x": "ask",
                  "echo $(rm x)": "ask", "echo x > CLAUDE.md": "force_ask", "cat /dev/null > a.txt": "deny",
-                 "git status; cat /dev/null": "deny", "git -C /etc status": "pass", "git --exec-path=/x status": "pass",
+                 "git status; cat /dev/null": "deny", "git -C /etc status": "allow", "git --exec-path=/x status": "pass",
                  'git -c "core.fsmonitor=sh x" status': "pass", "echo x >> ~/.bashrc": "pass", "echo hi > /dev/null": "allow",
                  "./evil/git status": "pass", "evil/git status": "pass", "PATH=./evil git status": "pass",
                  "PATH=./evil; git status": "pass", "GIT_CONFIG_COUNT=1 git status": "pass",

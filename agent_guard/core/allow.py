@@ -281,11 +281,18 @@ def trusted(base, cfg: dict, key: str, words: list[str]) -> bool:
     return key != "allow" or same(base, home()) or (trusted_repo(cfg) and not script(words))
 
 
+def git_folder(words: list[str], cwd: str) -> tuple[list[str], str]:
+    while len(words) > 3 and words[1] == "-C" and "git" in names(words[0]):
+        words, cwd = [words[0], *words[3:]], resolve(words[2], cwd)
+    return words, cwd
+
+
 def ruled(words: list[str], cwd: str, key: str) -> bool:
     if (cfg := asking(" ".join(words), cwd, key)) is None:
         return False
-    return any(matches_rule(words, p, str(base), cwd, key == "allow") and trusted(base, cfg, key, words)
-               for base, p in cfg[key])
+    forms = [words, git_folder(words, cwd)[0]] if key == "allow" else [words]
+    return any(matches_rule(form, p, str(base), cwd, key == "allow") and trusted(base, cfg, key, form)
+               for form in forms for base, p in cfg[key])
 
 
 def rule_hits(command: str, cwd: str, key: str) -> list[bool]:
