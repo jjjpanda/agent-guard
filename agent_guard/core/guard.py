@@ -40,6 +40,7 @@ def firewall_below(command: str, cwd: str) -> str:
     for words, here in allow.located(command, cwd):
         if allow.names(words[0]) & shell.CHDIR:
             continue
+        words, here = allow.git_folder(words, here)
         cwd_cfg = for_path(resolve(".", here))
         for path in (p for token in words[1:] for p in shell.operand_paths(token, here)):
             if any(enabled(cfg, "firewall") and sealed_below(path, cfg["firewall"]) for cfg in (for_path(path), cwd_cfg)):

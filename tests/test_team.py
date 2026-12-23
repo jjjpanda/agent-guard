@@ -35,6 +35,27 @@ class FullPathTest(TeamCase):
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         self.assertEqual(self.verdicts("git -C sub status"), self.every("allow"))
 
+    def test_a_named_folder_is_judged_like_running_there(self):
+        self.write("../.agents/guard.toml", 'allow = ["git status *", "git diff *", "git log *", "git add *"]\n')
+        self.write(".agents/guard.toml", 'firewall = ["data", "deep/sealed"]\nprotected = ["plan.txt"]\n')
+        for rel in ("data/x.csv", "deep/sealed/x.csv", "sub/data/x.csv", "a.py", "plan.txt"):
+            self.write(rel, "x")
+        away = self.repo.parent / "away"
+        (away / "data").mkdir(parents=True)
+        cases = {"diff -- data": "deny", "diff -- data/x.csv": "deny", "diff -- deep": "ask", "diff -- .env": "ask", "diff -- a.py": "allow",
+                 "status": "allow", "checkout -- plan.txt": "ask", "log | head data": "deny"}
+        for rest, action in cases.items():
+            self.assertEqual(self.verdicts(f"git {rest}"), self.every(action), rest)
+            if "|" not in rest:
+                for cwd in (away, self.repo / "sub"):
+                    self.assertEqual(self.verdicts(f"git -C {self.repo.as_posix()} {rest}", cwd), self.every(action), (rest, cwd))
+        self.assertEqual(self.verdicts("git -C ../repo -C deep diff -- sealed", away), self.every("deny"))
+        self.assertEqual(self.verdicts("git -C ../repo/sub diff -- ../data", away), self.every("deny"))
+        self.assertEqual(self.verdicts(f"git -C {self.repo.as_posix()}/data status", away), self.every("deny"))
+        self.assertEqual(self.verdicts(f"git -C {away.as_posix()} diff -- data"), self.every("allow"))
+        for command in ("log > data/x", "log | head data", "apply < data/x.csv"):
+            self.assertEqual(self.verdicts(f"git -C {away.as_posix()} {command}"), self.every("deny"), command)
+
 
 class UndoTest(TeamCase):
     UNDO = ("git {}reset --hard", "git {}reset --hard HEAD~1", "git {}restore a.py", "git {}restore --staged .",
