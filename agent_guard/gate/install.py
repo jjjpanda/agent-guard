@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from ..core.config import GUARD_ROOT, enabled, for_path, resolve
+from ..core.state import write
 from .files import git, toplevel
 
 HOOKS = {"pre-commit": "--staged --run-tests"}
@@ -63,7 +64,7 @@ def write_command() -> bool:
     command = global_command()
     try:
         if command == launcher().as_posix():
-            launcher().write_text(launcher_text(), encoding="utf-8", newline="\n")
+            write(launcher(), launcher_text())
     except OSError:
         return False
     return git(".", "config", "--global", f"{GLOBAL}.command", command) is not None

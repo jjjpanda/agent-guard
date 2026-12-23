@@ -320,6 +320,17 @@ class TeamTest(CommandCase):
         self.assertIn("in " + self.repo.as_posix(), self.refused(self.ONE, "take", 1, repo=other))
         self.assertIn("no goal 1 in", self.refused(self.HEAD, "stop", 1, repo=other))
         self.assertIn("Task 1 of", self.ok(self.ONE, "take", repo=self.folder("goal-1")))
+        self.ok(self.HEAD, "goal", self.file("Other goal\nAll good"), repo=other)
+        out = self.ok(self.HEAD, "status", repo=other)
+        self.assertIn("finish <goal>", out)
+        self.assertNotIn("--wait", out)
+        db.rows("UPDATE tasks SET state = 'done' WHERE id = 1")
+        self.assertIn("finish <goal>", self.ok(self.HEAD, "status", repo=other))
+        other_out = io.StringIO()
+        with contextlib.redirect_stdout(other_out):
+            team.tell_head(repo_key(other), self.HEAD)
+        self.assertNotIn("task 1 was handed", other_out.getvalue())
+        self.assertEqual(team.news(repo_key(other), self.HEAD), {})
 
     def test_a_folder_that_cannot_be_made_opens_the_task_again(self):
         self.start("one")

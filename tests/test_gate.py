@@ -5,6 +5,7 @@ import stat
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -12,7 +13,7 @@ from agent_guard import scanners
 from agent_guard.core import verification
 from agent_guard.core.config import GUARD_ROOT, enabled, load
 from agent_guard.gate import files, main, tools
-from agent_guard.gate.install import check_hooks, current, ensure_global, global_command, global_set, installed, launcher, launcher_text, python_on_path, sync_global
+from agent_guard.gate.install import check_hooks, current, ensure_global, global_command, global_set, installed, launcher, launcher_text, python_on_path, sync_global, write_command
 
 from .helpers import IDENTITY, RepoCase
 
@@ -393,6 +394,19 @@ class GateTest(RepoCase):
             self.assertFalse(python_on_path())
         with mock.patch.dict(os.environ, {"PATH": str(self.repo) + os.pathsep + os.environ["PATH"]}):
             self.assertFalse(python_on_path())
+
+    def test_write_command_replaces_launcher_atomically(self):
+        root = self.repo.parent / "guard"
+        root.mkdir()
+        with mock.patch("agent_guard.gate.install.GUARD_ROOT", root), \
+             mock.patch("agent_guard.gate.install.skips_sh", return_value=True), \
+             mock.patch("agent_guard.gate.install.git", return_value=""):
+            expected = launcher_text().encode("utf-8")
+            with ThreadPoolExecutor(8) as pool:
+                results = list(pool.map(lambda _: write_command(), range(24)))
+        self.assertEqual(results, [True] * 24)
+        self.assertEqual((root / "commit-msg").read_bytes(), expected)
+        self.assertEqual([path.name for path in root.iterdir()], ["commit-msg"])
 
     def test_disabled_commit_skips_global_hook(self):
         self.gitconfig.unlink()

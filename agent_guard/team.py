@@ -221,12 +221,13 @@ def task_list(path: str) -> list[tuple[str, str]]:
     return [tuple(item[key].strip() for key in keys) for item in found]
 
 
-def head_tasks(me: str, *states: str) -> list[dict]:
-    return [task for task in db.rows(TASK + "WHERE g.head = ? AND g.state = 'active' ORDER BY t.id", me) if task["state"] in states]
+def head_tasks(repo: str, me: str, *states: str) -> list[dict]:
+    return [task for task in db.rows(TASK + "WHERE g.repo = ? AND g.head = ? AND g.state = 'active' ORDER BY t.id", repo, me)
+            if task["state"] in states]
 
 
 def tell_head(repo: str, me: str) -> None:
-    for task in head_tasks(me, "done", "back"):
+    for task in head_tasks(repo, me, "done", "back"):
         print(f"Waiting for you: task {task['id']} was handed {'in' if task['state'] == 'done' else 'back'}.")
     print(f"Next, look at everything: `{command(repo, 'status', '--as', me)}`")
 
@@ -488,9 +489,9 @@ def show(repo: str, me: str) -> None:
         print(f"{agent['name']}: {'working on task ' + str(agent['task']) if agent['task'] else 'ready'}, last command {ago(agent['quiet'])} ago")
 
 
-def news(me: str) -> dict:
+def news(repo: str, me: str) -> dict:
     return {task["id"]: (task["state"] == "back", task["note"]) for task in
-            db.rows(TASK + "WHERE g.head = ? AND g.state = 'active'", me)}
+            db.rows(TASK + "WHERE g.repo = ? AND g.head = ? AND g.state = 'active'", repo, me)}
 
 
 def told(before: dict, now: dict) -> bool:
@@ -499,15 +500,15 @@ def told(before: dict, now: dict) -> bool:
 
 def status(root: Path, args: argparse.Namespace) -> None:
     me, repo = args.name, repo_key(root)
-    end, before = time.monotonic() + args.wait, news(me)
-    while time.monotonic() < end and head_tasks(me, "open", "claimed") and not told(before, news(me)):
-        if head_tasks(me, "done"):
+    end, before = time.monotonic() + args.wait, news(repo, me)
+    while time.monotonic() < end and head_tasks(repo, me, "open", "claimed") and not told(before, news(repo, me)):
+        if head_tasks(repo, me, "done"):
             break
         pause(end, me, repo)
     show(repo, me)
-    if head_tasks(me, "open", "claimed"):
+    if head_tasks(repo, me, "open", "claimed"):
         print(f"\nTo wait for news: {wait_command(repo, me, 'status', args.wait)}")
-    elif active(repo, me) and not head_tasks(me, "done", "back"):
+    elif active(repo, me) and not head_tasks(repo, me, "done", "back"):
         print(f"\nNo task is left. Add more, or if the goal is met, end it:\n  `{command(repo, 'finish', '<goal>', '--as', me)}`")
 
 
