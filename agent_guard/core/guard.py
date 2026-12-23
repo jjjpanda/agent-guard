@@ -6,7 +6,7 @@ from .config import enabled, for_path, matches, remembered, resolve, sealed_belo
 from .event import Decision, Event, strongest
 from .rules import private, protected
 
-MOVES = re.compile(r"\b(?:cd|chdir|sl|set-location|pushd|push-location|popd|pop-location)\b|[()]", re.I)
+BACK = re.compile(r"\b(?:cd|chdir|sl|set-location)\s+-(?=[\s;|&)]|$)|\bOLDPWD\b", re.I)
 LEADS = re.compile(r"\s*(?:cd|set-location)\s", re.I)
 
 
@@ -71,9 +71,10 @@ def permit(decision: Decision, event: Event) -> Decision:
 
 def check_shell(command: str, cwd: str) -> list[Decision]:
     bare = shell.without_heredocs(command)
-    lasting = bool(LEADS.match(bare)) and len(MOVES.findall(bare)) == 1
-    commands = dict.fromkeys((text, base) for text, here in allow.write_commands(bare, cwd)
-                             for base in ((here,) if lasting and os.path.isdir(here) and "[" not in here else (here, cwd)))
+    placed = list(allow.write_commands(bare, cwd))
+    first = next((here for _, here in placed if here != cwd), "") if LEADS.match(bare) and not BACK.search(bare) else ""
+    start = first if os.path.isdir(first) and "[" not in first else cwd
+    commands = dict.fromkeys((text, base) for text, here in placed for base in (here, start))
     bases = {base for _, base in commands} if bare != command else ()
     named = (d for base in bases for d in shell.touched(command, base, set(), shell.Configs()))
     return [*(d for text, here in commands for d in shell.check_segment(text, here)), *named]
