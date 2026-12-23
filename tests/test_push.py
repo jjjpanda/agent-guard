@@ -217,7 +217,7 @@ class PushCheckTest(PushCase):
         for command in (f"git -C {repo} push origin main", f"cd {repo} && git push", f"cd {repo}; git push origin main"):
             self.assertEqual(self.kind(command, parent), "ask", command)
         for command in ("git commit -m x && git push", "git commit -m 'a # b' && git push", 'git commit -m "a \\" # b" && git push',
-                        "# note\ngit commit -m x && git push","git add -A; git push origin main", "git push origin main topic",
+                        "# note\ngit commit -m x && git push", "git commit -m 'don'\\''t (fix #12)' && git push","git add -A; git push origin main", "git push origin main topic",
                         "git push origin main; git push origin topic", "git push origin main:other", "git push --all origin",
                         "git push --tags", "git push origin +main", "git push --mirror", "git push origin nowhere",
                         "for b in main topic; do git push origin $b; done", "git push nowhere main",

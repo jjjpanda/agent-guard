@@ -14,7 +14,7 @@ SHORT_FLAGS = re.compile(r"-[qvuf]+")
 FORCE = re.compile(r"--force|--force-with-lease(=.*)?")
 NAME = re.compile(r"[^-+:*?\s][^:*?\s]*")
 NOT_COMMANDS = re.compile(r"push|\d+(\.\d+)?[smhd]?")
-COMMENT = re.compile(r""""(?:\\.|[^"\\])*"|'[^']*'|(?<![^\s;&|(])#[^\n]*""")
+COMMENT = re.compile(r"""\\.|"(?:\\.|[^"\\])*"|'[^']*'|(?<![^\s;&|(])#[^\n]*""")
 ROUNDS = 3
 ONE = "Push one branch or tag by name, such as `git push {remote} {branch}`."
 

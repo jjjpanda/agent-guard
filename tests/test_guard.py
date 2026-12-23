@@ -271,6 +271,9 @@ class GuardTest(RepoCase):
                         f"pushd {out}; popd; sed -i s/a/b/ guard.py",
                         f"true || cd {out}; sed -i s/a/b/ guard.py", "cd missing; sed -i s/a/b/ guard.py",
                         f"cd {out}; cd -; sed -i s/a/b/ guard.py", f"cd {out}; cd $OLDPWD; sed -i s/a/b/ guard.py",
+                        f'cd {out} && ls; cd "$CLAUDE_PROJECT_DIR" && sed -i s/a/b/ guard.py',
+                        f"cd {out}; cd $env:CLAUDE_PROJECT_DIR; sed -i s/a/b/ guard.py",
+                        f"cd {out}; cd `git rev-parse --show-toplevel`; sed -i s/a/b/ guard.py",
                         f"cd {out}; cd {GUARD_ROOT.as_posix()}; sed -i s/a/b/ guard.py", f"cd {out}; cat > {ENTRY}",
                         "cd agent_guard; cd missing; sed -i s/a/b/ cli.py", "cd agent_guard && cd .. && rm guard.py"):
             with self.subTest(command):

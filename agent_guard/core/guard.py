@@ -6,7 +6,7 @@ from .config import enabled, for_path, matches, remembered, resolve, sealed_belo
 from .event import Decision, Event, strongest
 from .rules import private, protected
 
-BACK = re.compile(r"\b(?:cd|chdir|sl|set-location)\s+-(?=[\s;|&)]|$)|\bOLDPWD\b", re.I)
+BACK = re.compile(r"\b(?:cd|chdir|sl|set-location)\s+(?:-(?=[\s;|&)]|$)|[\"']?[$`])", re.I)
 LEADS = re.compile(r"\s*(?:cd|set-location)\s", re.I)
 
 
