@@ -14,7 +14,7 @@ from agent_guard import team
 from agent_guard.adapters import antigravity, claude, codex, opencode
 from agent_guard.core import db
 from agent_guard.core.allow import guard_command
-from agent_guard.core.config import notes_dir
+from agent_guard.core.config import notes_dir, repo_key
 from agent_guard.core.event import Event
 from agent_guard.core.guard import decide
 
@@ -225,7 +225,11 @@ class TeamTest(CommandCase):
         self.assertIn("task 2 is claimed", self.refused(self.HEAD, "finish", goal))
         self.hand_in(name, 2)
         self.merge(goal, 2)
+        self.assertNotIn("finish", self.ok(self.HEAD, "status"))
         self.ok(self.HEAD, "merged", 2)
+        out = self.ok(self.HEAD, "status", "--wait", 30)
+        self.assertIn("finish <goal>", out)
+        self.assertNotIn("--wait", out)
         self.assertIn("branch goal-1", self.ok(self.HEAD, "finish", goal))
         self.assertTrue(self.folder("goal-1").exists())
         self.git("merge", "-q", "goal-1")
@@ -444,6 +448,20 @@ class TeamTest(CommandCase):
         self.assertIn("Task 1 of", self.ok(fresh, "take"))
         self.assertIsNone(team.claim_review(repo, fresh))
         self.assertEqual([team.claim_review(repo, "codex-0010") for _ in range(2)], [number] * 2)
+
+    def test_a_review_replaced_on_its_branch_is_not_offered(self):
+        repo = repo_key(self.repo)
+        old = db.add_review(repo, "origin", "main", "b", "c1", "x", self.HEAD)
+        self.assertEqual(team.claim_review(repo, self.ONE), old)
+        new = db.add_review(repo, "origin", "main", "b", "c2", "x", self.HEAD)
+        other = db.add_review(repo, "origin", "side", "b", "c3", "x", self.HEAD)
+        self.assertEqual([team.claim_review(repo, name) for name in (self.ONE, self.TWO, "codex-0002")], [new, other, None])
+
+    def test_printed_file_paths_survive_a_space(self):
+        with mock.patch.object(team, "notes_dir", return_value=self.repo.parent / "a b"):
+            self.start("one")
+            out = self.ok(self.ONE, "take")
+        self.assertEqual(out.count(f'"{(self.repo.parent / "a b").as_posix()}/task-1.md"'), 3)
 
     def test_eight_agents_race_for_300_tasks(self):
         goal = self.start()

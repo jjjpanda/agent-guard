@@ -25,6 +25,8 @@ TASK = ("SELECT t.*, g.title AS goal, g.done_when AS goal_done, g.repo, g.head, 
         "FROM tasks t JOIN goals g ON g.id = t.goal_id ")
 WORKED = ("EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE g.repo = r.repo "
           "AND (g.head = r.author OR r.branch = 'goal-' || g.id) AND instr(t.past || ' ' || ifnull(t.worker, ''), {me}))")
+LATEST = ("NOT EXISTS (SELECT 1 FROM reviews n WHERE n.repo = {0}.repo AND n.remote = {0}.remote "
+          "AND n.branch = {0}.branch AND n.id > {0}.id)")
 QUIET = "CAST(strftime('%s', 'now') - strftime('%s', max({})) AS INTEGER)"
 
 WORK = """You are {name}. Task {id} of goal {goal_id}: {title}
@@ -39,7 +41,8 @@ The goal: {goal}
 {goal_done}
 {note}
 1. Work only in that folder. Use full paths or `git -C "{folder}"`, since a `cd` may not last.{again}
-2. Commit there. You may undo your own work there freely.
+2. Commit there. You may undo your own work there freely. Files that Git ignores are deleted with the folder,
+   so copy any result you need out of it, and say where in the next step.
 3. Write what you did, and how you checked it, to {notes}/task-{id}.md. Then run:
    `{done}`
 
@@ -56,6 +59,10 @@ To send it back with a note: {free}"""
 
 def command(root, *args) -> str:
     return guard_command("team", *args, "--repo", f'"{Path(root).as_posix()}"')
+
+
+def quoted(path: str) -> str:
+    return f'"{path}"'
 
 
 def run_git(root, *args) -> str:
@@ -186,11 +193,12 @@ def claim(repo: str, me: str, number: int | None = None) -> dict | None:
 
 
 def claim_review(repo: str, me: str) -> int | None:
-    begun = db.rows(f"SELECT id FROM reviews WHERE repo = ? AND reviewer = ? AND result IS NULL AND {db.NEWEST} ORDER BY id", repo, me)
+    begun = db.rows(f"SELECT id FROM reviews WHERE repo = ? AND reviewer = ? AND result IS NULL AND {db.NEWEST} "
+                    f"AND {LATEST.format('reviews')} ORDER BY id", repo, me)
     if begun:
         return begun[0]["id"]
     found = db.rows("SELECT id FROM reviews AS r WHERE r.repo = ? AND r.reviewer IS NULL AND r.author <> ? "
-                    f"AND NOT {WORKED.format(me='?')} ORDER BY id", repo, me, me)
+                    f"AND NOT {WORKED.format(me='?')} AND {LATEST.format('r')} ORDER BY id", repo, me, me)
     return next((row["id"] for row in found if db.take_review(row["id"], me)), None)
 
 
@@ -213,12 +221,12 @@ def task_list(path: str) -> list[tuple[str, str]]:
     return [tuple(item[key].strip() for key in keys) for item in found]
 
 
-def waiting_on_head(me: str) -> list[dict]:
-    return db.rows(TASK + "WHERE g.head = ? AND g.state = 'active' AND t.state IN ('done', 'back') ORDER BY t.id", me)
+def head_tasks(me: str, *states: str) -> list[dict]:
+    return [task for task in db.rows(TASK + "WHERE g.head = ? AND g.state = 'active' ORDER BY t.id", me) if task["state"] in states]
 
 
 def tell_head(repo: str, me: str) -> None:
-    for task in waiting_on_head(me):
+    for task in head_tasks(me, "done", "back"):
         print(f"Waiting for you: task {task['id']} was handed {'in' if task['state'] == 'done' else 'back'}.")
     print(f"Next, look at everything: `{command(repo, 'status', '--as', me)}`")
 
@@ -267,7 +275,7 @@ def hand_over(task: dict, me: str) -> None:
         raise ValueError(f"task {number} is open again, since its folder can't be made. Tell the head or the user. {error}") from error
     again = (f" It holds earlier work. If you haven't yet, first run `git -C \"{folder.as_posix()}\" merge --no-edit goal-{task['goal_id']}`."
              if task["past"] else "")
-    forms = {key: command(root, verb, number, f"{notes}/task-{number}.md", "--as", me)
+    forms = {key: command(root, verb, number, quoted(f"{notes}/task-{number}.md"), "--as", me)
              for key, verb in (("done", "done"), ("stuck", "note"), ("back", "back"))}
     print(WORK.format(**task | forms | {"name": me, "folder": folder.as_posix(), "notes": notes, "again": again,
                                         "note": f"\nNote from before:\n{task['note']}\n" if task["note"] else ""}), flush=True)
@@ -316,7 +324,7 @@ def done(root: Path, args: argparse.Namespace) -> None:
 def note(root: Path, args: argparse.Namespace) -> None:
     change(my_task(args.task, args.name), note=contents(args.file))
     print(f"Saved. Task {args.task} is still yours. Do the parts you can. If nothing is left to do, hand it back:\n"
-          f"  `{command(root, 'back', args.task, args.file, '--as', args.name)}`")
+          f"  `{command(root, 'back', args.task, quoted(args.file), '--as', args.name)}`")
 
 
 def back(root: Path, args: argparse.Namespace) -> None:
@@ -347,7 +355,7 @@ def goal(root: Path, args: argparse.Namespace) -> None:
         print(f"Unsaved changes in {root.as_posix()} are not in it.")
     print(f"Next, write its tasks to {notes_dir().as_posix()}/goal-{number}-tasks.json, as a JSON list:\n"
           '  [{"title": "...", "done_when": "..."}]\nThen run:\n'
-          f"  `{command(repo, 'tasks', number, f'{notes_dir().as_posix()}/goal-{number}-tasks.json', '--as', me)}`")
+          f"  `{command(repo, 'tasks', number, quoted(f'{notes_dir().as_posix()}/goal-{number}-tasks.json'), '--as', me)}`")
 
 
 def tasks(root: Path, args: argparse.Namespace) -> None:
@@ -492,13 +500,15 @@ def told(before: dict, now: dict) -> bool:
 def status(root: Path, args: argparse.Namespace) -> None:
     me, repo = args.name, repo_key(root)
     end, before = time.monotonic() + args.wait, news(me)
-    while time.monotonic() < end and active(repo, me) and not told(before, news(me)):
-        if any(task["state"] == "done" for task in waiting_on_head(me)):
+    while time.monotonic() < end and head_tasks(me, "open", "claimed") and not told(before, news(me)):
+        if head_tasks(me, "done"):
             break
         pause(end, me, repo)
     show(repo, me)
-    if active(repo, me):
+    if head_tasks(me, "open", "claimed"):
         print(f"\nTo wait for news: {wait_command(repo, me, 'status', args.wait)}")
+    elif active(repo, me) and not head_tasks(me, "done", "back"):
+        print(f"\nNo task is left. Add more, or if the goal is met, end it:\n  `{command(repo, 'finish', '<goal>', '--as', me)}`")
 
 
 def agent_name(name: str) -> str:
