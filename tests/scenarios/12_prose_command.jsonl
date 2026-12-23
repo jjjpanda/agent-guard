@@ -1,12 +1,6 @@
-{"layout":"single","description":"Stop pipes the reply to global prose_command; a miss never blocks, and an unverified edit still does"}
+{"layout":"single","description":"Stop pipes the reply to global prose_command; a miss never blocks"}
 {"step":"fs","write":"check.py","content":"import json, sys\ntext = sys.stdin.read()\nprint('[1]' if 'list' in text else json.dumps({'passed': 'bad' not in text, 'report': 'sentence 1 (9/6)'}))\n"}
 {"step":"fs","home_write":".agents/guard.toml","content":"prose_command = \"python check.py score - --ask\"\n"}
-{"step":"stop","retry":false,"reply":"bad reply","expect":"pass"}
-{"step":"stop","retry":false,"reply":"bad reply","expect":"pass"}
-{"step":"stop","retry":false,"reply":"bad reply","expect":"pass"}
-{"step":"pre","tool":"edit","path":"app.py","edits":[{"old":"x = 1","new":"x = 2"}],"expect":"pass"}
-{"step":"fs","write":"app.py","content":"x = 2\n"}
-{"step":"post","tool":"edit","path":"app.py"}
-{"step":"stop","retry":false,"reply":"bad reply","expect":"block","lists":["."]}
-{"step":"stop","retry":true,"reply":"bad reply","expect":"block","lists":["."]}
-{"step":"stop","retry":true,"reply":"bad reply","expect":"pass"}
+{"step":"stop","reply":"bad reply"}
+{"step":"stop","reply":"bad reply"}
+{"step":"stop","reply":"bad reply"}

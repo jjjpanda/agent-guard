@@ -15,7 +15,7 @@ PATH_KEYS = ("file_path", "notebook_path", "path")
 
 
 def to_event(payload: dict, app: str = "claude") -> Event:
-    name = payload["tool_name"] if payload.get("hook_event_name") in ("PreToolUse", "PostToolUse") else ""
+    name = payload["tool_name"] if payload.get("hook_event_name") == "PreToolUse" else ""
     data = payload.get("tool_input") or {}
     tool = TOOLS.get(name, "tool" if name else "")
     pattern = data.get(PATTERN_KEY.get(name, ""))
@@ -28,7 +28,6 @@ def to_event(payload: dict, app: str = "claude") -> Event:
         patterns=[pattern] if isinstance(pattern, str) else [],
         cwd=payload.get("cwd", ""),
         session_id=payload.get("session_id", ""),
-        stop_retry=bool(payload.get("stop_hook_active")),
         reply=payload.get("last_assistant_message") or "",
         app=app,
     )
@@ -57,14 +56,6 @@ def context(event_name: str, cwd: str, session_id: str, app: str) -> dict:
     return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}} if text else {}
 
 
-def succeeded(payload: dict) -> bool:
-    result = payload.get("tool_response")
-    if not isinstance(result, dict):
-        return not payload.get("error")
-    return not (payload.get("error") or result.get("is_error") or result.get("interrupted")
-                or result.get("exit_code") or result.get("exitCode"))
-
-
 def handle(payload: dict, app: str = "claude") -> dict:
     event_name = payload["hook_event_name"]
     event = to_event(payload, app)
@@ -73,14 +64,10 @@ def handle(payload: dict, app: str = "claude") -> dict:
         if decision.action == "force_ask" and payload.get("permission_mode", "default") != "default":
             decision = Decision("deny", f"{MANUAL_ONLY} {decision.reason}", decision.warnings)
         return pre_output(decision)
-    if event_name == "PostToolUse" and (event.tool == "bash" or succeeded(payload)):
-        loop.record_edit(event)
-        return {}
     if event_name in ("UserPromptSubmit", "SessionStart"):
         return context(event_name, payload.get("cwd", ""), payload.get("session_id", ""), app)
     if event_name == "Stop":
-        decision = loop.stop(event)
-        return {"decision": "block", "reason": decision.reason} if decision.action != "pass" else {}
+        loop.score_reply(event)
     return {}
 
 
@@ -99,9 +86,7 @@ def run(handler, crash: str = "ask") -> int:
         reason = f"agent-guard: hook failed ({type(error).__name__}: {error}); manual review required."
         fields = payload if isinstance(payload, dict) else {}
         event_name = fields.get("hook_event_name")
-        if event_name == "Stop":
-            out = {} if fields.get("stop_hook_active") else {"decision": "block", "reason": reason}
-        else:
-            out = {} if event_name in ("PostToolUse", "UserPromptSubmit", "SessionStart") else pre_output(Decision(crash, reason))
+        silent = ("Stop", "PostToolUse", "UserPromptSubmit", "SessionStart")
+        out = {} if event_name in silent else pre_output(Decision(crash, reason))
     sys.stdout.write(json.dumps(out) if out else "")
     return 0

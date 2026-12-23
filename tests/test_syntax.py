@@ -3,7 +3,7 @@ import io
 import sys
 
 from agent_guard import gate
-from agent_guard.core import allow, loop, prose, syntax
+from agent_guard.core import allow, prose, syntax
 from agent_guard.core.config import DEFAULTS, ENTRY, STRATA, load, trusted_repo
 from agent_guard.core.event import Event
 from agent_guard.core.guard import decide
@@ -11,6 +11,7 @@ from agent_guard.gate.install import check_hooks, install
 
 from .helpers import RepoCase
 
+GATE = allow.guard_command("gate", "--changed", "--run-tests")
 KINDS = {
     "git status": [],
     "git status | head": ["pipe"],
@@ -77,7 +78,7 @@ class SyntaxTest(RepoCase):
         self.assertEqual(self.action("python ./tools/deploy.py"), "deny")
 
     def test_shortcuts_respect_ask_and_denials_win(self):
-        gate = loop.verify_command("s1")
+        gate = GATE
         draft = prose.check_command(prose.split(DEFAULTS["prose_command"]))
         self.write("../.agents/guard.toml", 'ask = ["python *", "python3* *"]\n')
         self.assertEqual(self.action(gate), "ask")
@@ -89,7 +90,7 @@ class SyntaxTest(RepoCase):
         self.assertEqual(self.action("python app.py && echo x"), "deny")
 
     def test_trust_is_exact_home_only_and_scoped_to_verification(self):
-        gate = loop.verify_command("s1")
+        gate = GATE
         self.write(".agents/guard.toml", 'trusted_repos = ["~/repo"]\ntest_command = "pytest"\n')
         self.assertEqual(self.action(gate), "ask")
         for entries in ('"~/repo"', '["repo"]', '["~"]', '["~/repo/*"]'):
@@ -100,8 +101,7 @@ class SyntaxTest(RepoCase):
         self.assertEqual(self.action("python other.py"), "ask")
         self.git("init", "-q", "child")
         self.write("child/.agents/guard.toml", 'trusted_repos = ["~/repo/child"]\nroot = "~/repo"\n')
-        for folder in (self.repo, self.repo / "child"):
-            loop.record_edit(Event("write", path="app.py", cwd=str(folder), session_id="s1"))
+        gate = f"{gate} --repo child"
         self.assertEqual(self.action(gate), "ask")
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo", "~/repo/child"]\n')
         self.assertEqual(self.action(gate), "allow")
@@ -119,18 +119,8 @@ class SyntaxTest(RepoCase):
         self.write("../.agents/guard.toml", "")
         self.assertFalse(trusted_repo(load(tree)))
 
-    def test_trusted_only_gate_skips_untrusted_repos(self):
-        self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
-        self.git("init", "-q", "child")
-        self.write("child/.agents/guard.toml", 'test_command = "pytest"\n')
-        for folder in (self.repo, self.repo / "child"):
-            loop.record_edit(Event("write", path="app.py", cwd=str(folder), session_id="s1"))
-        self.assertEqual(self.action(loop.verify_command("s1")), "ask")
-        self.assertEqual(self.action(loop.verify_command("s1", "--trusted-only --changed --run-tests")), "allow")
-        self.assertEqual(self.action(loop.verify_command("other", "--trusted-only --run-tests")), "pass")
-
     def test_auto_detected_execution_requires_approval(self):
-        gate = loop.verify_command("s1")
+        gate = GATE
         static = gate.removesuffix(" --run-tests")
         for path, content in (("package.json", '{"scripts":{"test":"node test.js"}}'), ("tests/test_x.py", ""),
                               ("Cargo.toml", ""), ("go.mod", "")):
@@ -166,7 +156,7 @@ class SyntaxTest(RepoCase):
         self.write("../.agents/guard.toml", 'allow = ["git status"]\n[syntax]\nplain = "ask"\nunlisted = "ask"\nrunner = "ask"\n')
         self.write(".agents/guard.toml", 'test_command = "pytest"\n')
         for command, detail in (("git status", "allow-listed"), ("python app.py", "python is not allow-listed"),
-                                ("ls", "missing from the allow list"), (loop.verify_command("s1"), "trusted_repos")):
+                                ("ls", "missing from the allow list"), (GATE, "trusted_repos")):
             decision = decide(Event("bash", command=command, cwd=str(self.repo), session_id="s1"))
             self.assertEqual(decision.action, "ask")
             self.assertIn(detail, decision.reason)
@@ -223,9 +213,7 @@ class SyntaxTest(RepoCase):
         python = sys.executable.replace("\\", "/")
         self.write("tests/test_x.py", "")
         (self.repo / "sub" / ".git").mkdir(parents=True)
-        loop.record_edit(Event("write", path="sub/a.py", cwd=str(self.repo), session_id="s1"))
-        self.assertEqual(loop.dirty("s1"), [str(self.repo)])
-        self.assertEqual(self.action(loop.verify_command("s1")), "ask")
+        self.assertEqual(self.action(GATE), "ask")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --repo sub --changed --run-tests"), "ask")
 
     def test_untrusted_repo_cannot_loosen_syntax(self):
@@ -260,7 +248,7 @@ class SyntaxTest(RepoCase):
             install(self.repo)
         self.assertEqual(self.action(f"{STRATA.as_posix()} ask CLAUDE.md"), "pass")
         self.assertEqual(self.action(f"{STRATA.as_posix()} score - --ask"), "pass")
-        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks --dirty s1"), "ask")
+        self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks --repo ."), "ask")
 
     def test_redirects_do_not_bypass_or_block_rules(self):
         self.write("../.agents/guard.toml", 'allow = ["git *"]\ndeny = ["git status"]\n')

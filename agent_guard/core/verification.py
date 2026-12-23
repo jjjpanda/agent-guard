@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,11 +60,19 @@ def uses_pytest(root: Path) -> bool:
     return any(has_marker(root, m) for m in ("pytest.ini", "conftest.py", "pyproject.toml:pytest", "setup.cfg:[tool:pytest]", "tox.ini:[pytest]"))
 
 
+def cmake_tests(root: Path) -> bool:
+    try:
+        text = (root / "CMakeLists.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return bool(re.search(r"^\s*(?:enable_testing\s*\(|include\s*\(\s*CTest\b)", text, re.I | re.M))
+
+
 def test_commands(root: Path, cfg: dict) -> tuple[list[str], list[str]]:
     custom = cfg["test_command"]
     if custom:
         return ([custom] if isinstance(custom, str) else list(custom)), []
-    commands, warnings = [], []
+    commands, errors = [], []
     if uses_pytest(root):
         commands.append("python -m pytest -q")
     elif any(root.glob("tests/test_*.py")):
@@ -74,12 +83,12 @@ def test_commands(root: Path, cfg: dict) -> tuple[list[str], list[str]]:
         commands.append("cargo test")
     if (root / "go.mod").is_file():
         commands.append("go test ./...")
-    if (root / "CMakeLists.txt").is_file():
+    if cmake_tests(root):
         if (root / "build").is_dir():
             commands.append("ctest --test-dir build -C Release --output-on-failure")
         else:
-            warnings.append("CMakeLists.txt found but build/ is missing; ctest skipped")
-    return commands, warnings
+            errors.append("CMakeLists.txt lists tests but build/ is missing; build the project first")
+    return commands, errors
 
 
 @dataclass

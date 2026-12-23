@@ -24,7 +24,6 @@ def to_event(payload: dict) -> Event:
         patterns=[pattern] if isinstance(pattern, str) else [],
         cwd=working_directory(payload.get("cwd", ""), data.get("workdir")),
         session_id=payload.get("session", ""),
-        stop_retry=bool(payload.get("retry")),
         reply=payload.get("reply") or "",
         app="opencode",
     )
@@ -56,24 +55,16 @@ def handle(payload: dict) -> dict:
         decision = guard.decide(*events(payload))
         blocked = payload.get("codemode") and decision.action in ("ask", "force_ask")
         return pre_output(replace(decision, action="deny") if blocked else decision)
-    if kind == "post":
-        for each in events(payload):
-            if each.tool == "bash" or not payload.get("error"):
-                loop.record_edit(each)
-        return {}
     if kind == "context":
         return context(payload)
     if kind == "stop":
-        decision = loop.stop(event)
-        return {"block": True, "reason": decision.reason} if decision.action != "pass" else {}
+        loop.score_reply(event)
     return {}
 
 
 def failed(payload, error: Exception) -> dict:
-    reason = f"agent-guard: hook failed ({type(error).__name__}: {error}); manual review required."
-    fields = payload if isinstance(payload, dict) else {}
-    if fields.get("event") == "stop":
-        return {} if fields.get("retry") else {"block": True, "reason": reason}
+    if isinstance(payload, dict) and payload.get("event") == "stop":
+        return {}
     return {"decision": "ask", "reason": f"{USER} The hook failed ({type(error).__name__}: {error})."}
 
 

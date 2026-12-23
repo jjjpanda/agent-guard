@@ -22,7 +22,7 @@ RISKY = [
     "git switch * -f* *", "git switch * --force *", "git switch * --discard-changes *",
     "git stash drop *", "git stash clear *", "git branch * -D *", "git branch * --delete *",
     "git branch * -f *", "git branch * --force *", "git branch * -M *", "git worktree remove *",
-    "git push *", "gh pr create *", "gh pr merge *", "gh pr close *", "gh pr comment *", "gh pr edit *",
+    "git push *", "git subtree push *", "gh pr create *", "gh pr merge *", "gh pr close *", "gh pr comment *", "gh pr edit *",
     "gh pr review *", "gh issue create *", "gh issue close *", "gh issue comment *", "gh issue edit *",
     "gh release create *", "gh release delete* *", "gh release edit *", "gh release upload *",
     "gh repo create *", "gh repo edit *", "gh repo delete *",
@@ -52,8 +52,6 @@ DEFAULTS = {
     "leak_patterns_file": "",
     "test_command": "",
     "test_timeout": 150,
-    "seed_tests": 3,
-    "stop_retries": 2,
     "plugins": [],
     "placement": {},
     "max_file_lines": 800,
@@ -74,8 +72,7 @@ DEFAULTS = {
 LISTS = ("protected", "firewall", "private", "ask", "deny", "allow")
 LOCKED = ("protected", "firewall", "private", "ask", "deny")
 USER_ONLY_SYNTAX = ("runner", "gate", "strata")
-TRUST_TO_DISABLE = ("protected", "leak", "leak_email", "leak_home", "leak_user", "commit", "stop", "tests", "seed_tests",
-                    "syntax")
+TRUST_TO_DISABLE = ("protected", "leak", "leak_email", "leak_home", "leak_user", "commit", "tests", "syntax")
 SYNTAX_RANK = {"yes": 0, "pass": 1, "ask": 2, "no": 3}
 OUTSIDE = "outside:"
 PLACEMENT = "{path}: outside the folders .agents/guard.toml allows for this file type (placement)"
@@ -194,6 +191,10 @@ def main_checkout(root: Path) -> Path | None:
     return common.parent if linked else None
 
 
+def repo_key(root: Path) -> str:
+    return Path(os.path.realpath(main_checkout(root) or root)).as_posix()
+
+
 def trusted_repo(cfg: dict) -> bool:
     root, entries = cfg["root"], cfg["trusted_repos"]
     if root is None or not isinstance(entries, list):
@@ -216,9 +217,6 @@ def restrict(cfg: dict, data: dict, locks: list[str], trusted: bool) -> None:
     data.pop("risk_check", None)
     if trusted:
         return
-    for key in ("seed_tests", "stop_retries"):
-        if key in data:
-            data[key] = max(data[key], cfg[key]) if isinstance(data[key], int) else cfg[key]
     data["leak_patterns"] = cfg["leak_patterns"] + list(data.get("leak_patterns", []))
     if cfg["leak_patterns_file"]:
         data.pop("leak_patterns_file", None)

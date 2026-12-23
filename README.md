@@ -7,7 +7,7 @@ Guardrails for Claude Code, Antigravity, Codex and opencode. Python 3.11+; the h
 A small set of shared rules for coding agents. It runs as a hook in each one.
 
 - **Commands:** your safe list runs. Risky ones, like `rm` or `git push`, ask first.
-- **Finishing:** an agent that edits a repo must pass its checks before it stops.
+- **Pushing:** in a trusted repo, a commit needs passing checks and a review before an agent can push it. The user approves each push.
 - **Replies:** they should be short and clear.
 
 Each agent app, or harness, has its own permission checks. The guard goes first, and the harness judges the rest.
@@ -48,14 +48,12 @@ Backwards compatibility is not a priority unless explicitly required.
 
 No new comments, docstrings, or debug/TODO leftovers on edited lines; keep functions and files small. 
 Minimize non-code text in the repo as a whole; keep the repo low in complexity.
-Enforced in `gate` (Stop and git hooks), not mid-edit.
+Enforced in `gate` (before a push and in git hooks), not mid-edit.
 
 7. No "done" without proof.
 
-After editing a repo, the agent cannot stop until linters and existing tests pass.
-The Stop hook blocks up to `stop_retries` stops in a row before it lets one through.
-Tests must finish within the edit time or `test_timeout`, whichever is longer.
-Creating any of a repo's first `seed_tests` test files, or test setup such as `conftest.py`, requires manual approval.
+In a trusted repo, an agent cannot push a commit until its linters and tests pass. It can stop at any time.
+Tests must finish within `test_timeout`.
 
 ## Example
 
@@ -100,6 +98,32 @@ On Windows, use a full Python path in hook commands, since `cmd` runs a `python.
   - It blocks commits in every repo unless author and committer use a GitHub noreply email, and blocks agent attribution lines.
   - Opt a repo out with `disable = ["commit"]`.
 
+## Checks before a push
+
+`python -I -S guard.py gate --push origin` checks the commits `origin` lacks, runs the tests, and saves the result for that exact commit.
+
+- The working tree must be clean. A new commit needs a new run.
+- Personal data in any unpushed commit fails, even if a later commit removed it.
+- Tests that fail, run too long or can't start fail the check. A project without tests passes, and the user is told.
+- Push one branch by name, in a command of its own. Other forms are blocked, and the message says what to run.
+- On a first push to an empty remote, every line is new. For an old project, turn off `comments` and `ratchet`.
+- In an untrusted repo a push only asks. In Codex the user runs the push.
+
+## Review before a push
+
+A fresh agent, in any app, looks at each push after the checks pass. All commands start with `python -I -S guard.py review` and take `--repo <path>`.
+
+| Command | What it does |
+|---|---|
+| `ask <remote> --as <name> --brief <file>` | Opens a review of the current commit, and says what to tell the reviewer |
+| `take <number> --as <name>` | Claims it, and prints the commits, the goal and what to do |
+| `answer <number> --as <name> <answer>` | Saves `pass`, `skip`, `second`, or `findings --findings <file>` |
+| `show <number>` | Prints everything about it |
+
+- **Name:** give your app, such as `codex`, and you get a name such as `codex-7f3a`. Use that from then on.
+- **Reviewer:** never the author, or someone who already reviewed that commit.
+- **Findings:** the agent fixes them and asks again. After three rounds, the user decides.
+
 ## Repository trust
 
 Repositories start untrusted. To authorize automatic verification, add exact repository roots to the top level of `~/.agents/guard.toml`.
@@ -110,12 +134,12 @@ trusted_repos = ["~/projects/example"]
 
 Use absolute paths or `~/`. Paths resolve to their canonical location. Nested repositories and separate clones each need their own entry. A linked Git worktree shares its main repository's trust.
 Trust covers configured and discovered tests, local Python plugins and configured Node linters. These can execute arbitrary code from the checkout, including future changes.
-Explicit ask and deny rules still apply. A combined Stop gate asks if any repository needs approval. Add `--trusted-only` to check the trusted ones without asking; the rest stay unverified.
-Untrusted repositories cannot disable `protected`, `leak`, `commit`, `stop`, `tests`, `seed_tests` or `syntax`, and sessions in them start with a note to ask for trust.
+Explicit ask and deny rules still apply.
+Untrusted repositories cannot disable `protected`, `leak`, `commit`, `tests` or `syntax`, and sessions in them start with a note to ask for trust.
 
 For a single verification, approve the gate in the harness or run `python -I -S guard.py gate --changed --run-tests` yourself.
-The installed pre-commit and pre-push hooks block when verification needs approval or a saved `.local` hook would run in an untrusted repository.
-After upgrading, refresh the sample harness hooks and rerun `python -I -S guard.py gate --install-hooks` to update existing Git hooks.
+The installed pre-commit hook blocks when verification needs approval or a saved `.local` hook would run in an untrusted repository.
+After upgrading, refresh the sample harness hooks and rerun `python -I -S guard.py gate --install-hooks` to update existing Git hooks. Delete an old guard `pre-push` hook by hand.
 
 ## Repository configuration
 
@@ -140,7 +164,7 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 - By default, the guard asks before acts that are hard to undo: deleting, discarding work, pushing, publishing and wiping disks.
 - It also asks before touching `private` files, such as SSH keys, saved logins and `.env`. The default `.env.*` rule exempts `.env.example`, `.env.sample` and `.env.template`.
 - Folder searches and `git add .` do not look for private files inside. Naming a private file asks.
-- It also asks before `sudo`, Git hook installs, gate runs that could execute an untrusted repository's code, edits to protected rules and config files, and a repo's first tests.
+- It also asks before `sudo`, Git hook installs, gate runs that could execute an untrusted repository's code, and edits to protected rules and config files.
 - Most other commands go to the harness, including scripts. The guard cannot see what a script does.
 - Setting `ask` or `private` in `~/.agents/guard.toml` replaces that default list. A repository can only add to it.
 - A command is approved only if every part is allowed and it has no unquoted wildcard. The harness judges the rest. Denials take precedence over confirmation requests.

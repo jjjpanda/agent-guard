@@ -1,7 +1,7 @@
 import os
 import re
 
-from . import allow, db, risk, seed, shell, syntax
+from . import allow, db, push, risk, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings
 from .event import Decision, Event, strongest
 from .rules import private, protected
@@ -19,11 +19,9 @@ def check_file(event: Event) -> Decision:
     cfg = for_path(path)
     if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
         return Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
-    if event.tool == "read":
-        return private_file(event)
-    if enabled(cfg, "protected") and protected(path, cfg):
+    if event.tool != "read" and enabled(cfg, "protected") and protected(path, cfg):
         return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
-    return strongest([private_file(event), seed.check(path, cfg) if enabled(cfg, "seed_tests") else Decision()])
+    return private_file(event)
 
 
 def check_read(event: Event) -> Decision:
@@ -56,7 +54,7 @@ def permit(decision: Decision, event: Event) -> Decision:
     cfg = for_path(resolve(".", event.cwd))
     allow_on = enabled(cfg, "allow")
     table = cfg["syntax"] if enabled(cfg, "syntax") else None
-    found = syntax.decide(event.command, event.cwd, table, allow_on, event.session_id) or decision
+    found = syntax.decide(event.command, event.cwd, table, allow_on) or decision
     if found.action == "deny":
         return Decision("deny", found.reason, decision.warnings)
     if decision.action != "pass":
@@ -98,7 +96,8 @@ def decide(*events: Event) -> Decision:
 
 def judge(event: Event) -> Decision:
     if event.tool == "bash":
-        return permit(screen(event), event)
+        found, rest = push.check(event), permit(screen(event), event)
+        return rest if found.action == "pass" else strongest([found, rest])
     if event.tool == "unparsed":
         return Decision("deny", f"agent-guard: could not read this {event.name or 'patch'} call. Name each file on its own line, "
                                 "such as `*** Update File: <path>`.", fix=True)
