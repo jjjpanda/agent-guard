@@ -139,6 +139,8 @@ class UndoTest(TeamCase):
     def test_other_rules_still_hold_in_a_task_folder(self):
         self.check(["rm a.py", "git push", "git branch -D x", "git clean -fd && rm a.py", "git checkout -- .env",
                     "git restore AGENTS.md", "git stash drop"], "ask", self.task)
+        self.write("../.agents/guard.toml", 'ask = ["git switch *"]\n')
+        self.check(["git switch task-1"], "ask", self.task)
         self.write("../.agents/guard.toml", 'deny = ["git clean *"]\n')
         self.check(["git clean -fd"], "deny", self.task)
 

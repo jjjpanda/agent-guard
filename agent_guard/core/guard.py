@@ -1,6 +1,7 @@
 import os
 import re
 import threading
+import time
 
 from . import allow, db, push, risk, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings
@@ -95,6 +96,7 @@ def screen(event: Event) -> Decision:
 
 
 def decide(*events: Event) -> Decision:
+    end = time.monotonic() + TIMEOUT
     db.seen(events)
     with db.logged(events[0]):
         found = []
@@ -108,7 +110,7 @@ def decide(*events: Event) -> Decision:
 
         worker = threading.Thread(target=work, daemon=True)
         worker.start()
-        worker.join(TIMEOUT)
+        worker.join(max(0, end - time.monotonic()))
         if not found:
             return Decision("deny", TIMED_OUT, fix=True)
         decision, error = found[0]

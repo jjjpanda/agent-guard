@@ -1,7 +1,10 @@
 import json
+import sqlite3
 import subprocess
 import sys
 import threading
+import time
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -144,6 +147,18 @@ class FreezeTest(RepoCase):
             self.assertEqual(decision, "deny", app)
             self.assertEqual(reason, f"{FIX}\n{guard.TIMED_OUT}", app)
         self.assertEqual(self.rows(), [])
+
+    def test_a_busy_database_counts_toward_the_time_limit(self):
+        with db.opened():
+            pass
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as lock, \
+                mock.patch.object(guard, "TIMEOUT", 1.5), mock.patch.object(guard, "judge", side_effect=lambda _: release.wait(9)):
+            lock.execute("BEGIN EXCLUSIVE")
+            began = time.monotonic()
+            self.assertTrue(guard.decide(Event("bash", command="ls", cwd=str(self.repo))).fix)
+            self.assertLess(time.monotonic() - began, 3)
 
     def test_slow_edit_and_read_time_out(self):
         release = threading.Event()

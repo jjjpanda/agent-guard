@@ -94,7 +94,7 @@ def action(event: Event) -> str:
 
 
 def run(sql: str, *values) -> list[tuple]:
-    with suppress(sqlite3.Error, OSError), opened() as con:
+    with suppress(sqlite3.Error, OSError), opened(1) as con:
         return con.execute(sql, values).fetchall()
     return []
 
