@@ -8,7 +8,8 @@ HERE = Path(__file__).resolve().parent
 
 
 def run(name: str) -> tuple[str, int, str]:
-    out = subprocess.run([sys.executable, "-m", "unittest", f"tests.{name}"], cwd=HERE.parent, stdout=subprocess.PIPE,
+    out = subprocess.run([sys.executable, "-I", "-S", "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-p", f"{name}.py"],
+                         cwd=HERE.parent, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, check=False, text=True, encoding="utf-8", errors="replace")
     return name, out.returncode, out.stdout
 

@@ -5,7 +5,7 @@ import shlex
 import sys
 from collections.abc import Iterator
 
-from .config import ENTRY, enabled, for_path, home, recall, resolve, same, trusted_repo
+from .config import ENTRY, RISKY, enabled, for_path, home, recall, resolve, same, task_folder, trusted_repo
 from .shell import (
     ASSIGNMENT,
     CHDIR,
@@ -37,6 +37,8 @@ LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox
              "jest", "vitest", "mocha", "bundle", "rails", "composer", "mix", "sbt", "swift", "stack", "cabal", "uv",
              "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke", "pip", "pip3", "pipx"}
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
+UNDOES = {"restore", "clean", "reset", "checkout", "switch"}
+LEADS = re.compile(r"\s*(?:cd|set-location)\s", re.I)
 SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
 
 
@@ -281,15 +283,36 @@ def trusted(base, cfg: dict, key: str, words: list[str]) -> bool:
     return key != "allow" or same(base, home()) or (trusted_repo(cfg) and not script(words))
 
 
-def ruled(words: list[str], cwd: str, key: str) -> bool:
+def git_folder(words: list[str], cwd: str) -> tuple[list[str], str]:
+    while len(words) > 3 and words[1] == "-C" and "git" in names(words[0]):
+        words, cwd = [words[0], *words[3:]], resolve(words[2], cwd)
+    return words, cwd
+
+
+def ruled(words: list[str], cwd: str, key: str, skip=()) -> bool:
     if (cfg := asking(" ".join(words), cwd, key)) is None:
         return False
-    return any(matches_rule(words, p, str(base), cwd, key == "allow") and trusted(base, cfg, key, words)
-               for base, p in cfg[key])
+    forms = [words, git_folder(words, cwd)[0]] if key == "allow" else [words]
+    return any(matches_rule(form, p, str(base), cwd, key == "allow") and trusted(base, cfg, key, form)
+               for form in forms for base, p in cfg[key] if p not in skip)
+
+
+def one_folder(command: str, cwd: str) -> str:
+    found = list(placed(command, cwd))
+    moves = [words for words, _ in found if names(words[0]) & CHDIR]
+    if not moves:
+        return cwd
+    return found[-1][1] if len(moves) == 1 and LEADS.match(command) and operands(moves[0][1:]) else ""
+
+
+def undoes_task(words: list[str], cwd: str) -> bool:
+    words, folder = git_folder(words, cwd)
+    return "git" in names(words[0]) and bool(UNDOES & set(words[1:2])) and task_folder(folder)
 
 
 def rule_hits(command: str, cwd: str, key: str) -> list[bool]:
-    return [ruled(words, here, key) for words, here in located(command, cwd)]
+    folder = one_folder(command, cwd) if key == "ask" else ""
+    return [ruled(words, here, key, RISKY if folder and undoes_task(words, folder) else ()) for words, here in located(command, cwd)]
 
 
 def rule_hit(command: str, cwd: str, key: str) -> bool:

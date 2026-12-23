@@ -37,7 +37,8 @@ Rules and guard configs are herein defined as deterministic measures, not solely
 4. Fail closed. 
 
 Broken hooks **must** invoke `ask` instead of `allow`, where the hook can ask.
-A hung hook lets the call through, and the agent is told until it reports the cause.
+A check that takes over 10 seconds is blocked, and the agent is told to retry or split it up.
+If the guard can't start or locks up, the app ends it at 15 seconds.
 
 5. Build on what exists.
 
@@ -95,6 +96,9 @@ On Windows, use a full Python path in hook commands, since `cmd` runs a `python.
 - **Tools:** `uv tool install pygments lizard ruff`.
 - **Git hooks:** `python -I -S guard.py gate --install-hooks`.
   - Install and every session start write a global commit-msg hook to `~/.gitconfig`, unless `commit` is disabled there.
+  - On Windows it starts without `sh`, which can't run in Codex's sandbox. This needs a working `python` on `PATH` and no space in the guard's path.
+    - If commits fail with "cannot spawn", check that `python` is on that app's `PATH`, and that `commit-msg` is in the guard's folder. A new session writes it again.
+  - A repo's own `sh` hooks, such as the guard's `pre-commit`, still fail in that sandbox. The user makes those commits.
   - It blocks commits in every repo unless author and committer use a GitHub noreply email, and blocks agent attribution lines.
   - Opt a repo out with `disable = ["commit"]`.
 
@@ -124,6 +128,29 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 - **Name:** give your app, such as `codex`, and you get a name such as `codex-7f3a`. Use that from then on.
 - **Reviewer:** never the author, or someone who already reviewed that commit.
 - **Findings:** the agent fixes them and asks again. After three rounds, the user decides.
+
+## Shared work
+
+One head agent splits a goal into tasks, and agents in any app take them. All commands start with `python -I -S guard.py team`, and take `--as <name>` and `--repo <path>`. Each one prints what to run next.
+
+| Who | Command | What it does |
+|---|---|---|
+| Anyone | `status [--wait <seconds>]` | Lists goals, tasks and agents. The head can wait for news |
+| Head | `goal <file>` | Adds a goal: its title on the first line, and what done means below |
+| Head | `tasks <goal> <file>` | Adds tasks from a JSON list with `title` and `done_when` |
+| Head | `split <task> <file>` | Replaces a task that was handed back with smaller ones |
+| Head | `merged <task>` | Checks that the branch is merged, then drops the task's folder |
+| Head | `free <task> [file]` | Opens a task again, with a note |
+| Head | `clear <agent>` | Removes a dead agent, and opens its task again |
+| Head | `stop <goal>`, `finish <goal>` | Ends a goal |
+| Worker | `take [task] [--wait <seconds>]` | Takes the next task, or a review of someone else's work |
+| Worker | `done`, `note`, `back` `<task> <file>` | Hands in the result, saves why it is stuck, or hands the task back |
+| User | `start <goal>`, `head <goal> <name>` | Restarts a stopped goal, or picks a new head. Always asks |
+
+- **Folders:** goal 3 is on branch `goal-3` in `<repo>/.worktrees/goal-3`, and task 12 on `task-12` beside it. Git ignores them.
+- **Setup:** a new task folder lacks files that Git doesn't save. Set `setup_command`, such as `npm ci`, in the repo's `.agents/guard.toml`, and `take` runs it there in trusted repos.
+- **Dead agents:** nothing expires. `status` shows how long each one has been quiet, and the head clears it.
+- The guard's own live folder can't hold a goal. Use a separate clone.
 
 ## Repository trust
 
@@ -161,8 +188,9 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 
 ## Allowed commands
 
-- `allow`, `ask` and `deny` take patterns like `git status *`.
+- `allow`, `ask` and `deny` take patterns like `git status *`. An `allow` pattern also covers `git -C <folder> status`.
 - By default, the guard asks before acts that are hard to undo: deleting, discarding work, pushing, publishing and wiping disks.
+- In a task's own worktree, `<repo>/.worktrees/task-<number>`, undoing work with `git reset`, `restore`, `checkout`, `switch` or `clean` skips the default ask rules. Your own ask rules still apply, and so do the app's prompts.
 - It also asks before touching `private` files, such as SSH keys, saved logins and `.env`. The default `.env.*` rule exempts `.env.example`, `.env.sample` and `.env.template`.
 - Folder searches and `git add .` do not look for private files inside. Naming a private file asks.
 - It also asks before `sudo`, Git hook installs, gate runs that could execute an untrusted repository's code, and edits to protected rules and config files.
@@ -173,7 +201,8 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 
 ## When the guard freezes
 
-A frozen guard can't block, so the app runs the command or asks by its own rules.
+A check stops itself after 10 seconds and blocks the call, without prompting the user or saving a freeze.
+If the guard can't start or locks up Python itself, the app cuts it off at 15 seconds.
 The guard logs each shell command and edit in `~/.agents/state/agent-guard.db` before it judges it, and clears it after.
 A call still there after 60 seconds counts as frozen. The agent is told with each new message until it saves a report.
 

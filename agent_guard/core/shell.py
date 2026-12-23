@@ -413,8 +413,22 @@ def check_path(path: str, targets: set[str], configs: Configs) -> Decision | Non
     return decision if decision.action != "pass" else None
 
 
+def based_tokens(segment: str, cwd: str):
+    for stage in pipes(segment):
+        name, args = command(stage)
+        if name != "git" or args[:1] != ["-C"]:
+            yield from ((token, cwd) for token in tokens(stage))
+            continue
+        yield from ((token, cwd) for m in ANY_REDIRECT.finditer(stage) if m[0][0] not in "\"'" for token in tokens(m[0]))
+        args, here = command(strip_redirects(stage))[1], cwd
+        while args[:1] == ["-C"] and len(args) > 1:
+            yield args[1], here
+            args, here = args[2:], resolve(args[1], here)
+        yield from ((token, here) for token in args)
+
+
 def touched(segment: str, cwd: str, targets: set[str], configs: Configs):
-    paths = [p for token in tokens(segment) for p in operand_paths(token, cwd)]
+    paths = [p for token, here in based_tokens(segment, cwd) for p in operand_paths(token, here)]
     for path in dict.fromkeys([*paths, *sorted(targets)]):
         if decision := check_path(path, targets, configs):
             yield decision

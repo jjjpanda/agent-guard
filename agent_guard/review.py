@@ -15,13 +15,22 @@ APPS = ("claude", "antigravity", "codex", "opencode")
 NAME = re.compile(rf"(?:{'|'.join(APPS)})-[0-9a-f]{{4}}")
 
 ASKED = """You are {author}. Review {id} is saved.
-
+{waiting}
 Start a fresh helper, a new agent with a shell, and tell it only this:
   Run `{take}` and do what it says.
 Don't add your reasoning, so it can judge for itself.
 
 If the user prefers another app, or you can't start a helper, give the user that line to paste there, with that app's name after --as.
 When it is done, run `{show}`, tell the user the result, and push."""
+
+WAITING = """
+Waiting for work now, in another app: {names}. One of them may take this review by itself.
+Give it a minute, and look with the `review show` line below. If nobody took it, go on.
+"""
+READY = ("SELECT name FROM agents WHERE repo = ? AND app <> ? AND last_seen > datetime('now', '-30 seconds') "
+         "AND NOT EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE (t.state = 'claimed' AND t.worker = agents.name) "
+         "OR (g.repo = agents.repo AND (g.head = ? OR 'goal-' || g.id = ?) AND instr(t.past || ' ' || ifnull(t.worker, ''), agents.name))) "
+         "ORDER BY name")
 
 TAKEN = """You are {name}. Review {id}: {commits} for {remote}/{branch}, in {folder}
 
@@ -102,7 +111,9 @@ def ask(root: Path, args: argparse.Namespace) -> None:
     if result not in ("pass", "no_tests") or not push.on_remote(root, base, args.remote):
         raise ValueError(push.unchecked(root, args.remote, branch, commit))
     number = db.add_review(repo_key(root), args.remote, branch, base, commit, contents(args.brief), args.name)
-    print(ASKED.format(author=args.name, id=number, show=command(root, "show", number),
+    waiting = db.rows(READY, repo_key(root), args.name.split("-")[0], args.name, branch)
+    names = [row["name"] for row in waiting]
+    print(ASKED.format(author=args.name, id=number, waiting=WAITING.format(names=", ".join(names)) if names else "", show=command(root, "show", number),
                        take=command(root, "take", number, "--as", args.name.split("-")[0])))
 
 
@@ -111,17 +122,21 @@ def take(root: Path, args: argparse.Namespace) -> None:
     if not db.take_review(args.number, args.name):
         raise ValueError(f"review {args.number} can't be taken. It is already taken, a newer one replaced it, "
                          "or you wrote or reviewed this commit")
-    row = loaded(root, args.number)
+    hand_over(root, args.name, args.number)
+
+
+def hand_over(root: Path, name: str, number: int) -> None:
+    row = loaded(root, number)
     before = db.answers(row, "findings")
     again = bool(db.answers(row, "second"))
     forms = [("pass",), ("findings", "--findings", "<file>"), ("skip",), *([] if again else [("second",)])]
     print(TAKEN.format(**row | {
         "base_sha": joined(root, starts(root, row["remote"], row["commit_sha"])) or row["base_sha"],
-        "name": args.name, "folder": root.as_posix(), "commits": push.counted(root, row["commit_sha"], row["remote"]),
+        "name": name, "folder": root.as_posix(), "commits": push.counted(root, row["commit_sha"], row["remote"]),
         "earlier": "".join(f"\nAn earlier reviewer of these commits found:\n{push.listed(found)}\n" for found in before),
         "second": "" if again else SECOND,
         "tests": NO_TESTS if db.saved_check(row["repo"], row["remote"], row["commit_sha"])[0] == "no_tests" else "",
-        "answers": "\n".join(f"   `{command(root, 'answer', args.number, '--as', args.name, *form)}`" for form in forms),
+        "answers": "\n".join(f"   `{command(root, 'answer', number, '--as', name, *form)}`" for form in forms),
     }))
     if row["base_sha"] == EMPTY:
         print("The base is Git's empty tree, since the remote has nothing yet.")

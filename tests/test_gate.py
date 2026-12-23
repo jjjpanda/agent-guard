@@ -5,6 +5,7 @@ import stat
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -12,7 +13,7 @@ from agent_guard import scanners
 from agent_guard.core import verification
 from agent_guard.core.config import GUARD_ROOT, enabled, load
 from agent_guard.gate import files, main, tools
-from agent_guard.gate.install import check_hooks, current, ensure_global, global_command, global_set, installed, sync_global
+from agent_guard.gate.install import check_hooks, current, ensure_global, global_command, global_set, installed, launcher, launcher_text, python_on_path, sync_global, write_command
 
 from .helpers import IDENTITY, RepoCase
 
@@ -361,10 +362,51 @@ class GateTest(RepoCase):
         self.assertIn("wrote the global commit-msg hook", ensure_global())
         self.assertEqual(ensure_global(), "")
         self.assertEqual(self.git("config", "--global", "--get-all", "hook.agent-guard-msg.event").split(), ["commit-msg"])
-        self.assertIn("gate --commit-msg", self.git("config", "--global", "hook.agent-guard-msg.command"))
-        other = global_command().replace(Path(sys.executable).as_posix(), "C:/other/python.exe")
-        self.git("config", "--global", "hook.agent-guard-msg.command", other)
-        self.assertEqual(ensure_global(), "")
+        self.assertEqual(self.git("config", "--global", "hook.agent-guard-msg.command").strip(), global_command())
+        with mock.patch("agent_guard.gate.install.skips_sh", return_value=False):
+            other = global_command().replace(Path(sys.executable).as_posix(), "C:/other/python.exe")
+            self.git("config", "--global", "hook.agent-guard-msg.command", other)
+            self.assertEqual(ensure_global(), "")
+
+    @unittest.skipUnless(os.name == "nt", "Git only needs this on Windows")
+    def test_windows_commit_hook_skips_sh_when_it_can(self):
+        command = ("config", "--global", "hook.agent-guard-msg.command")
+        with mock.patch("agent_guard.gate.install.python_on_path", return_value=False):
+            quoted = global_command()
+        self.assertIn('guard.py" gate --commit-msg', quoted)
+        with mock.patch.object(sys.modules["agent_guard.gate.install"], "GUARD_ROOT", Path("C:/a b/ag")):
+            self.assertIn('"C:/a b/ag/guard.py" gate --commit-msg', global_command())
+        self.git(*command, quoted)
+        self.assertIn("wrote the global commit-msg hook", ensure_global())
+        self.assertEqual(self.git(*command).strip(), launcher().as_posix())
+        self.assertTrue(launcher().read_text(encoding="utf-8").startswith("#!/usr/bin/python\n"))
+        with mock.patch.object(sys, "executable", "C:/gone/python.exe"):
+            gone = launcher_text()
+        with mock.patch.object(Path, "read_text", return_value=gone):
+            self.assertFalse(global_set())
+        self.assertTrue(global_set())
+
+    @unittest.skipUnless(os.name == "nt", "Git only needs this on Windows")
+    def test_python_on_path_ignores_the_opened_folder_and_broken_ones(self):
+        self.assertTrue(python_on_path())
+        self.write("python.exe", "")
+        with contextlib.chdir(self.repo), mock.patch.dict(os.environ, {"PATH": "."}):
+            self.assertFalse(python_on_path())
+        with mock.patch.dict(os.environ, {"PATH": str(self.repo) + os.pathsep + os.environ["PATH"]}):
+            self.assertFalse(python_on_path())
+
+    def test_write_command_replaces_launcher_atomically(self):
+        root = self.repo.parent / "guard"
+        root.mkdir()
+        with mock.patch("agent_guard.gate.install.GUARD_ROOT", root), \
+             mock.patch("agent_guard.gate.install.skips_sh", return_value=True), \
+             mock.patch("agent_guard.gate.install.git", return_value=""):
+            expected = launcher_text().encode("utf-8")
+            with ThreadPoolExecutor(8) as pool:
+                results = list(pool.map(lambda _: write_command(), range(24)))
+        self.assertEqual(results, [True] * 24)
+        self.assertEqual((root / "commit-msg").read_bytes(), expected)
+        self.assertEqual([path.name for path in root.iterdir()], ["commit-msg"])
 
     def test_disabled_commit_skips_global_hook(self):
         self.gitconfig.unlink()

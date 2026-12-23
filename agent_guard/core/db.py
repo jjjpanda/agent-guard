@@ -37,7 +37,32 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   findings     TEXT,
   changed_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CHECK (result IS NULL OR reviewer IS NOT NULL)
-)""", "CREATE UNIQUE INDEX IF NOT EXISTS one_second ON reviews (repo, remote, commit_sha) WHERE result = 'second'")
+)""", "CREATE UNIQUE INDEX IF NOT EXISTS one_second ON reviews (repo, remote, commit_sha) WHERE result = 'second'", """CREATE TABLE IF NOT EXISTS agents (
+  name      TEXT PRIMARY KEY,
+  app       TEXT NOT NULL,
+  repo      TEXT NOT NULL,
+  last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)""", """CREATE TABLE IF NOT EXISTS goals (
+  id        INTEGER PRIMARY KEY,
+  title     TEXT NOT NULL,
+  done_when TEXT NOT NULL,
+  repo      TEXT NOT NULL,
+  head      TEXT NOT NULL,
+  state     TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'stopped', 'done'))
+)""", """CREATE TABLE IF NOT EXISTS tasks (
+  id         INTEGER PRIMARY KEY,
+  goal_id    INTEGER NOT NULL REFERENCES goals (id),
+  title      TEXT NOT NULL,
+  done_when  TEXT NOT NULL,
+  state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'claimed', 'done', 'back', 'split', 'merged')),
+  worker     TEXT,
+  past       TEXT NOT NULL DEFAULT '',
+  result     TEXT,
+  note       TEXT,
+  last_seen  TEXT,
+  changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CHECK ((state = 'open') = (worker IS NULL))
+)""", "CREATE UNIQUE INDEX IF NOT EXISTS one_task ON tasks (worker) WHERE state = 'claimed'")
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
 REVIEW = ("SELECT *, (SELECT count(*) FROM reviews p WHERE p.repo = reviews.repo AND p.remote = reviews.remote "
@@ -45,6 +70,7 @@ REVIEW = ("SELECT *, (SELECT count(*) FROM reviews p WHERE p.repo = reviews.repo
           "+ (result IS NOT 'findings') AS round FROM reviews ")
 CHANGES = {"bash", "edit", "write", "unparsed"}
 FROZEN = "started_at < datetime('now', '-60 seconds')"
+TASK_FOLDER = re.compile(r"\.worktrees[\\/]+task-(\d{1,9})(?!\d)")
 FIRST_WORD = re.compile(r"\s*([a-z]{1,12}[0-9]{0,2}|[A-Z][a-z]+-[A-Z][A-Za-z]+)(?=\s|$)")
 NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}). That command may have run unchecked. '
         "This must be fixed. Finish the user's task first. Then check what the command did and find the cause. "
@@ -52,9 +78,9 @@ NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}
 
 
 @contextmanager
-def opened():
+def opened(wait: float = 5):
     notes_dir().mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
+    with closing(sqlite3.connect(store_dir() / "agent-guard.db", timeout=wait)) as con, con:
         for table in TABLES:
             con.execute(table)
         yield con
@@ -68,9 +94,16 @@ def action(event: Event) -> str:
 
 
 def run(sql: str, *values) -> list[tuple]:
-    with suppress(sqlite3.Error, OSError), opened() as con:
+    with suppress(sqlite3.Error, OSError), opened(1) as con:
         return con.execute(sql, values).fetchall()
     return []
+
+
+def seen(events) -> None:
+    text = "\n".join(f"{event.cwd}\n{event.path}\n{event.command}" for event in events)
+    if numbers := set(TASK_FOLDER.findall(text)):
+        with suppress(sqlite3.Error, OSError), opened(0.1) as con:
+            con.execute(f"UPDATE tasks SET last_seen = CURRENT_TIMESTAMP WHERE id IN ({', '.join(numbers)})")
 
 
 @contextmanager
@@ -90,6 +123,12 @@ def freeze_note(app: str, session: str) -> str:
     notes = notes_dir().as_posix()
     return "\n".join(NOTE.format(action=name, at=at, id=number, notes=notes, command=guard_command("report", number, "<file>"))
                      for number, name, at in rows)
+
+
+def rows(sql: str, *values) -> list[dict]:
+    with opened() as con:
+        con.row_factory = sqlite3.Row
+        return [dict(row) for row in con.execute(sql, values).fetchall()]
 
 
 def save_check(repo: str, remote: str, commit: str, base: str, result: str) -> None:

@@ -27,6 +27,8 @@ SUDO = {"sudo", "doas", "su", "runuser", "pkexec", "gsudo"}
 KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac", "!", "{", "}"}
 GATE_FLAGS = {"--changed", "--staged", "--run-tests", "--check-hooks"}
 GATE_VALUES = {"--repo", "--push"}
+ALWAYS_ASK = {"gate_exec", "user_only"}
+USER_TEAM = {"start", "head"}
 PYTHON_FLAGS = {"-I", "-S", "-B", "-E", "-s"}
 REASONS = {
     "plain": "This command is allow-listed",
@@ -45,6 +47,7 @@ REASONS = {
 }
 UNTRUSTED = ("Verification can run code from an untrusted repository. Review it before approving this run "
              "or adding the exact repository root to trusted_repos in ~/.agents/guard.toml.")
+USER_ONLY = "Only the user decides to restart a goal, or to give it a new head."
 
 
 def word_kinds(command: str) -> set[str]:
@@ -111,33 +114,39 @@ def interpreter(token: str, cwd: str) -> bool:
     return same(allow.program(token, cwd), allow.strip_exe(sys.executable))
 
 
+def guard_kind(rest: list[str], cwd: str) -> str:
+    if rest[0] == "team" and rest[1:]:
+        return "user_only" if rest[1] in USER_TEAM else "gate"
+    if rest[0] != "gate":
+        return "gate" if rest == ["freezes"] or rest[0] == "review" or (rest[0] == "report" and len(rest) == 3) else ""
+    kind = gate_kind(rest[1:])
+    return "gate_exec" if kind == "gate" and gate_repo_exec(rest[1:], cwd) else kind
+
+
 def own(words: list[str], cwd: str) -> str:
     if not words:
         return ""
     if same(allow.program(words[0], cwd) + (".exe" if STRATA.suffix else ""), STRATA):
         return "strata" if words[1:2] in (["check"], ["score"]) and "--ask" not in words else ""
     if interpreter(words[0], cwd) and (rest := guard_args(words[1:], cwd)):
-        if rest[0] != "gate":
-            return "gate" if rest == ["freezes"] or rest[0] == "review" or (rest[0] == "report" and len(rest) == 3) else ""
-        kind = gate_kind(rest[1:])
-        return "gate_exec" if kind == "gate" and gate_repo_exec(rest[1:], cwd) else kind
+        return guard_kind(rest, cwd)
     return ""
 
 
 def policy(words: list[str], here: str, kind: str, table: dict | None, allow_enabled: bool) -> tuple[bool, dict]:
-    key = "gate" if kind == "gate_exec" else kind
+    key = "gate" if kind in ALWAYS_ASK else kind
     values = {key: table.get(key, "ask")} if key and table is not None else {}
     if kind == "install" and values.get(key) == "ask" and installed(here):
         values[key] = "yes"
-    if kind == "gate_exec":
-        values["gate_exec"] = "ask"
+    if kind in ALWAYS_ASK:
+        values[kind] = "ask"
     listed = allow_enabled and (bool(kind) or allow.ruled(words, here, "allow"))
     return listed, values
 
 
 def reason(key: str, runner: str, level: str) -> str:
-    if key == "gate_exec":
-        return UNTRUSTED
+    if key in ALWAYS_ASK:
+        return UNTRUSTED if key == "gate_exec" else USER_ONLY
     subject = f"{runner} is not allow-listed" if key == "runner" else REASONS.get(key, f"This command uses {key} syntax")
     return f"{subject}. [syntax] in guard.toml sets {key} to {level}."
 

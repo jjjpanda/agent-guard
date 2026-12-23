@@ -1,5 +1,7 @@
 import os
 import re
+import threading
+import time
 
 from . import allow, db, push, risk, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings
@@ -7,7 +9,8 @@ from .event import Decision, Event, strongest
 from .rules import private, protected
 
 BACK = re.compile(r"\b(?:cd|chdir|sl|set-location)\s+(?:-(?=[\s;|&)]|$)|[\"']?[$`])", re.I)
-LEADS = re.compile(r"\s*(?:cd|set-location)\s", re.I)
+TIMEOUT = 10
+TIMED_OUT = "I couldn't check this in time. Try it once more. If it happens again, split it up, or write files with the edit tool."
 
 
 def private_file(event: Event) -> Decision:
@@ -41,6 +44,7 @@ def firewall_below(command: str, cwd: str) -> str:
     for words, here in allow.located(command, cwd):
         if allow.names(words[0]) & shell.CHDIR:
             continue
+        words, here = allow.git_folder(words, here)
         cwd_cfg = for_path(resolve(".", here))
         for path in (p for token in words[1:] for p in shell.operand_paths(token, here)):
             if any(enabled(cfg, "firewall") and sealed_below(path, cfg["firewall"]) for cfg in (for_path(path), cwd_cfg)):
@@ -72,7 +76,7 @@ def permit(decision: Decision, event: Event) -> Decision:
 def check_shell(command: str, cwd: str) -> list[Decision]:
     bare = shell.without_heredocs(command)
     placed = list(allow.write_commands(bare, cwd))
-    lead = LEADS.match(bare)
+    lead = allow.LEADS.match(bare)
     first = next((here for _, here in placed if here != cwd), "") if lead and not BACK.search(bare, lead.end()) else ""
     start = first if os.path.isdir(first) and "[" not in first else cwd
     commands = dict.fromkeys((text, base) for text, here in placed for base in (here, start))
@@ -92,8 +96,27 @@ def screen(event: Event) -> Decision:
 
 
 def decide(*events: Event) -> Decision:
-    with db.logged(events[0]), remembered():
-        return strongest([judge(event) for event in events])
+    end = time.monotonic() + TIMEOUT
+    db.seen(events)
+    with db.logged(events[0]):
+        found = []
+
+        def work():
+            try:
+                with remembered():
+                    found.append((strongest([judge(event) for event in events]), None))
+            except BaseException as error:
+                found.append((None, error))
+
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        worker.join(max(0, end - time.monotonic()))
+        if not found:
+            return Decision("deny", TIMED_OUT, fix=True)
+        decision, error = found[0]
+        if error is not None:
+            raise error
+        return decision
 
 
 def judge(event: Event) -> Decision:
