@@ -70,6 +70,7 @@ REVIEW = ("SELECT *, (SELECT count(*) FROM reviews p WHERE p.repo = reviews.repo
           "+ (result IS NOT 'findings') AS round FROM reviews ")
 CHANGES = {"bash", "edit", "write", "unparsed"}
 FROZEN = "started_at < datetime('now', '-60 seconds')"
+TASK_FOLDER = re.compile(r"\.worktrees[\\/]+task-(\d{1,9})(?!\d)")
 FIRST_WORD = re.compile(r"\s*([a-z]{1,12}[0-9]{0,2}|[A-Z][a-z]+-[A-Z][A-Za-z]+)(?=\s|$)")
 NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}). That command may have run unchecked. '
         "This must be fixed. Finish the user's task first. Then check what the command did and find the cause. "
@@ -96,6 +97,13 @@ def run(sql: str, *values) -> list[tuple]:
     with suppress(sqlite3.Error, OSError), opened() as con:
         return con.execute(sql, values).fetchall()
     return []
+
+
+def seen(events) -> None:
+    text = "\n".join(f"{event.cwd}\n{event.path}\n{event.command}" for event in events)
+    if numbers := set(TASK_FOLDER.findall(text)):
+        with suppress(sqlite3.Error, OSError), opened(0.1) as con:
+            con.execute(f"UPDATE tasks SET last_seen = CURRENT_TIMESTAMP WHERE id IN ({', '.join(numbers)})")
 
 
 @contextmanager

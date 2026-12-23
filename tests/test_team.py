@@ -13,7 +13,10 @@ from unittest import mock
 from agent_guard import team
 from agent_guard.adapters import antigravity, claude, codex, opencode
 from agent_guard.core import db
+from agent_guard.core.allow import guard_command
 from agent_guard.core.config import notes_dir
+from agent_guard.core.event import Event
+from agent_guard.core.guard import decide
 
 from .helpers import RepoCase
 
@@ -434,3 +437,47 @@ class TeamTest(CommandCase):
         taken = [number for run in runs for number in run.communicate()[0].split()]
         self.assertEqual((len(taken), len(set(taken))), (300, 300))
         self.assertEqual({row["state"] for row in db.rows("SELECT state FROM tasks WHERE goal_id <> ?", goal)}, {"open"})
+
+
+class GuardedTeamTest(CommandCase):
+    def test_team_commands_run_and_the_users_own_always_ask(self):
+        guard = guard_command
+        note = f"{notes_dir().as_posix()}/a.md"
+        cases = {guard("team", "take", "--as", "codex"): "allow", guard("team", "done", 1, note, "--as", "codex-0001", "--repo", '"C:/a b"'): "allow",
+                 guard("team", "take", "--as", "codex", "--wait", 90): "allow", guard("team"): "pass",
+                 guard("team", "start", 1): "ask", guard("team", "head", 1, "codex-0001"): "ask"}
+        for extra in ("", '[syntax]\ngate = "yes"\n', 'disable = ["syntax", "ask"]\n'):
+            self.write("../.agents/guard.toml", 'allow = ["python *"]\n' + extra)
+            for command, action in cases.items():
+                if extra.startswith("disable") and action != "ask":
+                    continue
+                self.assertEqual(self.verdicts(command), self.every(action), (extra, command))
+        self.write("../.agents/guard.toml", '[syntax]\ngate = "no"\n')
+        self.assertEqual(self.verdicts(guard("team", "start", 1)), self.every("deny"))
+
+    def test_guard_calls_show_where_a_worker_is(self):
+        self.start("one", "two")
+        self.ok(self.ONE, "take")
+        folder = self.folder("task-1")
+
+        def fresh():
+            found = [row["fresh"] for row in db.rows("SELECT last_seen > '2001' AS fresh FROM tasks ORDER BY id")]
+            db.rows("UPDATE tasks SET last_seen = '2000-01-01 00:00:00'")
+            return found
+
+        fresh()
+        self.verdicts("git status")
+        self.assertEqual(fresh(), [0, 0])
+        for command, cwd in ((f"git -C {folder.as_posix()} status", ""), (f'type "{folder}\\a.py"', ""), ("git status", folder)):
+            self.verdicts(command, cwd)
+            self.assertEqual(fresh(), [1, 0], command)
+        decide(Event("edit", path=str(folder / "a.py"), cwd=str(self.repo)))
+        self.assertEqual(fresh(), [1, 0])
+
+    def test_a_busy_database_is_skipped(self):
+        self.start("one")
+        with db.opened() as con:
+            con.execute("BEGIN IMMEDIATE")
+            began = time.monotonic()
+            db.seen([Event("read", path=".worktrees/task-1/a.py")])
+            self.assertLess(time.monotonic() - began, 2)

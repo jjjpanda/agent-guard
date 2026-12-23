@@ -92,6 +92,7 @@ def screen(event: Event) -> Decision:
 
 
 def decide(*events: Event) -> Decision:
+    db.seen(events)
     with db.logged(events[0]), remembered():
         return strongest([judge(event) for event in events])
 
