@@ -37,7 +37,8 @@ Rules and guard configs are herein defined as deterministic measures, not solely
 4. Fail closed. 
 
 Broken hooks **must** invoke `ask` instead of `allow`, where the hook can ask.
-A hung hook lets the call through, and the agent is told until it reports the cause.
+A check that takes over 10 seconds is blocked, and the agent is told to retry or split it up.
+If the guard can't start or locks up, the app ends it at 15 seconds.
 
 5. Build on what exists.
 
@@ -200,7 +201,8 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 
 ## When the guard freezes
 
-A frozen guard can't block, so the app runs the command or asks by its own rules.
+A check stops itself after 10 seconds and blocks the call, without prompting the user or saving a freeze.
+If the guard can't start or locks up Python itself, the app cuts it off at 15 seconds.
 The guard logs each shell command and edit in `~/.agents/state/agent-guard.db` before it judges it, and clears it after.
 A call still there after 60 seconds counts as frozen. The agent is told with each new message until it saves a report.
 

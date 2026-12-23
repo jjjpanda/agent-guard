@@ -1,13 +1,14 @@
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from unittest import mock
 
 from agent_guard.adapters import antigravity, claude, codex, opencode
 from agent_guard.core import db, guard
 from agent_guard.core.config import notes_dir, store_dir
-from agent_guard.core.event import Decision, Event
+from agent_guard.core.event import FIX, Decision, Event
 
 from .helpers import RepoCase
 
@@ -20,6 +21,15 @@ from agent_guard.core import guard
 from agent_guard.core.event import Decision, Event
 guard.judge = lambda event: print("in", flush=True) or time.sleep(60)
 guard.decide(Event("bash", command="git push origin x", session_id="s1", app=sys.argv[2]))
+"""
+SLOW = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from agent_guard.core import guard
+guard.TIMEOUT = 0.05
+guard.judge = lambda event: time.sleep(60)
+from agent_guard.adapters import claude, codex, antigravity, opencode
+raise SystemExit({"claude": claude, "codex": codex, "antigravity": antigravity, "opencode": opencode}[sys.argv[2]].main())
 """
 
 
@@ -110,3 +120,36 @@ class FreezeTest(RepoCase):
         self.assertEqual(guard.decide(Event("bash", command="ls", cwd=str(self.repo))).action, "pass")
         self.assertEqual(db.freeze_note("claude", "s1"), "")
         self.assertIn("agent-guard:", self.guard("freezes").stderr)
+
+    def test_slow_check_blocks_without_saving_a_freeze(self):
+        payloads = {
+            "claude": {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": str(self.repo),
+                       "tool_name": "Bash", "tool_input": {"command": "ls"}},
+            "codex": {"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": str(self.repo),
+                      "tool_name": "Bash", "tool_input": {"command": "ls"}},
+            "antigravity": {"hookEventName": "PreToolUse", "conversationId": "s1", "cwd": str(self.repo),
+                            "toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}},
+            "opencode": {"event": "pre", "session": "s1", "cwd": str(self.repo),
+                         "tool": "shell", "args": {"command": "ls"}},
+        }
+        for app, payload in payloads.items():
+            out = subprocess.run([sys.executable, "-B", "-c", SLOW, str(ROOT), app],
+                                 input=json.dumps(payload), capture_output=True, text=True, timeout=5)
+            self.assertEqual(out.returncode, 0, app)
+            body = json.loads(out.stdout)
+            if app in ("claude", "codex"):
+                decision, reason = body["hookSpecificOutput"]["permissionDecision"], body["hookSpecificOutput"]["permissionDecisionReason"]
+            else:
+                decision, reason = body["decision"], body["reason"]
+            self.assertEqual(decision, "deny", app)
+            self.assertEqual(reason, f"{FIX}\n{guard.TIMED_OUT}", app)
+        self.assertEqual(self.rows(), [])
+
+    def test_slow_edit_and_read_time_out(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with mock.patch.object(guard, "TIMEOUT", 0.05), mock.patch.object(guard, "judge", side_effect=lambda _: release.wait(1)):
+            for event in (Event("edit", path="a.py", cwd=str(self.repo)), Event("read", path="a.py", cwd=str(self.repo))):
+                decision = guard.decide(event)
+                self.assertEqual((decision.action, decision.reason, decision.fix), ("deny", guard.TIMED_OUT, True))
+        self.assertEqual(self.rows(), [])

@@ -2,6 +2,7 @@ import fnmatch
 import getpass
 import os
 import re
+import threading
 import tomllib
 from contextlib import contextmanager
 from pathlib import Path
@@ -14,7 +15,7 @@ ENTRY = (GUARD_ROOT / "guard.py").as_posix()
 HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 GLOB = re.compile(r"[*?\[]")
-MEMO = {"depth": 0, "roots": {}, "loaded": {}, "args": {}}
+MEMO = threading.local()
 RISKY = [
     "rm *", "del *", "erase *", "rmdir *", "rd *", "Remove-Item *", "ri *", "unlink *", "shred *", "srm *",
     "truncate *", "dd *", "find * -delete *", "git reset * --hard *", "git clean *", "git restore *",
@@ -240,24 +241,32 @@ def parsed(path: Path) -> dict:
         raise ValueError(f"cannot read {path}: {error}") from error
 
 
+def memo() -> dict:
+    if not hasattr(MEMO, "data"):
+        MEMO.data = {"depth": 0, "roots": {}, "loaded": {}, "args": {}}
+    return MEMO.data
+
+
 @contextmanager
 def remembered():
-    MEMO["depth"] += 1
+    data = memo()
+    data["depth"] += 1
     try:
         yield
     finally:
-        MEMO["depth"] -= 1
-        if not MEMO["depth"]:
+        data["depth"] -= 1
+        if not data["depth"]:
             for key in ("roots", "loaded", "args"):
-                MEMO[key].clear()
+                data[key].clear()
 
 
 def recall(kind: str, key, find):
-    if not MEMO["depth"]:
+    data = memo()
+    if not data["depth"]:
         return find(key)
-    if key not in MEMO[kind]:
-        MEMO[kind][key] = find(key)
-    return MEMO[kind][key]
+    if key not in data[kind]:
+        data[kind][key] = find(key)
+    return data[kind][key]
 
 
 def builtin() -> dict:

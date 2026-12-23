@@ -1,5 +1,6 @@
 import os
 import re
+import threading
 
 from . import allow, db, push, risk, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings
@@ -7,6 +8,8 @@ from .event import Decision, Event, strongest
 from .rules import private, protected
 
 BACK = re.compile(r"\b(?:cd|chdir|sl|set-location)\s+(?:-(?=[\s;|&)]|$)|[\"']?[$`])", re.I)
+TIMEOUT = 10
+TIMED_OUT = "I couldn't check this in time. Try it once more. If it happens again, split it up, or write files with the edit tool."
 
 
 def private_file(event: Event) -> Decision:
@@ -93,8 +96,25 @@ def screen(event: Event) -> Decision:
 
 def decide(*events: Event) -> Decision:
     db.seen(events)
-    with db.logged(events[0]), remembered():
-        return strongest([judge(event) for event in events])
+    with db.logged(events[0]):
+        found = []
+
+        def work():
+            try:
+                with remembered():
+                    found.append((strongest([judge(event) for event in events]), None))
+            except BaseException as error:
+                found.append((None, error))
+
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        worker.join(TIMEOUT)
+        if not found:
+            return Decision("deny", TIMED_OUT, fix=True)
+        decision, error = found[0]
+        if error is not None:
+            raise error
+        return decision
 
 
 def judge(event: Event) -> Decision:
