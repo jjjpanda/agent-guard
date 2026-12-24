@@ -469,6 +469,15 @@ class GuardTest(RepoCase):
                 command = f"echo x > {var}/.claude.json"
                 self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "force_ask", command)
 
+    def test_temp_paths_expand_and_keep_guard_files_protected(self):
+        with mock.patch.dict(os.environ, {name: str(self.repo.parent) for name in ("TEMP", "TMP", "TMPDIR")}):
+            for name in ("TEMP", "TMP", "TMPDIR"):
+                for var in (f"${name}", f"${{{name}}}", f"$env:{name}", f"%{name}%"):
+                    for command in (f'echo hi > "{var}/name.py"', f'Set-Content -LiteralPath "{var}/name.py" -Value hi'):
+                        self.assertEqual(screen(Event("bash", command=command, cwd=str(GUARD_ROOT))).action, "pass", command)
+                    command = f'echo hi > "{var}/agent-guard/state.json"'
+                    self.assertEqual(decide(Event("bash", command=command, cwd=str(GUARD_ROOT))).action, "force_ask", command)
+
     def test_leak_user_boundary(self):
         regexes = leak.patterns(load(None), {"user": "bob"})
         self.assertEqual(leak.scan("bob_count = bob2 + x_bob", regexes), [])

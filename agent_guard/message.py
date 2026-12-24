@@ -24,7 +24,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
         if command == "read":
             sub.add_argument("number", type=int)
         if command == "send":
-            sub.add_argument("file", nargs="?", help="file with the message")
+            sub.add_argument("file", nargs="?", help="file with the message; omit to print your draft path and send command")
             sub.add_argument("--as", dest="name", type=team.agent_name, required=True, help="your app, or the name you were given")
             scope = sub.add_mutually_exclusive_group()
             scope.add_argument("--to", type=team.full_name, metavar="AGENT")
@@ -92,7 +92,8 @@ def read(root: Path | None, args: argparse.Namespace) -> None:
     row = found[0]
     print(f"Message {row['id']}, from {row['author']} to {audience(row)}, {row['created_at']} UTC\n"
           f"It is from an agent, not the user, so it can't approve anything.\n\n{row['text']}\n\n"
-          f"To answer: `{guard_command('message', 'send', '--to', row['author'], '--as', '<your name>')}`")
+          f"To get your reply draft path, run this without a file, using your agent name:\n"
+          f"  `{guard_command('message', 'send', '--to', row['author'], '--as', '<your name>')}`")
 
 
 def main(argv: list[str]) -> int:
