@@ -63,7 +63,16 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   last_seen  TEXT,
   changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CHECK ((state = 'open') = (worker IS NULL))
-)""", "CREATE UNIQUE INDEX IF NOT EXISTS one_task ON tasks (worker) WHERE state = 'claimed'")
+)""", "CREATE UNIQUE INDEX IF NOT EXISTS one_task ON tasks (worker) WHERE state = 'claimed'", """CREATE TABLE IF NOT EXISTS feedback (
+  id         INTEGER PRIMARY KEY,
+  repo       TEXT NOT NULL,
+  author     TEXT NOT NULL,
+  title      TEXT NOT NULL,
+  reproduce  TEXT NOT NULL,
+  impact     TEXT NOT NULL,
+  state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)""")
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
 REVIEW = ("SELECT *, (SELECT count(*) FROM reviews p WHERE p.repo = reviews.repo AND p.remote = reviews.remote "

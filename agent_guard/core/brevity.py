@@ -1,4 +1,5 @@
 from . import prose
+from .allow import guard_command
 from .config import GUARD_ROOT, enabled, for_path, trusted_repo
 from .state import load
 
@@ -31,6 +32,8 @@ MANTRAS = (
     "यच्छेद्वाङ्मनसी प्राज्ञस्तद्यच्छेज्ज्ञान आत्मनि ।\n"
     "ज्ञानमात्मनि महति नियच्छेत्तद्यच्छेच्छान्त आत्मनि ॥\n"
 )
+FEEDBACK = ("agent-guard: if a flaky test, broken script or stale doc slows you down, save it for the user with "
+            f"`{guard_command('feedback', 'add', '--as', '<app>')}`.")
 
 
 def axioms() -> str:
@@ -43,7 +46,7 @@ def axioms() -> str:
 
 def self_prompt() -> str:
     text = axioms()
-    return f"agent-guard: share these axioms:\n{text}\n{MANTRAS}" if text else ""
+    return f"agent-guard: share these axioms:\n{text}\n{MANTRAS}\n{FEEDBACK}" if text else ""
 
 
 SELF = self_prompt()
