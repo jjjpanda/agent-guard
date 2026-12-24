@@ -190,7 +190,7 @@ class FreezeTest(RepoCase):
 
     def test_an_old_tasks_table_upgrades_safely_and_stays_compatible(self):
         store_dir().mkdir(parents=True)
-        old_tasks = db.TABLES[6].replace("  repo       TEXT,\n", "")
+        old_tasks = db.TABLES[6].replace("  task_repo  TEXT,\n", "")
         with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
             con.execute(db.TABLES[5])
             con.execute(old_tasks)
@@ -208,7 +208,9 @@ class FreezeTest(RepoCase):
             self.assertEqual((process.communicate(timeout=30)[1], process.returncode), ("", 0))
         with db.opened() as con:
             cols = [row[1] for row in con.execute("PRAGMA table_info(tasks)")]
-            self.assertIn("repo", cols)
+            self.assertIn("task_repo", cols)
             con.execute("INSERT INTO tasks (id, goal_id, title, done_when) VALUES (2, 1, 'legacy', 'd')")
-            rows = con.execute("SELECT id, repo FROM tasks ORDER BY id").fetchall()
+            rows = con.execute("SELECT id, task_repo FROM tasks ORDER BY id").fetchall()
             self.assertEqual(rows, [(1, None), (2, None)])
+        found = db.rows("SELECT t.*, g.repo FROM tasks t JOIN goals g ON g.id = t.goal_id")
+        self.assertEqual([row["repo"] for row in found], ["/r", "/r"])

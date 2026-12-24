@@ -531,10 +531,12 @@ class TeamTest(CommandCase):
     def test_two_repos_under_one_goal_from_start_to_finish(self):
         other = self.make_other_repo()
         goal = self.start()
-        self.ok(self.HEAD, "tasks", goal, self.file([
+        out = self.ok(self.HEAD, "tasks", goal, self.file([
             {"title": "main work", "done_when": "a works"},
             {"title": "other work", "done_when": "b works", "repo": str(other)},
         ]))
+        for repo in (self.repo, other):
+            self.assertIn(team.command(repo_key(repo), "take", "--as", "<app>"), out)
         self.assertTrue((other / ".worktrees" / f"goal-{goal}").exists())
         self.assertIn("Task 1 of goal 1: main work", self.ok(self.ONE, "take"))
         self.assertIn("Task 2 of goal 1: other work", self.ok(self.TWO, "take", repo=other))
@@ -589,7 +591,14 @@ class TeamTest(CommandCase):
                 {"title": "guard", "done_when": "fails", "repo": str(self.repo)},
             ]))
             self.assertIn("separate clone", out)
-            self.assertEqual(self.states(), {})
+        other = self.make_other_repo()
+        self.git("-C", str(other), "worktree", "add", "-q", str(self.repo.parent / "linked"))
+        with mock.patch.object(team, "GUARD_ROOT", other):
+            linked = [{"title": "guard", "done_when": "fails", "repo": str(self.repo.parent / "linked")}]
+            self.assertIn("separate clone", self.refused(self.HEAD, "tasks", goal, self.file(linked)))
+        self.git("-C", str(other), "branch", f"goal-{goal}")
+        taken = [{"title": "other", "done_when": "fails", "repo": str(other)}]
+        self.assertIn("from other work", self.refused(self.HEAD, "tasks", goal, self.file(taken)))
         self.assertEqual(self.states(), {})
 
     def test_failed_goal_folder_creation_saves_no_tasks(self):
