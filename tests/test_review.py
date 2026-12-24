@@ -99,6 +99,7 @@ class ReviewTest(test_push.PushCase):
 
     def test_disputed_finding_goes_to_a_new_reviewer(self):
         self.reviewed("findings")
+        self.assertRegex(self.push("git push").reason, r"review ask origin --as claude --brief .*draft-claude-\w+\.md")
         number = self.ask("x is right, because y")
         self.refused("take", number, "--as", "codex-7f3a")
         out = self.ok("take", number, "--as", "codex-0002")
