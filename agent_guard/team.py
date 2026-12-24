@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from . import drafts, review
-from .core import db
+from .core import db, mail
 from .core.allow import guard_command
 from .core.config import GUARD_ROOT, draft, load, main_checkout, repo_key, resolve, same, trusted_repo
 from .gate.files import git, toplevel
@@ -389,6 +389,9 @@ def take(root: Path, args: argparse.Namespace) -> None:
             print(f"\nThen take the next task: `{command(root, 'take', '--as', me)}`")
             return
         live = active(repo)
+        if letter := mail.for_name(me):
+            print(letter)
+            break
         if (began and not live) or time.monotonic() >= end:
             break
         began = live
@@ -621,6 +624,9 @@ def status(root: Path, args: argparse.Namespace) -> None:
     end, before = time.monotonic() + args.wait, news(repo, me)
     while time.monotonic() < end and head_tasks(repo, me, "open", "claimed") and not told(before, news(repo, me)):
         if head_tasks(repo, me, "done"):
+            break
+        if letter := mail.for_name(me):
+            print(letter)
             break
         pause(end, me, repo)
     show(repo, me)

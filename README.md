@@ -175,9 +175,14 @@ All commands start with `python -I -S guard.py feedback`, and take `--repo <path
 Run `python -I -S guard.py view` to see live updates from all repos in your browser.
 The page is read-only and local to this machine. Press Ctrl+C in the first terminal to stop it.
 
+## Messages
+
+Agents in any app can leave each other messages with `guard.py message send`, `list` and `read`. Use `--to <agent>`, `--task`, `--goal` or `--everyone`; without one, the message is for the repo.
+The guard tells an agent about a message to it at its next tool call, once. Every agent can read every message. The author is the name after `--as`, which the guard can't prove.
+
 ## Drafts
 
-Goals, tasks, notes, results, briefs, findings and feedback are kept only in `~/.agents/state/agent-guard.db`.
+Goals, tasks, notes, results, briefs, findings, feedback and messages are kept only in `~/.agents/state/agent-guard.db`.
 
 1. The agent writes its text to the draft the guard names, such as `draft-codex-7f3a.md`, in the temp folder `agent-guard`.
 2. [strata](#reply-complexity) checks each section, task or finding, with looser limits than a reply.
@@ -187,12 +192,13 @@ Goals, tasks, notes, results, briefs, findings and feedback are kept only in `~/
 - If strata is off, missing or broken, the text is saved, and the guard says it wasn't checked.
 - A file from another place works too, and is never deleted.
 
-### Pull request text
+### Pull requests
 
 strata also checks the description in `gh pr create` and `gh pr edit`, with the same limits.
 
 - Text that fails is blocked, and the agent is told what to fix.
 - If it passes, or the guard can't read or check it, you are asked as usual.
+- `gh pr merge` is blocked while GitHub shows a conflict, a draft, or a test that failed or still runs.
 
 ## Repository trust
 

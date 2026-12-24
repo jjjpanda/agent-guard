@@ -2,7 +2,7 @@ import json
 import sys
 from dataclasses import replace
 
-from ..core import brevity, db, guard, loop, patch
+from ..core import brevity, db, guard, loop, mail, patch
 from ..core.event import USER, Decision, Event, explained
 from ..gate.install import sync_global
 from . import working_directory
@@ -26,6 +26,7 @@ def to_event(payload: dict) -> Event:
         session_id=payload.get("session", ""),
         reply=payload.get("reply") or "",
         app="opencode",
+        agent_id=payload.get("agent_id") or "",
     )
 
 
@@ -44,7 +45,7 @@ def pre_output(decision: Decision) -> dict:
 def context(payload: dict) -> dict:
     cwd = payload.get("cwd", "")
     session = payload.get("session", "")
-    warnings = [*loop.take_warnings(session), db.freeze_note("opencode", session)]
+    warnings = [*loop.take_warnings(session), db.freeze_note("opencode", session), *mail.for_caller(to_event(payload))]
     texts = [brevity.session_prompt(cwd), sync_global(cwd)] if payload.get("first") else []
     return {"text": "\n".join(t for t in [*warnings, *texts, brevity.prompt(cwd)] if t)}
 

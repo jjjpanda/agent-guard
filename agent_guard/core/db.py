@@ -42,6 +42,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   app       TEXT NOT NULL,
   repo      TEXT NOT NULL,
   idle_since TEXT,
+  caller    TEXT,
   last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )""", """CREATE TABLE IF NOT EXISTS goals (
   id        INTEGER PRIMARY KEY,
@@ -73,8 +74,18 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   impact     TEXT NOT NULL,
   state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)""", """CREATE TABLE IF NOT EXISTS messages (
+  id         INTEGER PRIMARY KEY,
+  repo       TEXT,
+  goal_id    INTEGER,
+  task_id    INTEGER,
+  to_agent   TEXT,
+  author     TEXT NOT NULL,
+  text       TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  told_at    TEXT
 )""")
-ADDED = (("tasks", "task_repo"), ("agents", "idle_since"))
+ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"))
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
 REVIEW = ("SELECT *, (SELECT count(*) FROM reviews p WHERE p.repo = reviews.repo AND p.remote = reviews.remote "

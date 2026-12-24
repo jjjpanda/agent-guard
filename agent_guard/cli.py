@@ -1,6 +1,6 @@
 import sys
 
-USAGE = "usage: guard.py claude | antigravity | codex | opencode | gate [--changed|--staged|--push REMOTE] [--run-tests] [--install-hooks] [--repo PATH] | review ask|take|answer|show | team status|take|... | feedback add|list|show|close | view | freezes | report ID FILE"
+USAGE = "usage: guard.py claude | antigravity | codex | opencode | gate [--changed|--staged|--push REMOTE] [--run-tests] [--install-hooks] [--repo PATH] | review ask|take|answer|show | team status|take|... | feedback add|list|show|close | message send|list|read | view | freezes | report ID FILE"
 
 
 def main(argv: list[str]) -> int:
@@ -44,5 +44,9 @@ def main(argv: list[str]) -> int:
         from . import feedback
 
         return feedback.main(argv[1:])
+    if argv[:1] == ["message"]:
+        from . import message
+
+        return message.main(argv[1:])
     print(USAGE, file=sys.stderr)
     return 2
