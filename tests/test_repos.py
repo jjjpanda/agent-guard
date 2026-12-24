@@ -37,6 +37,7 @@ class RepoFoldersTest(RepoCase):
 
     def test_leaves_other_commands_alone(self):
         for command in ("git worktree list", "git worktree remove ../topic", "git status", "gh repo view o/a", "git init -h",
+                        "git clone --help", "gh", "gh pr list", "gh auth status", "git",
                         "git submodule update --init", "echo git clone x", "git commit -m 'git init'", "npm init"):
             self.assertFalse(self.denied(command), command)
 

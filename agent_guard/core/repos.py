@@ -17,14 +17,14 @@ def new_repo(words: list[str], cwd: str) -> str:
     found = allow.names(words[0])
     if "git" in found:
         sub, args, base = shell.git_invocation(words[1:], cwd)
-        action, skip = (sub, *args[:1]), {"init": 0, "clone": 1, "worktree": 1}.get(sub)
-    elif "gh" in found:
-        args, base, action, skip = words[3:], cwd, tuple(words[1:3]), 1
+    elif "gh" in found and words[1:3] == ["repo", "clone"]:
+        sub, args, base = "clone", words[3:], cwd
     else:
         return ""
-    if skip is None or "-h" in args or (action[0] in ("worktree", "repo") and action not in (("worktree", "add"), ("repo", "clone"))):
+    makes = sub in ("init", "clone") or (sub == "worktree" and args[:1] == ["add"])
+    if not makes or {"-h", "--help"} & set(args):
         return ""
-    return resolve((positional(args)[skip:] or ["."])[0], base)
+    return resolve((positional(args)[sub != "init":] or ["."])[0], base)
 
 
 def check(command: str, cwd: str) -> list[Decision]:
