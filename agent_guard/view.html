@@ -39,6 +39,21 @@ a:hover { background: #ffe9c2; }
 .task { margin-left: 30px; border-left: 2px solid #e1e9ef; }
 dl { margin: 0 16px 16px 36px; display: grid; grid-template-columns: 110px 1fr; gap: 9px; }
 dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; color: #e6edf3; background: #101820; }
+  h2 span { background: #304454; }
+  section { background: #192630; border-color: #384c5b; }
+  section > * + *, details > details, .task { border-color: #344654; }
+  summary::before { border-color: #9cb2c2; }
+  summary:hover { background: #233746; }
+  :focus-visible { outline-color: #59daba; }
+  small, .empty, dt, .history { color: #b4c6d3; }
+  em { color: #d4e1eb; background: #304454; }
+  .active, .claimed { color: #b1d3ff; background: #203e62; }
+  .pass, .done, .merged { color: #94e8cc; background: #17453c; }
+  .waiting, .stopped, .findings, .back, a, h2.alert span { color: #ffd495; background: #472f17; }
+  a:hover { background: #5c3e1e; }
+}
 @media (max-width: 560px) {
   nav small { display: none; }
   summary { padding: 11px; gap: 9px; }

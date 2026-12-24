@@ -45,18 +45,27 @@ function section(title, items, empty, history = []) {
     return [heading, box];
 }
 
-function goalRows(data) {
+function goalRows(data, alerts) {
     const rows = [], history = [];
     for (const g of data.goals) {
         const target = g.state === "done" ? history : rows;
-        target.push(row("goal-" + g.id, "Goal #" + g.id + " · " + g.title, repo(g.repo) + " · " + g.head, g.state,
-            {Goal: g.title, Repo: g.repo, "Done when": g.done_when}));
-        for (const t of data.tasks.filter(t => t.goal_id === g.id)) {
+        const title = "Goal #" + g.id + " · " + g.title;
+        const goal = row("goal-" + g.id, title, repo(g.repo) + " · " + g.head, g.state,
+            {Goal: g.title, Repo: g.repo, "Done when": g.done_when});
+        target.push(goal);
+        const tasks = data.tasks.filter(t => t.goal_id === g.id);
+        if (g.state === "stopped") alerts.push(link(goal.id, "Stopped · " + title));
+        if (g.state === "active" && tasks.length && tasks.every(t => t.state === "merged")) {
+            alerts.push(link(goal.id, "All tasks merged · " + title));
+        }
+        for (const t of tasks) {
             const path = t.task_repo || g.repo;
-            const task = row("task-" + t.id, "Task #" + t.id + " · " + t.title, repo(path) + " · " + (t.worker || "Unassigned"),
+            const taskTitle = "Task #" + t.id + " · " + t.title;
+            const task = row("task-" + t.id, taskTitle, repo(path) + " · " + (t.worker || "Unassigned"),
                 t.state, {Task: t.title, Repo: path, "Done when": t.done_when, Note: t.note, Result: t.result,
                           "Updated (UTC)": t.changed_at, "Last seen (UTC)": t.last_seen, "Past workers": t.past});
             task.className = "task";
+            if (t.state === "done") alerts.push(link(task.id, "Awaiting merge · " + taskTitle));
             target.push(task);
         }
     }
@@ -87,7 +96,8 @@ function link(id, text) {
     a.onclick = () => {
         const target = document.getElementById(id);
         target.open = true;
-        target.firstChild.focus();
+        // Let the browser follow the fragment before moving focus to the summary.
+        requestAnimationFrame(() => target.firstChild.focus({preventScroll: true}));
     };
     return a;
 }
@@ -95,9 +105,7 @@ function link(id, text) {
 function render(data) {
     const alerts = [];
     const reviews = reviewRows(data, alerts);
-    for (const g of data.goals) {
-        if (g.state === "stopped") alerts.push(link("goal-" + g.id, "Stopped · Goal #" + g.id + " · " + g.title));
-    }
+    const goals = goalRows(data, alerts);
     const attention = section("Needs your attention", alerts, "Nothing needs your attention");
     if (alerts.length) attention[0].className = "alert";
 
@@ -117,7 +125,7 @@ function render(data) {
     const open = new Set(Array.from(main.querySelectorAll("details[open]"), el => el.id));
     const visible = new Set(Array.from(main.querySelectorAll("section > details[open]"), el => el.id));
     const focused = document.activeElement.closest("details")?.id;
-    main.replaceChildren(...attention, ...goalRows(data), ...reviews,
+    main.replaceChildren(...attention, ...goals, ...reviews,
         ...section("Feedback", feedback, "No open feedback", closed), ...section("Agents", agents, "No agents yet"));
     for (const el of main.querySelectorAll("details")) {
         el.open = open.has(el.id);
