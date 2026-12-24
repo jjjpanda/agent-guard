@@ -56,6 +56,7 @@ DEFAULTS = {
     "test_command": "",
     "test_timeout": 150,
     "setup_command": "",
+    "worker_idle_limit": 5400,
     "plugins": [],
     "placement": {},
     "max_file_lines": 800,

@@ -448,6 +448,50 @@ class TeamTest(CommandCase):
         self.assertIn("The goal has ended. Stop here", out)
         self.assertNotIn("--wait", out)
 
+    def idle_for(self, seconds):
+        db.rows("UPDATE agents SET idle_since = datetime('now', ?) WHERE name = ?", f"-{seconds} seconds", self.ONE)
+
+    def idle_since(self):
+        return db.rows("SELECT idle_since FROM agents WHERE name = ?", self.ONE)[0]["idle_since"]
+
+    def test_an_idle_worker_stops_at_the_limit_and_can_start_again(self):
+        self.start("one")
+        self.ok(self.TWO, "take")
+        self.assertIn("--wait", self.ok(self.ONE, "take"))
+        self.idle_for(5000)
+        self.assertIn("--wait", self.ok(self.ONE, "take"))
+        self.idle_for(5400)
+        out = self.ok(self.ONE, "take", "--wait", 30)
+        self.assertIn("nothing to do for 90 min", out)
+        self.assertNotIn("--wait", out)
+        self.assertIn("--wait", self.ok(self.ONE, "take"))
+
+    def test_the_idle_limit_can_be_set_and_ends_a_wait_early(self):
+        self.start("one")
+        self.ok(self.TWO, "take")
+        self.write("../.agents/guard.toml", "worker_idle_limit = 1\n")
+        began = time.monotonic()
+        self.assertIn("your time is up", self.ok(self.ONE, "take", "--wait", 30))
+        self.assertLess(time.monotonic() - began, 10)
+
+    def test_work_starts_the_idle_time_again(self):
+        self.ok(self.ONE, "take")
+        self.assertTrue(self.idle_since())
+        goal = self.start("one")
+        self.ok(self.ONE, "take")
+        self.assertEqual(self.idle_since(), None)
+        self.idle_for(9000)
+        db.rows("UPDATE tasks SET worker = ?", self.TWO)
+        db.add_review(self.repo.as_posix(), "origin", f"goal-{goal + 1}", "0" * 40, "1" * 40, "brief", self.HEAD)
+        self.assertIn("You hold review 1", self.ok(self.ONE, "take"))
+        self.assertEqual(self.idle_since(), None)
+
+    def test_a_waiting_head_has_no_idle_limit(self):
+        self.start("one")
+        self.ok(self.ONE, "take")
+        self.write("../.agents/guard.toml", "worker_idle_limit = 0\n")
+        self.assertIn("To wait for news", self.ok(self.HEAD, "status", "--wait", 1))
+
     def test_a_stopped_wait_loses_nothing(self):
         self.start()
         args = [sys.executable, "-c", KILLED, str(ROOT), "take", "--as", self.ONE, "--wait", "30", "--repo", str(self.repo)]

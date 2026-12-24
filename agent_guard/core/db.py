@@ -41,6 +41,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   name      TEXT PRIMARY KEY,
   app       TEXT NOT NULL,
   repo      TEXT NOT NULL,
+  idle_since TEXT,
   last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )""", """CREATE TABLE IF NOT EXISTS goals (
   id        INTEGER PRIMARY KEY,
@@ -73,6 +74,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'closed')),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )""")
+ADDED = (("tasks", "task_repo"), ("agents", "idle_since"))
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
 REVIEW = ("SELECT *, (SELECT count(*) FROM reviews p WHERE p.repo = reviews.repo AND p.remote = reviews.remote "
@@ -87,6 +89,16 @@ NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}
         "Write the cause and a suggested fix to a file in {notes}, run `{command}`, and ask the user to approve the fix.")
 
 
+def add_column(con, table: str, column: str) -> None:
+    if any(row[1] == column for row in con.execute(f"PRAGMA table_info({table})")):
+        return
+    try:
+        con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    except sqlite3.OperationalError as error:
+        if "duplicate column" not in str(error).lower():
+            raise
+
+
 @contextmanager
 def opened(wait: float = 5):
     notes_dir().mkdir(parents=True, exist_ok=True)
@@ -95,12 +107,8 @@ def opened(wait: float = 5):
             con.execute("PRAGMA journal_mode = WAL")
         for table in TABLES:
             con.execute(table)
-        if not any(row[1] == "task_repo" for row in con.execute("PRAGMA table_info(tasks)")):
-            try:
-                con.execute("ALTER TABLE tasks ADD COLUMN task_repo TEXT")
-            except sqlite3.OperationalError as error:
-                if "duplicate column" not in str(error).lower():
-                    raise
+        for table, column in ADDED:
+            add_column(con, table, column)
         yield con
 
 

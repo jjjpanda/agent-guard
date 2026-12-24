@@ -305,6 +305,28 @@ def pause(end: float, me: str, repo: str) -> None:
     seen(me, repo)
 
 
+def idle(me: str) -> int:
+    return db.rows("UPDATE agents SET idle_since = ifnull(idle_since, CURRENT_TIMESTAMP) WHERE name = ? "
+                   f"RETURNING {QUIET.format('idle_since, idle_since')} AS seconds", me)[0]["seconds"]
+
+
+def not_idle(me: str) -> None:
+    db.rows("UPDATE agents SET idle_since = NULL WHERE name = ?", me)
+
+
+def stop_or_wait(root: Path, me: str, wait: int, live, ended: bool, limit: int, late: bool) -> None:
+    if ended or late:
+        not_idle(me)
+    if ended:
+        print("The goal has ended. Stop here, and tell the user.")
+    elif late:
+        print(f"You had nothing to do for {ago(limit)}, so your time is up. Stop here, and tell the user.\n"
+              f"If they want you to keep waiting, run: `{command(root, 'take', '--as', me)}`")
+    else:
+        print("Nothing to take yet." if live else "No goal is active here yet.")
+        print(wait_command(root, me, "take", wait))
+
+
 def set_up(folder: Path, root: Path, new: bool) -> None:
     if (root / ".env").exists() and not (folder / ".env").exists():
         print("\nThe main folder has a .env, and this one doesn't. It is never copied. If you need it, ask the user.")
@@ -349,16 +371,20 @@ def folder(root: Path, args: argparse.Namespace) -> None:
 
 def take(root: Path, args: argparse.Namespace) -> None:
     me, repo, wait = args.name, repo_key(root), 0 if args.new else args.wait
-    end, began = time.monotonic() + wait, active(repo) or worked(repo, me)
+    limit = load(root)["worker_idle_limit"]
+    stop, began = time.monotonic() + limit - idle(me), active(repo) or worked(repo, me)
+    end = min(stop, time.monotonic() + wait)
     while True:
         if task := holding(me) or claim(repo, me, args.task):
             if args.task not in (None, task["id"]):
                 print(f"You already hold task {task['id']}. Finish it, or hand it back, before you take another.\n")
+            not_idle(me)
             return hand_over(task, me)
         if args.task:
             task = one_task(args.task)
             raise ValueError(f"task {args.task} can't be taken. It is {task['state']}, and its goal is {task['goal_state']}, in {task['repo']}")
         if number := claim_review(repo, me):
+            not_idle(me)
             review.pass_on(root, me, number)
             print(f"\nThen take the next task: `{command(root, 'take', '--as', me)}`")
             return
@@ -367,11 +393,7 @@ def take(root: Path, args: argparse.Namespace) -> None:
             break
         began = live
         pause(end, me, repo)
-    if began and not live:
-        print("The goal has ended. Stop here, and tell the user.")
-        return
-    print("Nothing to take yet." if live else "No goal is active here yet.")
-    print(wait_command(root, me, "take", wait))
+    stop_or_wait(root, me, wait, live, bool(began and not live), limit, time.monotonic() >= stop)
 
 
 def done(root: Path, args: argparse.Namespace) -> None:
