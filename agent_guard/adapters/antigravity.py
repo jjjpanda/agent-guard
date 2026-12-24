@@ -2,7 +2,7 @@ import json
 import sys
 from pathlib import Path
 
-from ..core import brevity, db, guard, loop
+from ..core import brevity, db, guard, loop, notes
 from ..core.event import Decision, Event, explained
 from ..gate.install import sync_global
 from . import working_directory
@@ -80,7 +80,7 @@ def pre_invocation(payload: dict) -> dict:
     cwd = payload.get("cwd", "")
     if payload.get("invocationNum", 0) == 0:
         if payload.get("initialNumSteps", 0) <= 1:
-            messages += [brevity.session_prompt(cwd), sync_global(cwd)]
+            messages += [brevity.session_prompt(cwd), notes.start(cwd, session), sync_global(cwd)]
         messages.append(brevity.prompt(cwd))
     messages = [text for text in messages if text]
     return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}

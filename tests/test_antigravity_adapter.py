@@ -3,9 +3,10 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from agent_guard.adapters import antigravity
-from agent_guard.core import allow, brevity, loop, prose
+from agent_guard.core import allow, brevity, loop, notes, prose
 
 from .helpers import RepoCase
 
@@ -106,6 +107,7 @@ class AdapterTest(RepoCase):
         self.assertEqual(antigravity.handle(invocation), {})
 
     def test_self_first_then_warnings_only(self):
+        self.enterContext(mock.patch.object(notes, "start", return_value=""))
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         invocation = {"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo)}
         first = f"{brevity.SELF}\n{brevity.FEEDBACK}\n{brevity.PROMPT}"

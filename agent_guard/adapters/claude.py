@@ -1,7 +1,7 @@
 import json
 import sys
 
-from ..core import brevity, db, guard, loop
+from ..core import brevity, db, guard, loop, notes
 from ..core.event import Decision, Event, explained
 from ..core.rules import MANUAL_ONLY
 from ..core.shell import without_arrows
@@ -50,7 +50,7 @@ def pre_output(decision: Decision) -> dict:
 
 def context(event_name: str, cwd: str, session_id: str, app: str) -> dict:
     if event_name == "SessionStart":
-        texts = [brevity.session_prompt(cwd), sync_global(cwd)]
+        texts = [brevity.session_prompt(cwd), notes.start(cwd, session_id), sync_global(cwd)]
     else:
         texts = [*loop.take_warnings(session_id), db.freeze_note(app, session_id), brevity.prompt(cwd)]
     text = "\n".join(t for t in texts if t)

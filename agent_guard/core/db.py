@@ -86,6 +86,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   told_at    TEXT
 )""")
 ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"))
+IN_GOAL = "(g.repo = ? OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND gt.task_repo = ?))"
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
 REVIEW = ("SELECT *, (SELECT count(*) FROM reviews p WHERE p.repo = reviews.repo AND p.remote = reviews.remote "

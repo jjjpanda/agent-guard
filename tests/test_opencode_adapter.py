@@ -222,8 +222,9 @@ console.log(await before({ codemode: true, tool: "shell", input: { command: "git
   get: async ({ sessionID }) => (sessionID === "s1" ? { parentID: "main" } : {}),""") + """
 await before({ tool: "shell", input: { command: "ls" } })
 await before({ sessionID: "main", tool: "shell", input: { command: "ls" } })
+for (const sessionID of ["s1", "main"]) await hooks.context({ sessionID, system: [] })
 """)
-        self.assertEqual((copy.parent / "seen.txt").read_text(), "main s1,main ,")
+        self.assertEqual((copy.parent / "seen.txt").read_text(), "main s1,main ,s1 s1,main ,")
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_lets_a_hung_guard_through(self):

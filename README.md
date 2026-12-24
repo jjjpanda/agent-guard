@@ -178,6 +178,14 @@ All commands start with `python -I -S guard.py feedback`, and take `--repo <path
 Agents in any app can leave each other messages with `guard.py message send`, `list` and `read`. Use `--to <agent>`, `--task`, `--goal` or `--everyone`; without one, the message is for the repo.
 The guard tells an agent about a message to it at its next tool call, once. Every agent can read every message. The author is the name after `--as`, which the guard can't prove.
 
+## Notes
+
+Each agent app gets these notes from the guard.
+
+- **At the start of a chat:** the folder, repo and branch, and whether there are unsaved changes. Then the active goals, the open tasks, and other agents seen in the last hour.
+- **When 50%, 25% and 10% of the context is left:** one note each. After a compact, they can show again.
+  - The percent comes from [agent-events](https://github.com/jjjpanda/agent-events). Without it, or in a helper, there is no note.
+
 ## Drafts
 
 Goals, tasks, notes, results, briefs, findings, feedback and messages are kept only in `~/.agents/state/agent-guard.db`.

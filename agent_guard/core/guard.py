@@ -3,7 +3,7 @@ import re
 import threading
 import time
 
-from . import allow, db, mail, merge, pr, push, repos, risk, shell, syntax
+from . import allow, db, mail, merge, notes, pr, push, repos, risk, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings, under
 from .event import Decision, Event, strongest
 from .rules import private, protected
@@ -129,7 +129,7 @@ def decide(*events: Event) -> Decision:
         if error is not None:
             raise error
         if events[0].app != "opencode":
-            decision.warnings += mail.for_caller(events[0])
+            decision.warnings += mail.for_caller(events[0]) + notes.context(events[0])
         return decision
 
 
