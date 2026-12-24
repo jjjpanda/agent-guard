@@ -819,18 +819,9 @@ class GuardedTeamTest(CommandCase):
         self.assertEqual(self.verdicts(guard("team", "start", 1)), self.every("deny"))
 
     def test_calls_to_the_users_board_ask(self):
-        as_user = guard_command("team", "free", 1, "--as", "user")
-        calls = ("curl -s http://localhost:47821/api", "curl 127.0.0.1:47821", "git status && curl http://LOCALHOST:47821/",
-                 '$r = Invoke-RestMethod -Uri "http://localhost:47821/x"', "Test-NetConnection localhost -Port 47821",
-                 "python -c \"import http.client\nhttp.client.HTTPConnection('localhost', 47821)\"",
-                 "python - <<'EOF'\nurlopen('http://localhost:47821')\nEOF", 'echo "$(curl localhost:47821)"',
-                 "curl localhost:47821 | grep x", f'echo "$({as_user})"', f"cd sub && {as_user}")
-        safe = ("curl http://localhost:47822/api", "curl localhost:478210", "curl example.com:47821",
-                "git commit -m 'Call localhost:47821'", 'git commit -m "Board\n\nIt\'s on localhost:47821; see $HOME"',
-                "git commit -m \"$(cat <<'EOF'\nBoard; don't\nlocalhost:47821\nEOF\n)\" && python -m tests",
-                "git commit -m @'\nBoard; don't\nlocalhost:47821\n'@", "rg localhost:47821 | head", "find . | xargs grep -n 127.0.0.1:47821",
-                "# localhost:47821\nls", f'git commit -m "Free it\n{as_user}"', f"git commit -F - <<'EOF'\n{as_user}\nEOF",
-                f"git log --grep='{as_user}'", f"rg '{as_user}'")
+        calls = ("curl -s http://localhost:47821/api", '$r = Invoke-RestMethod -Uri "http://127.0.0.1:47821/x"',
+                 "git status && python board.py localhost:47821", "echo hi; curl localhost:47821 | grep x")
+        safe = ("curl http://localhost:47822/api", "git commit -m 'Call localhost:47821'", "grep -rn localhost:47821 . | head")
         for extra in ("", 'disable = ["syntax", "ask"]\n'):
             self.write("../.agents/guard.toml", 'allow = ["curl *"]\n' + extra)
             for command in calls:

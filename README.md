@@ -240,7 +240,7 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 - In a task's own worktree, `<repo>/.worktrees/task-<number>`, undoing work with `git reset`, `restore`, `checkout`, `switch` or `clean` skips the default ask rules. Your own ask rules still apply, and so do the app's prompts.
 - It also asks before touching `private` files, such as SSH keys, saved logins and `.env`. The default `.env.*` rule exempts `.env.example`, `.env.sample` and `.env.template`.
 - Folder searches and `git add .` do not look for private files inside. Naming a private file asks.
-- It also asks before a command calls the user's board, on port 47821 of `localhost` or `127.0.0.1`. Naming it in a commit message or a search is fine.
+- It also asks before a command that names the user's board, port 47821 on `localhost` or `127.0.0.1`. Text tools such as `git`, `grep` and `echo` don't count.
 - It also asks before `sudo`, Git hook installs, gate runs that could execute an untrusted repository's code, and edits to protected rules and config files.
 - Most other commands go to the harness, including scripts. The guard cannot see what a script does.
 - Setting `ask` or `private` in `~/.agents/guard.toml` replaces that default list. A repository can only add to it.

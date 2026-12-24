@@ -7,7 +7,7 @@ from ..gate.install import installed
 from . import allow, verification
 from .config import ENTRY, STRATA, load, resolve, same
 from .event import Decision
-from .shell import HEREDOC, masked, without_text
+from .shell import HEREDOC, masked
 
 NULL_OUT = re.compile(r"\d?>>?\s*(?:/dev/null|nul|\$null)\b|\d?>&\d|&>\s*/dev/null", re.I)
 PATTERNS = {
@@ -169,8 +169,6 @@ def decide(command: str, cwd: str, table: dict | None, allow_enabled: bool = Tru
     parts, owned = [], []
     for words, here in allow.located(command, cwd):
         kind = own(words, here)
-        if kind == "user_only" and (words, here) not in allow.located(without_text(command), cwd):
-            kind = ""
         listed, checks = policy(words, here, kind, table, allow_enabled)
         parts.append(listed)
         owned.append(kind in ("gate", "strata"))

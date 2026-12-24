@@ -39,6 +39,8 @@ LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
 UNDOES = {"restore", "clean", "reset", "checkout", "switch"}
 LEADS = re.compile(r"\s*(?:cd|set-location)\s", re.I)
+BOARD = re.compile(r"(?:localhost|127\.0\.0\.1)\W+(?:port\W+)?47821\b", re.I)
+TEXT = {"git", "grep", "egrep", "rg", "findstr", "select-string", "sls", "sed", "echo", "printf", "cat"}
 SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
 
 
@@ -322,6 +324,8 @@ def rule_hit(command: str, cwd: str, key: str) -> bool:
 def rule_reason(command: str, cwd: str) -> str:
     if rule_hit(command, cwd, "ask"):
         return "agent-guard: command matches an ask rule (built in, or from .agents/guard.toml); confirm before running."
+    if any(BOARD.search(" ".join(words)) and not names(words[0]) & TEXT for words, _ in located(command, cwd)):
+        return "agent-guard: this command names the user's board, which acts as the user; confirm before running."
     return ""
 
 
