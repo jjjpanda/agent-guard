@@ -181,12 +181,13 @@ Goals, tasks, notes, results, briefs, findings and feedback are kept only in `~/
 - If strata is off, missing or broken, the text is saved, and the guard says it wasn't checked.
 - A file from another place works too, and is never deleted.
 
-### Pull request text
+### Pull requests
 
 strata also checks the description in `gh pr create` and `gh pr edit`, with the same limits.
 
 - Text that fails is blocked, and the agent is told what to fix.
 - If it passes, or the guard can't read or check it, you are asked as usual.
+- `gh pr merge` is blocked while GitHub shows a conflict, a draft, or a test that failed or still runs.
 
 ## Repository trust
 

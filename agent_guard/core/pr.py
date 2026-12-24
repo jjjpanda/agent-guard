@@ -31,7 +31,7 @@ def marked(command: str) -> tuple[str, dict[str, str]]:
     return HERE_STRING.sub(lambda m: keep(m[2]), command), texts
 
 
-def pr_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str]]:
+def pr_commands(command: str, cwd: str, verbs: tuple[str, ...] = ("create", "edit")) -> Iterator[tuple[list[str], str]]:
     words = shell.lex_words(command.replace("\\\n", " "), BREAKS) or []
     for apart, group in groupby(words, lambda word: bool(word) and not word.strip(BREAKS)):
         found = list(group)
@@ -40,7 +40,7 @@ def pr_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str]]:
         if allow.names(found[0]) & shell.CHDIR and (folders := shell.operands(found[1:])):
             cwd = resolve(folders[-1], cwd)
         for i in range(len(found) - 2):
-            if "gh" in allow.names(found[i]) and found[i + 1] == "pr" and found[i + 2] in ("create", "edit"):
+            if "gh" in allow.names(found[i]) and found[i + 1] == "pr" and found[i + 2] in verbs:
                 yield found[i + 3:], cwd
 
 
