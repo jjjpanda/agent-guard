@@ -3,7 +3,7 @@ import re
 import threading
 import time
 
-from . import allow, db, pr, push, repos, risk, shell, syntax
+from . import allow, db, merge, pr, push, repos, risk, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings, under
 from .event import Decision, Event, strongest
 from .rules import private, protected
@@ -132,7 +132,8 @@ def decide(*events: Event) -> Decision:
 
 def judge(event: Event) -> Decision:
     if event.tool == "bash":
-        found, rest = strongest([push.check(event), pr.check(event)]), permit(screen(event), event)
+        found = strongest([push.check(event), pr.check(event), merge.check(event)])
+        rest = permit(screen(event), event)
         return rest if found.action == "pass" else strongest([found, rest])
     if event.tool == "unparsed":
         return Decision("deny", f"agent-guard: could not read this {event.name or 'patch'} call. Name each file on its own line, "
