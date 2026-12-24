@@ -127,6 +127,7 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 
 - **Name:** give your app, such as `codex`, and you get a name such as `codex-7f3a`. Use that from then on.
 - **Reviewer:** never the author, or someone who already reviewed that commit.
+- **Workers:** a [team](#shared-work) worker passes each review it takes to a fresh helper, which answers under the worker's name. The guard can't check that it did.
 - **Findings:** the agent fixes them and asks again. After three rounds, the user decides.
 - **Files:** the brief and the findings are [drafts](#drafts).
 

@@ -643,6 +643,22 @@ class TeamTest(CommandCase):
         self.git("-C", str(other), "config", "filter.bad.smudge", "cat")
         self.assertIn("Added task 1", self.ok(self.HEAD, "tasks", goal, self.file(items)))
 
+    def test_a_worker_passes_its_review_to_a_helper(self):
+        from agent_guard import review as rev
+        repo, name = repo_key(self.repo), "codex-0009"
+        number = db.add_review(repo, "origin", "main", "0" * 40, "1" * 40, "the goal", self.HEAD)
+        for _ in range(2):
+            out = self.ok(name, "take")
+            self.assertIn(f"review take {number} --as {name}", out)
+            self.assertIn("team take", out)
+            self.assertNotIn("the goal", out)
+        row = [number, "--as", name, "--repo", str(self.repo)]
+        with mock.patch.object(rev, "hand_over") as handed:
+            self.assertEqual(rev.main(["take", *map(str, row)]), 0)
+            handed.assert_called_once()
+            db.answer_review(number, name, "pass", None)
+            self.assertEqual(rev.main(["take", *map(str, row)]), 1)
+
     def test_branch_clash_and_review_exclusion_across_repos(self):
         other = self.make_other_repo("second")
         self.git("-C", str(other), "branch", "task-40")
