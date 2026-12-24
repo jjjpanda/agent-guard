@@ -96,7 +96,6 @@ function link(id, text) {
     a.onclick = () => {
         const target = document.getElementById(id);
         target.open = true;
-        // Let the browser follow the fragment before moving focus to the summary.
         requestAnimationFrame(() => target.firstChild.focus({preventScroll: true}));
     };
     return a;
