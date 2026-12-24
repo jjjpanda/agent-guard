@@ -38,7 +38,7 @@ LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox
              "poetry", "pipenv", "hatch", "pdm", "pre-commit", "invoke", "pip", "pip3", "pipx"}
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
 UNDOES = {"restore", "clean", "reset", "checkout", "switch"}
-LEADS = re.compile(r"(?:(?:[^()|]|\|(?!\|))*?(?:;|&&|\n))??\s*(?:cd|set-location)\s", re.I)
+LEADS = re.compile(r"\s*(?:cd|set-location)\s", re.I)
 SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
 
 

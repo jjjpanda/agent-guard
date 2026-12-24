@@ -274,7 +274,7 @@ class GuardTest(RepoCase):
         for command in ("rm guard.py", f"(cd {out} && ls) && rm guard.py", f"git status; (cd {out} && ls); rm guard.py",
                         f"rm guard.py; cd {out}", f"git status; cd {out}; cd -; rm guard.py", "New-Item -ItemType File guard.py",
                         'mkdir -p /tmp/zz && cd "$PROJ" && rm guard.py', "mkdir -p /tmp/zz; cd missing; rm guard.py",
-                        "mkdir -p $PROJ; cd $PROJ; rm guard.py",
+                        "mkdir -p $PROJ; cd $PROJ; rm guard.py", "cd missing; mkdir sub; rm guard.py",
                         f"pushd {out}; popd; sed -i s/a/b/ guard.py",
                         f"true || cd {out}; sed -i s/a/b/ guard.py", "cd missing; sed -i s/a/b/ guard.py",
                         f"cd {out}; cd -; sed -i s/a/b/ guard.py", f"cd {out}; cd $OLDPWD; sed -i s/a/b/ guard.py",

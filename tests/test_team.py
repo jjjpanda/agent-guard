@@ -122,6 +122,7 @@ class UndoTest(TeamCase):
                     "cd - && git clean -fd", "cd ../.. && git reset --hard", "git --work-tree=../.. reset --hard",
                     "git -c core.worktree=../.. clean -fd"], "ask", self.task)
         self.check(["(cd .worktrees/task-1 && ls); git reset --hard", "cd .worktrees/task-1 && ls; cd ../..; git reset --hard",
+                    "git reset --hard && cd .worktrees/task-1 && git status",
                     "git -C .worktrees/task-1 clean -fd && git clean -fd", "git -C .worktrees/task-9 clean -fd"], "ask")
 
     def test_only_a_real_task_worktree_counts(self):

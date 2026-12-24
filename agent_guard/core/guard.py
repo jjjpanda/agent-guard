@@ -9,6 +9,7 @@ from .event import Decision, Event, strongest
 from .rules import private, protected
 
 BACK = re.compile(r"\b(?:cd|chdir|sl|set-location)\s+(?:-(?=[\s;|&)]|$)|[\"']?[$`])", re.I)
+FIRST_CD = re.compile(r"(?:(?:[^()|]|\|(?!\|))*?(?:;|&&|\n))??\s*(?:cd|set-location)\s", re.I)
 TIMEOUT = 10
 TIMED_OUT = "I couldn't check this in time. Try it once more. If it happens again, split it up, or write files with the edit tool."
 
@@ -74,12 +75,12 @@ def permit(decision: Decision, event: Event) -> Decision:
 
 
 def first_folder(bare: str, placed: list[tuple[str, str]], cwd: str) -> str:
-    lead = allow.LEADS.match(bare)
+    lead = FIRST_CD.match(bare)
     if not lead or BACK.search(bare, lead.end()):
         return cwd
     first = next((here for _, here in placed if here != cwd), cwd)
-    made = (resolve(arg, here) for text, here in placed for name, args in [shell.command(text)] if name == "mkdir"
-            for arg in shell.operands(args))
+    before = (shell.command(text) for text, here in placed if here == cwd)
+    made = (resolve(arg, cwd) for name, args in before if name == "mkdir" for arg in shell.operands(args))
     exists = os.path.isdir(first) or ("$" not in first and any(under(folder, first) for folder in made))
     return first if exists and "[" not in first else cwd
 
