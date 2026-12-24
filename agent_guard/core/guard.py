@@ -3,7 +3,7 @@ import re
 import threading
 import time
 
-from . import allow, db, merge, pr, push, repos, risk, shell, syntax
+from . import allow, db, mail, merge, pr, push, repos, risk, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings, under
 from .event import Decision, Event, strongest
 from .rules import private, protected
@@ -109,6 +109,7 @@ def screen(event: Event) -> Decision:
 def decide(*events: Event) -> Decision:
     end = time.monotonic() + TIMEOUT
     db.seen(events)
+    mail.learn(events[0])
     with db.logged(events[0]):
         found = []
 
@@ -127,6 +128,8 @@ def decide(*events: Event) -> Decision:
         decision, error = found[0]
         if error is not None:
             raise error
+        if events[0].app != "opencode":
+            decision.warnings += mail.for_caller(events[0])
         return decision
 
 

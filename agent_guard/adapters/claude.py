@@ -30,6 +30,7 @@ def to_event(payload: dict, app: str = "claude") -> Event:
         session_id=payload.get("session_id", ""),
         reply=payload.get("last_assistant_message") or "",
         app=app,
+        agent_id=payload.get("agent_id") or "",
     )
 
 

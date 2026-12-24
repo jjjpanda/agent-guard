@@ -194,7 +194,7 @@ class FreezeTest(RepoCase):
         with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
             con.execute(db.TABLES[5])
             con.execute(old_tasks)
-            con.execute(db.TABLES[4].replace("  idle_since TEXT,\n", ""))
+            con.execute(db.TABLES[4].replace("  idle_since TEXT,\n  caller    TEXT,\n", ""))
             con.execute("INSERT INTO goals (id, title, done_when, repo, head) VALUES (1, 'g', 'd', '/r', 'h')")
             con.execute("INSERT INTO tasks (id, goal_id, title, done_when) VALUES (1, 1, 'old', 'd')")
         code = "import sys; sys.path.insert(0, sys.argv[1]); from agent_guard.core import db; print(flush=True); sys.stdin.readline()\nwith db.opened(): pass"
@@ -210,7 +210,7 @@ class FreezeTest(RepoCase):
         with db.opened() as con:
             cols = [row[1] for row in con.execute("PRAGMA table_info(tasks)")]
             self.assertIn("task_repo", cols)
-            self.assertIn("idle_since", [row[1] for row in con.execute("PRAGMA table_info(agents)")])
+            self.assertLessEqual({"idle_since", "caller"}, {row[1] for row in con.execute("PRAGMA table_info(agents)")})
             con.execute("INSERT INTO tasks (id, goal_id, title, done_when) VALUES (2, 1, 'legacy', 'd')")
             rows = con.execute("SELECT id, task_repo FROM tasks ORDER BY id").fetchall()
             self.assertEqual(rows, [(1, None), (2, None)])
