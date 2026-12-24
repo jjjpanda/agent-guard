@@ -114,7 +114,6 @@ def interpreter(token: str, cwd: str) -> bool:
     named = bool(allow.PYTHON_NAME.fullmatch(allow.strip_exe(name).lower()))
     if "/" not in token.replace("\\", "/"):
         return named
-    # The venv's Python may link to the system one, so compare folders: following the link would trust the target.
     return same(allow.program(token, cwd), allow.strip_exe(sys.executable)) or (named and same(resolve(folder, cwd), STRATA.parent))
 
 
