@@ -235,10 +235,11 @@ def add_tasks(repo: str, goal: int, items: list[tuple]) -> list[int]:
     try:
         for target in new_repos:
             folder = place(target, "goal", goal)
-            if target not in known and has_branch(target, folder.name):
-                raise ValueError(f"{target} already has a branch {folder.name} from other work. Ask the user to rename or delete it")
-            if make(target, folder, run_git(target, "rev-parse", "HEAD")):
+            if target not in known:
+                if has_branch(target, folder.name):
+                    raise ValueError(f"{target} already has a branch {folder.name} from other work. Ask the user to rename or delete it")
                 created.append((target, folder))
+            make(target, folder, run_git(target, "rev-parse", "HEAD"))
         start = max(used(target, "task") for target in repos)
         with db.opened() as con:
             return [con.execute("INSERT INTO tasks (id, goal_id, title, done_when, task_repo) "
@@ -429,7 +430,7 @@ def goal(root: Path, args: argparse.Namespace) -> None:
     if git(root, "status", "--porcelain"):
         print(f"Unsaved changes in {root.as_posix()} are not in it.")
     print(f"Next, write its tasks to {file}, in short, plain lines, as a JSON list:\n"
-          '  [{"title": "...", "done_when": "..."}]\nThen run:\n'
+          '  [{"title": "...", "done_when": "..."}]\nFor work in another repo, add "repo": "<path>" to that task.\nThen run:\n'
           f"  `{command(repo, 'tasks', number, file, '--as', me)}`")
 
 

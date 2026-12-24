@@ -620,6 +620,18 @@ class TeamTest(CommandCase):
         ]))
         self.assertEqual(self.states(), {})
 
+    def test_a_failed_checkout_leaves_no_branch_behind(self):
+        other, goal = self.make_other_repo(), self.start()
+        (other / ".gitattributes").write_text("*.py filter=bad\n", encoding="utf-8")
+        self.git("-C", str(other), "add", ".gitattributes")
+        self.git("-C", str(other), "commit", "-q", "--no-verify", "-m", "filter")
+        self.git("-C", str(other), "config", "filter.bad.smudge", "false")
+        self.git("-C", str(other), "config", "filter.bad.required", "true")
+        items = [{"title": "other", "done_when": "works", "repo": str(other)}]
+        self.refused(self.HEAD, "tasks", goal, self.file(items))
+        self.git("-C", str(other), "config", "filter.bad.smudge", "cat")
+        self.assertIn("Added task 1", self.ok(self.HEAD, "tasks", goal, self.file(items)))
+
     def test_branch_clash_and_review_exclusion_across_repos(self):
         other = self.make_other_repo("second")
         self.git("-C", str(other), "branch", "task-40")
