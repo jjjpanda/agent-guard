@@ -73,12 +73,18 @@ def permit(decision: Decision, event: Event) -> Decision:
     return Decision(action, found.reason, decision.warnings)
 
 
+def first_folder(bare: str, placed: list[tuple[str, str]], cwd: str) -> str:
+    lead = allow.LEADS.match(bare)
+    if not lead or BACK.search(bare, lead.end()):
+        return cwd
+    first = next((here for _, here in placed if here != cwd), cwd)
+    return first if "[" not in first and (os.path.isdir(first) or "mkdir " in lead[0]) else cwd
+
+
 def check_shell(command: str, cwd: str) -> list[Decision]:
     bare = shell.without_heredocs(command)
     placed = list(allow.write_commands(bare, cwd))
-    lead = allow.LEADS.match(bare)
-    first = next((here for _, here in placed if here != cwd), "") if lead and not BACK.search(bare, lead.end()) else ""
-    start = first if os.path.isdir(first) and "[" not in first else cwd
+    start = first_folder(bare, placed, cwd)
     commands = dict.fromkeys((text, base) for text, here in placed for base in (here, start))
     bases = {base for _, base in commands} if bare != command else ()
     named = (d for base in bases for d in shell.touched(command, base, set(), shell.Configs()))

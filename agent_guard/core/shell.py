@@ -336,7 +336,7 @@ def git_write_targets(args: list[str], cwd: str) -> list[str]:
 
 def ps_or_writer_targets(name: str, args: list[str], stage: str, cwd: str) -> list[str]:
     if name in PS_WRITERS:
-        return ps_writer_targets(name, args, cwd) + candidates(args, False)
+        return ps_writer_targets(name, args, cwd) + ps_positional(args)
     if DOTNET_WRITER.search(stage):
         return candidates(args)
     if name in WRITERS:
