@@ -261,14 +261,20 @@ class GuardTest(RepoCase):
                         f"cd {out} && sed -i s/a/b/ build.py", f"cd {out} && for f in a b; do cp $f x/$f; done",
                         f"cd {out} && cat > t.py", "git reset --soft f8b552f", f"cd {out} && echo x > t.py; cd ..",
                         f"cd {out}; (sed -i s/a/b/ build.py)", f"cd {out}; cd missing; sed -i s/a/b/ build.py",
-                        'cd "$HOME/repo" && sed -i s/a/b/ build.py'):
+                        'cd "$HOME/repo" && sed -i s/a/b/ build.py', f"git status | head -3; cd {out}; echo x > t.py",
+                        f"S={out}/new; mkdir -p $S && cd $S && echo x > t.py",
+                        f"S={out}/new; mkdir -p $S/sub; cd $S; echo x > t.py",
+                        f"New-Item -ItemType Directory -Force {out}/new", f"New-Item -ItemType Junction -Path {out}/l -Target {out}"):
             with self.subTest(command):
                 decision = decide(Event("bash", command=command, cwd=str(GUARD_ROOT)))
                 self.assertNotIn("protected", decision.reason)
 
     def test_folder_change_that_may_not_last_keeps_protection(self):
         out = self.repo.as_posix()
-        for command in ("rm guard.py", f"(cd {out} && ls) && rm guard.py",
+        for command in ("rm guard.py", f"(cd {out} && ls) && rm guard.py", f"git status; (cd {out} && ls); rm guard.py",
+                        f"rm guard.py; cd {out}", f"git status; cd {out}; cd -; rm guard.py", "New-Item -ItemType File guard.py",
+                        'mkdir -p /tmp/zz && cd "$PROJ" && rm guard.py', "mkdir -p /tmp/zz; cd missing; rm guard.py",
+                        "mkdir -p $PROJ; cd $PROJ; rm guard.py", "cd missing; mkdir sub; rm guard.py",
                         f"pushd {out}; popd; sed -i s/a/b/ guard.py",
                         f"true || cd {out}; sed -i s/a/b/ guard.py", "cd missing; sed -i s/a/b/ guard.py",
                         f"cd {out}; cd -; sed -i s/a/b/ guard.py", f"cd {out}; cd $OLDPWD; sed -i s/a/b/ guard.py",

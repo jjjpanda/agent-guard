@@ -4,11 +4,12 @@ import threading
 import time
 
 from . import allow, db, push, risk, shell, syntax
-from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings
+from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings, under
 from .event import Decision, Event, strongest
 from .rules import private, protected
 
 BACK = re.compile(r"\b(?:cd|chdir|sl|set-location)\s+(?:-(?=[\s;|&)]|$)|[\"']?[$`])", re.I)
+FIRST_CD = re.compile(r"(?:(?:[^()|]|\|(?!\|))*?(?:;|&&|\n))??\s*(?:cd|set-location)\s", re.I)
 TIMEOUT = 10
 TIMED_OUT = "I couldn't check this in time. Try it once more. If it happens again, split it up, or write files with the edit tool."
 
@@ -73,12 +74,21 @@ def permit(decision: Decision, event: Event) -> Decision:
     return Decision(action, found.reason, decision.warnings)
 
 
+def first_folder(bare: str, placed: list[tuple[str, str]], cwd: str) -> str:
+    lead = FIRST_CD.match(bare)
+    if not lead or BACK.search(bare, lead.end()):
+        return cwd
+    first = next((here for _, here in placed if here != cwd), cwd)
+    before = (shell.command(text) for text, here in placed if here == cwd)
+    made = (resolve(arg, cwd) for name, args in before if name == "mkdir" for arg in shell.operands(args))
+    exists = os.path.isdir(first) or ("$" not in first and any(under(folder, first) for folder in made))
+    return first if exists and "[" not in first else cwd
+
+
 def check_shell(command: str, cwd: str) -> list[Decision]:
     bare = shell.without_heredocs(command)
     placed = list(allow.write_commands(bare, cwd))
-    lead = allow.LEADS.match(bare)
-    first = next((here for _, here in placed if here != cwd), "") if lead and not BACK.search(bare, lead.end()) else ""
-    start = first if os.path.isdir(first) and "[" not in first else cwd
+    start = first_folder(bare, placed, cwd)
     commands = dict.fromkeys((text, base) for text, here in placed for base in (here, start))
     bases = {base for _, base in commands} if bare != command else ()
     named = (d for base in bases for d in shell.touched(command, base, set(), shell.Configs()))
