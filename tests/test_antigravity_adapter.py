@@ -108,14 +108,15 @@ class AdapterTest(RepoCase):
     def test_self_first_then_warnings_only(self):
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         invocation = {"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo)}
-        for steps, expected in ((0, f"{brevity.SELF}\n{brevity.PROMPT}"), (1, f"{brevity.SELF}\n{brevity.PROMPT}"), (3, brevity.PROMPT)):
+        first = f"{brevity.SELF}\n{brevity.FEEDBACK}\n{brevity.PROMPT}"
+        for steps, expected in ((0, first), (1, first), (3, brevity.PROMPT)):
             out = antigravity.handle(invocation | {"invocationNum": 0, "initialNumSteps": steps})
             self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], expected, steps)
         loop.queue_warnings("c1", ["w1"])
         out = antigravity.handle(invocation | {"invocationNum": 2})
         self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], "w1")
         self.assertEqual(antigravity.handle(invocation | {"invocationNum": 3}), {})
-        self.write(".agents/guard.toml", 'disable = ["brevity", "self"]\n')
+        self.write(".agents/guard.toml", 'disable = ["brevity", "self", "feedback"]\n')
         self.assertEqual(antigravity.handle(invocation | {"invocationNum": 0}), {})
 
     def test_limits_from_stop_reach_prompt(self):

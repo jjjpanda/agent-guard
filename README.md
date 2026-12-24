@@ -156,9 +156,21 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 - **Files:** each `<file>` is a [draft](#drafts).
 - The guard's own live folder can't hold a goal. Use a separate clone.
 
+## Feedback
+
+Agents save problems that slow down work, such as flaky tests, broken scripts and stale docs. Each one says how to reproduce it, and what it costs.
+All commands start with `python -I -S guard.py feedback`, and take `--repo <path>`.
+
+| Command | What it does |
+|---|---|
+| `add [file] --as <name>` | Saves a problem. Without a file, it names the draft to write |
+| `list` | Lists the repo's open problems |
+| `show <number>` | Prints one in full |
+| `close <number>` | Closes one that is fixed |
+
 ## Drafts
 
-Goals, tasks, notes, results, briefs and findings are kept only in `~/.agents/state/agent-guard.db`.
+Goals, tasks, notes, results, briefs, findings and feedback are kept only in `~/.agents/state/agent-guard.db`.
 
 1. The agent writes its text to the draft the guard names, such as `draft-codex-7f3a.md`, in the temp folder `agent-guard`.
 2. [strata](#reply-complexity) checks each section, task or finding, with looser limits than a reply.

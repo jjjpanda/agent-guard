@@ -121,7 +121,7 @@ def guard_kind(rest: list[str], cwd: str) -> str:
     if rest[0] == "team" and rest[1:]:
         return "user_only" if rest[1] in USER_TEAM else "gate"
     if rest[0] != "gate":
-        return "gate" if rest == ["freezes"] or rest[0] == "review" or (rest[0] == "report" and len(rest) == 3) else ""
+        return "gate" if rest == ["freezes"] or rest[0] in ("review", "feedback") or (rest[0] == "report" and len(rest) == 3) else ""
     kind = gate_kind(rest[1:])
     return "gate_exec" if kind == "gate" and gate_repo_exec(rest[1:], cwd) else kind
 

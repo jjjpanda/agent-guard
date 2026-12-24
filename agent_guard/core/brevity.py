@@ -1,4 +1,5 @@
 from . import prose
+from .allow import guard_command
 from .config import GUARD_ROOT, enabled, for_path, trusted_repo
 from .state import load
 
@@ -31,6 +32,8 @@ MANTRAS = (
     "यच्छेद्वाङ्मनसी प्राज्ञस्तद्यच्छेज्ज्ञान आत्मनि ।\n"
     "ज्ञानमात्मनि महति नियच्छेत्तद्यच्छेच्छान्त आत्मनि ॥\n"
 )
+FEEDBACK = ("agent-guard: if a flaky test, broken script or stale doc slows you down, save it for the user with "
+            f"`{guard_command('feedback', 'add', '--as', '<app>')}`.")
 
 
 def axioms() -> str:
@@ -71,4 +74,4 @@ def prompt(cwd: str) -> str:
 def session_prompt(cwd: str) -> str:
     cfg = for_path(cwd or ".")
     note = UNTRUSTED.format(root=cfg["root"].as_posix()) if cfg["root"] and not trusted_repo(cfg) else ""
-    return "\n".join(t for t in (SELF if enabled(cfg, "self") else "", note) if t)
+    return "\n".join(t for t in (SELF if enabled(cfg, "self") else "", FEEDBACK if enabled(cfg, "feedback") else "", note) if t)
