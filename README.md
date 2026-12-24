@@ -143,12 +143,13 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 | Head | `free <task> [file]` | Opens a task again, with a note |
 | Head | `clear <agent>` | Removes a dead agent, and opens its task again |
 | Head | `stop <goal>`, `finish <goal>` | Ends a goal |
-| Worker | `take [task] [--wait <seconds>]` | Takes the next task, or a review of someone else's work |
+| Worker | `take [task] [--wait <seconds>]` | Claims a task or shows the one you hold. If none is open, takes a review of someone else's work |
+| Worker | `folder <task>` | Makes your task's folder and branch. Each run prints the work steps |
 | Worker | `done`, `note`, `back` `<task> <file>` | Hands in the result, saves why it is stuck, or hands the task back |
 | User | `start <goal>`, `head <goal> <name>` | Restarts a stopped goal, or picks a new head. Always asks |
 
-- **Folders:** goal 3 is on branch `goal-3` in `<repo>/.worktrees/goal-3`, and task 12 on `task-12` beside it. Git ignores them.
-- **Setup:** a new task folder lacks files that Git doesn't save. Set `setup_command`, such as `npm ci`, in the repo's `.agents/guard.toml`, and `take` runs it there in trusted repos.
+- **Folders:** goal 3 is on branch `goal-3` in `<repo>/.worktrees/goal-3`. After `take 12`, run `folder 12` to make branch `task-12` and its folder beside `goal-3`. Git ignores both folders. If `folder` fails, you keep the task and can try again.
+- **Setup:** in trusted repos, `folder` runs `setup_command` once when it makes the task folder. To install packages, for example, set `setup_command = "npm ci"` in the repo's `.agents/guard.toml`.
 - **Dead agents:** nothing expires. `status` shows how long each one has been quiet, and the head clears it.
 - The guard's own live folder can't hold a goal. Use a separate clone.
 

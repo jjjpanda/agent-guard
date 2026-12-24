@@ -187,6 +187,10 @@ class CommandCase(TeamCase):
     def folder(self, name):
         return self.repo / ".worktrees" / name
 
+    def take_and_prepare(self, name, number):
+        self.ok(name, "take")
+        return self.ok(name, "folder", number)
+
     def work(self, name, number, text="y = 1\n"):
         folder = self.folder(f"task-{number}")
         (folder / f"t{number}.py").write_text(text, encoding="utf-8")
@@ -210,6 +214,8 @@ class TeamTest(CommandCase):
         out = self.ok("codex", "take")
         name = re.search(r"You are (codex-[0-9a-f]{4})", out)[1]
         self.assertIn("Task 1 of goal 1: one", out)
+        self.assertIn(team.command(self.repo, "folder", 1, "--as", name), out)
+        out = self.ok(name, "folder", 1)
         self.assertIn((self.folder("task-1")).as_posix(), out)
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertIn(f"take --as {name}", self.hand_in(name, 1))
@@ -220,7 +226,7 @@ class TeamTest(CommandCase):
         self.assertIn("Task 1 is merged", self.ok(self.HEAD, "merged", 1))
         self.assertFalse(self.folder("task-1").exists())
         self.assertNotIn("task-1", self.git("branch"))
-        self.ok(name, "take")
+        self.take_and_prepare(name, 2)
         self.assertTrue((self.folder("task-2") / "t1.py").exists())
         self.assertIn("task 2 is claimed", self.refused(self.HEAD, "finish", goal))
         self.hand_in(name, 2)
@@ -239,12 +245,23 @@ class TeamTest(CommandCase):
 
     def test_a_worker_keeps_one_task_and_gets_it_printed_again(self):
         self.start("one", "two")
-        self.ok(self.ONE, "take")
-        self.assertIn("Task 1 of", self.ok(self.ONE, "take"))
+        out = self.ok(self.ONE, "take")
+        self.assertIn("Task 1 of goal 1: one", out)
+        self.assertIn(team.command(self.repo, "folder", 1, "--as", self.ONE), out)
+        self.assertEqual(self.ok(self.ONE, "take"), out)
         self.assertIn("You already hold task 1", self.ok(self.ONE, "take", 2))
         self.assertIn("Task 2 of", self.ok(self.TWO, "take", 2))
         self.assertEqual(self.states(), {1: ("claimed", self.ONE), 2: ("claimed", self.TWO)})
         self.assertIn("Task 1, claimed by codex-0001", self.ok("claude", "status"))
+
+    def test_take_leaves_the_folder_and_branch_for_the_worker_to_make(self):
+        self.start("one")
+        self.ok(self.ONE, "take")
+        self.assertFalse(self.folder("task-1").exists())
+        self.assertNotIn("task-1", self.git("branch"))
+        self.assertIn("isn't yours", self.refused(self.TWO, "folder", 1))
+        self.assertFalse(self.folder("task-1").exists())
+        self.assertNotIn("task-1", self.git("branch"))
 
     def test_only_the_head_runs_head_commands(self):
         goal = self.start("one")
@@ -253,7 +270,7 @@ class TeamTest(CommandCase):
 
     def test_unsaved_work_is_kept(self):
         goal = self.start("one")
-        self.ok(self.ONE, "take")
+        self.take_and_prepare(self.ONE, 1)
         (self.folder("task-1") / "new.py").write_text("x", encoding="utf-8")
         self.assertIn("unsaved work", self.refused(self.ONE, "done", 1, self.file("x")))
         self.hand_in(self.ONE, 1)
@@ -267,7 +284,7 @@ class TeamTest(CommandCase):
 
     def test_a_task_handed_back_waits_for_the_head(self):
         self.start("one")
-        self.ok(self.ONE, "take")
+        self.take_and_prepare(self.ONE, 1)
         self.work(self.ONE, 1)
         self.assertIn("still yours", self.ok(self.ONE, "note", 1, self.file("needs a key")))
         self.assertIn("Note: needs a key", self.ok(self.HEAD, "status"))
@@ -276,7 +293,7 @@ class TeamTest(CommandCase):
             self.assertIn("Nothing to take yet", self.ok(name, "take"))
         self.assertIn("It is back", self.refused(self.TWO, "take", 1))
         self.ok(self.HEAD, "free", 1)
-        out = self.ok(self.TWO, "take")
+        out = self.take_and_prepare(self.TWO, 1)
         self.assertIn("too big: a, then b", out)
         self.assertIn("merge --no-edit goal-1", out)
         self.assertTrue((self.folder("task-1") / "t1.py").exists())
@@ -286,7 +303,7 @@ class TeamTest(CommandCase):
 
     def test_a_dead_worker_is_cleared_and_its_late_result_refused(self):
         self.start("one")
-        self.ok(self.ONE, "take")
+        self.take_and_prepare(self.ONE, 1)
         db.rows("UPDATE tasks SET last_seen = datetime('now', '-3 hours'), changed_at = datetime('now', '-3 hours')")
         db.rows("UPDATE agents SET last_seen = datetime('now', '-3 hours')")
         self.assertIn("Quiet for 3 h", self.ok(self.HEAD, "status"))
@@ -304,7 +321,7 @@ class TeamTest(CommandCase):
 
     def test_a_stopped_goal_only_takes_results(self):
         goal = self.start("one", "two")
-        self.ok(self.ONE, "take")
+        self.take_and_prepare(self.ONE, 1)
         self.ok(self.HEAD, "stop", goal)
         self.assertIn("No goal is active here", self.ok(self.TWO, "take"))
         self.assertIn("its goal is stopped", self.refused(self.TWO, "take", 2))
@@ -334,19 +351,26 @@ class TeamTest(CommandCase):
         self.assertIn("no agent " + self.ONE, self.refused(self.HEAD, "clear", self.ONE, repo=other))
         self.assertIn(self.ONE, self.ok(self.HEAD, "status"))
 
-    def test_a_folder_that_cannot_be_made_opens_the_task_again(self):
+    def test_a_worker_keeps_the_task_and_can_retry_a_failed_folder(self):
         self.start("one")
+        self.ok(self.ONE, "take")
         self.folder("task-1").mkdir()
-        (self.folder("task-1") / "x").write_text("x", encoding="utf-8")
-        self.assertIn("is open again", self.refused(self.ONE, "take"))
-        self.assertEqual(self.states(), {1: ("open", None)})
-        shutil.rmtree(self.folder("task-1"))
-        self.assertIn("Task 1 of", self.ok(self.ONE, "take"))
+        blocker = self.folder("task-1") / "x"
+        blocker.write_text("x", encoding="utf-8")
+        out = self.refused(self.ONE, "folder", 1)
+        self.assertIn("git worktree add failed", out)
+        self.assertIn("still yours", out)
+        self.assertIn(team.command(self.repo, "folder", 1, "--as", self.ONE), out)
+        self.assertIn("team back 1", out)
+        self.assertEqual(self.states(), {1: ("claimed", self.ONE)})
+        blocker.unlink()
+        self.assertIn("Branch: task-1", self.ok(self.ONE, "folder", 1))
+        self.assertTrue((self.folder("task-1") / "a.py").exists())
 
     def test_a_merge_conflict_can_go_back_to_a_worker(self):
         goal = self.start("one", "two")
         for name, number in ((self.ONE, 1), (self.TWO, 2)):
-            self.ok(name, "take")
+            self.take_and_prepare(name, number)
             (self.folder(f"task-{number}") / "a.py").write_text(f"x = {name!r}\n", encoding="utf-8")
             self.hand_in(name, number)
         self.merge(goal, 1)
@@ -354,7 +378,7 @@ class TeamTest(CommandCase):
             self.merge(goal, 2)
         self.git("-C", str(self.folder("goal-1")), "merge", "--abort")
         self.ok(self.HEAD, "free", 2, self.file("clashes with task 1"))
-        self.assertIn("clashes with task 1", self.ok(self.TWO, "take"))
+        self.assertIn("clashes with task 1", self.take_and_prepare(self.TWO, 2))
 
     def test_old_branches_do_not_clash_with_new_numbers(self):
         self.git("branch", "goal-7")
@@ -377,16 +401,18 @@ class TeamTest(CommandCase):
         self.write(".gitignore", ".env\nmade\n")
         self.commit()
         self.start("one", "two", "three")
-        out = self.ok(self.ONE, "take")
+        out = self.take_and_prepare(self.ONE, 1)
         self.assertIn("isn't trusted", out)
         self.assertIn("The main folder has a .env", out)
         self.assertFalse((self.folder("task-1") / "made").exists())
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
-        self.assertIn("Setup is done", self.ok(self.TWO, "take"))
+        self.assertIn("Setup is done", self.take_and_prepare(self.TWO, 2))
         self.assertTrue((self.folder("task-2") / "made").exists())
-        self.assertNotIn("Setup is done", self.ok(self.TWO, "take"))
+        out = self.ok(self.TWO, "folder", 2)
+        self.assertIn("Work only in that folder", out)
+        self.assertNotIn("Setup is done", out)
         with mock.patch.object(team, "bounded", return_value=3):
-            self.assertIn("failed with exit code 3", self.ok("codex-0003", "take"))
+            self.assertIn("failed with exit code 3", self.take_and_prepare("codex-0003", 3))
         self.assertEqual(self.states()[3], ("claimed", "codex-0003"))
 
     def test_waiting(self):
@@ -411,7 +437,7 @@ class TeamTest(CommandCase):
 
     def test_a_worker_that_asks_after_the_end_is_told_to_stop(self):
         goal = self.start("one")
-        self.ok(self.ONE, "take")
+        self.take_and_prepare(self.ONE, 1)
         self.hand_in(self.ONE, 1)
         self.merge(goal, 1)
         self.ok(self.HEAD, "merged", 1)
@@ -430,7 +456,7 @@ class TeamTest(CommandCase):
         waiting.wait()
         waiting.stdout.close()
         self.assertEqual(self.states(), {1: ("claimed", self.ONE)})
-        self.assertIn("Task 1 of", self.ok(self.ONE, "take"))
+        self.assertIn("Task 1 of", self.take_and_prepare(self.ONE, 1))
         self.assertTrue(self.folder("task-1").exists())
 
     def test_the_head_waits_for_news(self):
@@ -473,7 +499,7 @@ class TeamTest(CommandCase):
     def test_printed_file_paths_survive_a_space(self):
         with mock.patch.object(team, "notes_dir", return_value=self.repo.parent / "a b"):
             self.start("one")
-            out = self.ok(self.ONE, "take")
+            out = self.take_and_prepare(self.ONE, 1)
         self.assertEqual(out.count(f'"{(self.repo.parent / "a b").as_posix()}/task-1.md"'), 3)
 
     def test_eight_agents_race_for_300_tasks(self):
@@ -509,7 +535,7 @@ class GuardedTeamTest(CommandCase):
 
     def test_guard_calls_show_where_a_worker_is(self):
         self.start("one", "two")
-        self.ok(self.ONE, "take")
+        self.take_and_prepare(self.ONE, 1)
         folder = self.folder("task-1")
 
         def fresh():
