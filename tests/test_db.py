@@ -187,3 +187,30 @@ class FreezeTest(RepoCase):
                 decision = guard.decide(event)
                 self.assertEqual((decision.action, decision.reason, decision.fix), ("deny", guard.TIMED_OUT, True))
         self.assertEqual(self.rows(), [])
+
+    def test_an_old_tasks_table_upgrades_safely_and_stays_compatible(self):
+        store_dir().mkdir(parents=True)
+        old_tasks = db.TABLES[6].replace("  task_repo  TEXT,\n", "")
+        with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
+            con.execute(db.TABLES[5])
+            con.execute(old_tasks)
+            con.execute("INSERT INTO goals (id, title, done_when, repo, head) VALUES (1, 'g', 'd', '/r', 'h')")
+            con.execute("INSERT INTO tasks (id, goal_id, title, done_when) VALUES (1, 1, 'old', 'd')")
+        code = "import sys; sys.path.insert(0, sys.argv[1]); from agent_guard.core import db; print(flush=True); sys.stdin.readline()\nwith db.opened(): pass"
+        running = [subprocess.Popen([sys.executable, "-B", "-c", code, str(ROOT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True) for _ in range(4)]
+        for process in running:
+            process.stdout.readline()
+        for process in running:
+            process.stdin.write("\n")
+            process.stdin.flush()
+        for process in running:
+            self.assertEqual((process.communicate(timeout=30)[1], process.returncode), ("", 0))
+        with db.opened() as con:
+            cols = [row[1] for row in con.execute("PRAGMA table_info(tasks)")]
+            self.assertIn("task_repo", cols)
+            con.execute("INSERT INTO tasks (id, goal_id, title, done_when) VALUES (2, 1, 'legacy', 'd')")
+            rows = con.execute("SELECT id, task_repo FROM tasks ORDER BY id").fetchall()
+            self.assertEqual(rows, [(1, None), (2, None)])
+        found = db.rows("SELECT t.*, g.repo FROM tasks t JOIN goals g ON g.id = t.goal_id")
+        self.assertEqual([row["repo"] for row in found], ["/r", "/r"])

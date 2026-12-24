@@ -30,7 +30,8 @@ Give it a minute, and look with the `review show` line below. If nobody took it,
 """
 READY = ("SELECT name FROM agents WHERE repo = ? AND app <> ? AND last_seen > datetime('now', '-30 seconds') "
          "AND NOT EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE (t.state = 'claimed' AND t.worker = agents.name) "
-         "OR (g.repo = agents.repo AND (g.head = ? OR 'goal-' || g.id = ?) AND instr(t.past || ' ' || ifnull(t.worker, ''), agents.name))) "
+         "OR ((g.repo = agents.repo OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND gt.task_repo = agents.repo)) "
+        "AND (g.head = ? OR 'goal-' || g.id = ?) AND instr(t.past || ' ' || ifnull(t.worker, ''), agents.name))) "
          "ORDER BY name")
 
 TAKEN = """You are {name}. Review {id}: {commits} for {remote}/{branch}, in {folder}

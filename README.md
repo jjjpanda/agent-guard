@@ -138,7 +138,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 |---|---|---|
 | Anyone | `status [--wait <seconds>]` | Lists goals, tasks and agents. The head can wait for news |
 | Head | `goal [file]` | Adds a goal: its title on the first line, and what done means below. Without a file, it names the draft to write |
-| Head | `tasks <goal> <file>` | Adds tasks from a JSON list with `title` and `done_when` |
+| Head | `tasks <goal> <file>` | Adds tasks from a JSON list with `title`, `done_when` and optional `repo` |
 | Head | `split <task> <file>` | Replaces a task that was handed back with smaller ones |
 | Head | `merged <task>` | Checks that the branch is merged, then drops the task's folder |
 | Head | `free <task> [file]` | Opens a task again, with a note |
@@ -150,6 +150,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 | User | `start <goal>`, `head <goal> <name>` | Restarts a stopped goal, or picks a new head. Always asks |
 
 - **Folders:** goal 3 is on branch `goal-3` in `<repo>/.worktrees/goal-3`. After `take 12`, run `folder 12` to make branch `task-12` and its folder beside `goal-3`. Git ignores both folders. If `folder` fails, you keep the task and can try again.
+- **Many repos:** a task in `tasks` or `split` can name another git repo with `"repo"`. That repo gets its own `goal-<number>` branch and folder when its first task is added. `team status` shows the whole goal from any of its repos, and `take --repo <path>` gives out only tasks for that repo.
 - **Setup:** in trusted repos, `folder` runs `setup_command` once when it makes the task folder. To install packages, for example, set `setup_command = "npm ci"` in the repo's `.agents/guard.toml`.
 - **Dead agents:** nothing expires. `status` shows how long each one has been quiet, and the head clears it.
 - **Files:** each `<file>` is a [draft](#drafts).
