@@ -53,10 +53,10 @@ def fixes(result: dict, whole: str = "Reply") -> str:
     return "".join(f"\n- {whole if p['line'] is None else 'Line ' + str(p['line'])}: {p['fix']}" for p in worst.values())
 
 
-def score(reply: str, args: list[str], cwd) -> dict:
+def score(reply: str, args: list[str], cwd, timeout: int = 20) -> dict:
     try:
         out = subprocess.run(args, input=reply, capture_output=True,
-                             text=True, encoding="utf-8", errors="replace", cwd=cwd, timeout=20)
+                             text=True, encoding="utf-8", errors="replace", cwd=cwd, timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"error": "strata took too long"}
     except OSError:
