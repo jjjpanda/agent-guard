@@ -1,6 +1,7 @@
 import contextlib
 import io
 import sys
+from unittest import mock
 
 from agent_guard import gate
 from agent_guard.core import allow, prose, syntax
@@ -194,6 +195,29 @@ class SyntaxTest(RepoCase):
             self.assertEqual(check_hooks(self.repo), 0)
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks"), "allow")
         self.assertEqual(self.action(f"{python} -I -S {ENTRY} gate --install-hooks --repo ."), "ask")
+
+    def test_own_commands_from_the_guards_venv(self):
+        self.write("../.agents/guard.toml", 'allow = ["python *"]\n[syntax]\nrunner = "ask"\n')
+        other = self.write("bin/python3", "")
+        venv = f"{STRATA.parent.as_posix()}/python"
+        with mock.patch.object(sys, "executable", "C:/hook/python.exe"):
+            for python in (venv, venv + "3", *([venv + ".exe"] if STRATA.suffix else [])):
+                self.assertEqual(self.action(f'{python} -I -S "{ENTRY}" team take --as codex'), "allow", python)
+            for command in (f"{other.as_posix()} -I -S {ENTRY} team take --as codex", f"{venv} -I -S other.py team take",
+                            f"{venv} -c pass", f"{STRATA.parent.as_posix()}/node {ENTRY} team take",
+                            f"{venv} -I -S {ENTRY} team start 1", f"{venv} -I -S {ENTRY} team head 1 codex-0001"):
+                self.assertEqual(self.action(command), "ask", command)
+
+    def test_a_linked_venv_python_does_not_trust_its_target(self):
+        system, venv = self.write("system/python3", ""), self.repo / "venv"
+        venv.mkdir()
+        try:
+            (venv / "python").symlink_to(system)
+        except OSError:
+            self.skipTest("links not permitted")
+        with mock.patch.object(sys, "executable", "C:/hook/python.exe"), mock.patch.object(syntax, "STRATA", venv / "strata"):
+            self.assertTrue(syntax.interpreter((venv / "python").as_posix(), str(self.repo)))
+            self.assertFalse(syntax.interpreter(system.as_posix(), str(self.repo)))
 
     def test_repo_exec_requires_confirmation(self):
         self.write("../.agents/guard.toml", '[syntax]\nrunner = "ask"\n')
