@@ -4,10 +4,11 @@ import json
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 from agent_guard import review
-from agent_guard.core import allow, db
-from agent_guard.core.config import notes_dir, repo_key
+from agent_guard.core import allow, db, prose
+from agent_guard.core.config import draft, repo_key
 from agent_guard.gate import files
 
 from . import test_push
@@ -21,15 +22,16 @@ class ReviewTest(test_push.PushCase):
 
     def setUp(self):
         super().setUp()
+        self.score = self.enterContext(mock.patch.object(prose, "score", return_value={"passed": True}))
         self.change(1)
 
     def change(self, value):
         self.save("a.py", f"x = {value}\n")
         self.assertEqual(self.gate("--push", "origin")[0], 0)
 
-    def note(self, text, name="note.md"):
-        notes_dir().mkdir(parents=True, exist_ok=True)
-        path = notes_dir() / name
+    def note(self, text, name="draft-claude-0001.md"):
+        draft().parent.mkdir(parents=True, exist_ok=True)
+        path = draft().parent / name
         path.write_text(text, encoding="utf-8")
         return str(path)
 
@@ -57,7 +59,7 @@ class ReviewTest(test_push.PushCase):
     def reviewed(self, result, name="codex-7f3a", found=FOUND):
         number = self.ask()
         self.ok("take", number, "--as", name)
-        extra = ["--findings", self.note(json.dumps(found), "found.json")] if result == "findings" else []
+        extra = ["--findings", self.note(json.dumps(found), "draft-codex-7f3a.json")] if result == "findings" else []
         self.ok("answer", number, "--as", name, result, *extra)
         return number
 
@@ -97,6 +99,7 @@ class ReviewTest(test_push.PushCase):
 
     def test_disputed_finding_goes_to_a_new_reviewer(self):
         self.reviewed("findings")
+        self.assertRegex(self.push("git push").reason, r"review ask origin --as claude --brief .*draft-claude-\w+\.md")
         number = self.ask("x is right, because y")
         self.refused("take", number, "--as", "codex-7f3a")
         out = self.ok("take", number, "--as", "codex-0002")
@@ -208,8 +211,36 @@ class ReviewTest(test_push.PushCase):
         for text in ("findings, round 1", "Make x right → done", "codex-7f3a", "- a.py:1 [bug] x is wrong\n  b.py expects 2"):
             self.assertIn(text, out)
 
+    def test_saved_text_leaves_no_draft(self):
+        number = self.reviewed("findings")
+        self.assertEqual(list(draft().parent.glob("draft*")), [])
+        self.assertEqual(json.loads(db.review(number)["findings"]), FOUND)
+        self.assertEqual([call.args[0] for call in self.score.call_args_list], ["Make x right → done", "x is wrong\n\nb.py expects 2"])
+
+    def test_text_that_misses_strata_is_not_saved(self):
+        miss = {"passed": False, "problems": [{"rule": "r", "line": None, "fix": "Cut it."}]}
+        self.score.return_value = miss
+        brief = self.note("goal")
+        out = self.refused("ask", "origin", "--as", "claude", "--brief", brief)
+        name = re.search(r"--as (claude-[0-9a-f]{4}) --brief", out)[1]
+        self.assertIn("From line 1:\n- All of it: Cut it.", out)
+        self.assertIsNone(db.newest_review(repo_key(self.repo), "origin", self.head()))
+        self.score.return_value = {"passed": True}
+        self.ok("ask", "origin", "--as", name, "--brief", brief)
+        self.ok("take", 1, "--as", "codex-7f3a")
+        self.score.return_value = miss
+        found = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+        self.assertIn("Finding 1:\n- All of it: Cut it.", self.refused("answer", 1, "--as", "codex-7f3a", "findings", "--findings", found))
+        self.assertIsNone(db.review(1)["result"])
+        self.assertTrue(draft("codex-7f3a", "json").exists())
+
+    def test_each_ask_names_its_own_draft(self):
+        drafts = [re.search(r"--brief \"(\S+)\"", self.push("git push").reason)[1] for _ in range(2)]
+        self.assertEqual(len(set(drafts)), 2)
+        self.assertRegex(drafts[0], r"/draft-claude-[0-9a-f]{8}\.md$")
+
     def test_commands_run_without_a_prompt(self):
-        for command in (("ask", "origin", "--as", "claude", "--brief", "~/.agents/state/notes/a.md", "--repo", f'"{self.repo.as_posix()}"'),
+        for command in (("ask", "origin", "--as", "claude", "--brief", f'"{draft("claude-0001").as_posix()}"', "--repo", f'"{self.repo.as_posix()}"'),
                         ("take", 1, "--as", "codex"), ("answer", 1, "--as", "codex-7f3a", "pass"), ("show", 1)):
             self.assertEqual(self.kind(allow.guard_command("review", *command)), "allow", command)
         self.assertEqual(self.kind(allow.guard_command("review", "ask", "origin", "--brief", "~/.ssh/id")), "ask")

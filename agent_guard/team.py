@@ -8,13 +8,13 @@ import sys
 import time
 from pathlib import Path
 
-from . import review
+from . import drafts, review
 from .core import db
 from .core.allow import guard_command
-from .core.config import GUARD_ROOT, load, main_checkout, notes_dir, repo_key, resolve, same, trusted_repo
+from .core.config import GUARD_ROOT, draft, load, main_checkout, repo_key, resolve, same, trusted_repo
 from .gate.files import git, toplevel
 from .gate.tools import bounded, test_env
-from .review import APPS, NAME, contents
+from .review import APPS, NAME
 
 POLL = 3
 STEPS = (90, 180, 300, 600)
@@ -43,7 +43,7 @@ The goal: {goal}
 1. Work only in that folder. Use full paths or `git -C "{folder}"`, since a `cd` may not last.{again}
 2. Commit there. You may undo your own work there freely. Files that Git ignores are deleted with the folder,
    so copy any result you need out of it, and say where in the next step.
-3. Write what you did, and how you checked it, to {notes}/task-{id}.md. Then run:
+3. Write what you did, and how you checked it, to {file}, in short, plain lines. Then run:
    `{done}`
 
 Stuck? Do the parts you can, and ask the user if they are there. Save why in that file, and run:
@@ -54,15 +54,16 @@ Only if nothing more can be done, or the task is too big, write why or how to sp
 MERGE = """To merge a task that is done, and drop its folder:
   git -C "{folder}" merge --no-edit task-<number>
   {merged}
-To send it back with a note: {free}"""
+To send it back, write why to {file}, and run:
+  {free}"""
 
 
 def command(root, *args) -> str:
     return guard_command("team", *args, "--repo", f'"{Path(root).as_posix()}"')
 
 
-def quoted(path: str) -> str:
-    return f'"{path}"'
+def quoted(path) -> str:
+    return f'"{Path(path).as_posix()}"'
 
 
 def run_git(root, *args) -> str:
@@ -212,13 +213,15 @@ def used(root, kind: str) -> int:
     return max((int(m[1]) for name in names if (m := re.fullmatch(rf"{kind}-(\d{{1,9}})", name))), default=0)
 
 
-def task_list(path: str) -> list[tuple[str, str]]:
-    found = json.loads(contents(path))
+def task_list(root: Path, path: str) -> list[tuple[str, str]]:
+    found = json.loads(drafts.contents(path))
     keys = ("title", "done_when")
     if not isinstance(found, list) or not found or not all(
             isinstance(item, dict) and all(isinstance(item.get(key), str) and item[key].strip() for key in keys) for item in found):
         raise ValueError(f'{path} must hold a JSON list such as [{{"title": "...", "done_when": "..."}}]')
-    return [tuple(item[key].strip() for key in keys) for item in found]
+    items = [tuple(item[key].strip() for key in keys) for item in found]
+    drafts.check(root, path, {f"Task {k} in the list:": "\n\n".join(item) for k, item in enumerate(items, 1)})
+    return items
 
 
 def head_tasks(repo: str, me: str, *states: str) -> list[dict]:
@@ -275,18 +278,18 @@ def folder(root: Path, args: argparse.Namespace) -> None:
     me = args.name
     task = my_task(args.task, me)
     root, number = Path(task["repo"]), task["id"]
-    folder, notes = place(root, "task", number), notes_dir().as_posix()
-    forms = {key: command(root, verb, number, quoted(f"{notes}/task-{number}.md"), "--as", me)
+    folder, file = place(root, "task", number), quoted(draft(me))
+    forms = {key: command(root, verb, number, file, "--as", me)
              for key, verb in (("done", "done"), ("stuck", "note"), ("back", "back"))}
     try:
         new = make(root, folder, f"goal-{task['goal_id']}")
     except (ValueError, OSError) as error:
         raise ValueError(f"{error}\nTask {number} is still yours. Run this again or ask the user:\n"
                          f"  `{command(root, 'folder', number, '--as', me)}`\n"
-                         f"To hand it back, write why in {notes}/task-{number}.md and run:\n  `{forms['back']}`") from error
+                         f"To hand it back, write why in {file} and run:\n  `{forms['back']}`") from error
     again = (f" It holds earlier work. If you haven't yet, first run `git -C \"{folder.as_posix()}\" merge --no-edit goal-{task['goal_id']}`."
              if task["past"] else "")
-    print(WORK.format(**task | forms | {"name": me, "folder": folder.as_posix(), "notes": notes, "again": again,
+    print(WORK.format(**task | forms | {"name": me, "folder": folder.as_posix(), "file": file, "again": again,
                                         "note": f"\nNote from before:\n{task['note']}\n" if task["note"] else ""}), flush=True)
     set_up(folder, root, new)
 
@@ -326,18 +329,21 @@ def done(root: Path, args: argparse.Namespace) -> None:
         raise ValueError(f"{folder.as_posix()} must have branch {folder.name} checked out, with your work on it")
     if unsaved := run_git(folder, "status", "--porcelain"):
         raise ValueError(f"{folder.as_posix()} has unsaved work. Commit it or undo it, then run this again:\n{unsaved}")
-    change(task, state="done", result=contents(args.file))
+    change(task, state="done", result=drafts.text(root, args.file))
+    drafts.drop(args.file)
     print(f"Task {task['id']} is handed in. Take the next: `{command(root, 'take', '--as', args.name)}`")
 
 
 def note(root: Path, args: argparse.Namespace) -> None:
-    change(my_task(args.task, args.name), note=contents(args.file))
-    print(f"Saved. Task {args.task} is still yours. Do the parts you can. If nothing is left to do, hand it back:\n"
-          f"  `{command(root, 'back', args.task, quoted(args.file), '--as', args.name)}`")
+    change(my_task(args.task, args.name), note=drafts.text(root, args.file))
+    drafts.drop(args.file)
+    print(f"Saved. Task {args.task} is still yours. Do the parts you can. If nothing is left to do, write why in {quoted(draft(args.name))} and run:\n"
+          f"  `{command(root, 'back', args.task, quoted(draft(args.name)), '--as', args.name)}`")
 
 
 def back(root: Path, args: argparse.Namespace) -> None:
-    change(my_task(args.task, args.name), state="back", note=contents(args.file))
+    change(my_task(args.task, args.name), state="back", note=drafts.text(root, args.file))
+    drafts.drop(args.file)
     print(f"Task {args.task} is handed back. Take another: `{command(root, 'take', '--as', args.name)}`")
 
 
@@ -345,7 +351,12 @@ def goal(root: Path, args: argparse.Namespace) -> None:
     repo, me = repo_key(root), args.name
     if same(repo, GUARD_ROOT):
         raise ValueError("this folder is the guard that is running now, so agents can't edit it. Work in a separate clone")
-    title, _, done_when = contents(args.file).partition("\n")
+    if not args.file:
+        file = quoted(draft(me))
+        print(f"Write the goal to {file}, in short, plain lines: its title on the first line, and what done means below.\nThen run:\n"
+              f"  `{command(root, 'goal', file, '--as', me)}`")
+        return
+    title, _, done_when = drafts.text(root, args.file).partition("\n")
     if not done_when.strip():
         raise ValueError(f"{args.file} needs the goal on its first line, and what done means below it")
     commit = (git(root, "rev-parse", "--verify", "-q", "HEAD") or "").strip()
@@ -359,28 +370,33 @@ def goal(root: Path, args: argparse.Namespace) -> None:
     except (ValueError, OSError):
         db.rows("DELETE FROM goals WHERE id = ?", number)
         raise
+    drafts.drop(args.file)
+    file = quoted(draft(me, "json"))
     print(f"Goal {number} is saved. You are its head.\nFolder: {folder.as_posix()}\nBranch: goal-{number}, from {commit[:7]}")
     if git(root, "status", "--porcelain"):
         print(f"Unsaved changes in {root.as_posix()} are not in it.")
-    print(f"Next, write its tasks to {notes_dir().as_posix()}/goal-{number}-tasks.json, as a JSON list:\n"
+    print(f"Next, write its tasks to {file}, in short, plain lines, as a JSON list:\n"
           '  [{"title": "...", "done_when": "..."}]\nThen run:\n'
-          f"  `{command(repo, 'tasks', number, quoted(f'{notes_dir().as_posix()}/goal-{number}-tasks.json'), '--as', me)}`")
+          f"  `{command(repo, 'tasks', number, file, '--as', me)}`")
 
 
 def tasks(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
     if one_goal(args.goal, repo, args.name)["state"] == "done":
         raise ValueError(f"goal {args.goal} is done")
-    added = add_tasks(repo, args.goal, task_list(args.file))
+    added = add_tasks(repo, args.goal, task_list(root, args.file))
+    drafts.drop(args.file)
     print(f"Added task {', '.join(map(str, added))}. Agents in any app can take them:\n  `{command(repo, 'take', '--as', '<app>')}`\n"
           f"You can take one too. To wait for results instead:\n{wait_command(repo, args.name, 'status', 0)}")
 
 
 def split(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
-    task, items = head_task(args.task, repo, args.name, "back"), task_list(args.file)
+    task, items = head_task(args.task, repo, args.name, "back"), task_list(root, args.file)
     change(task, state="split")
-    print(f"Task {args.task} became task {', '.join(map(str, add_tasks(repo, task['goal_id'], items)))}. "
+    added = add_tasks(repo, task["goal_id"], items)
+    drafts.drop(args.file)
+    print(f"Task {args.task} became task {', '.join(map(str, added))}. "
           f"Its own work, if any, stays on branch task-{args.task}.")
     tell_head(repo, args.name)
 
@@ -398,7 +414,9 @@ def merged(root: Path, args: argparse.Namespace) -> None:
 
 
 def free(root: Path, args: argparse.Namespace) -> None:
-    reopen(head_task(args.task, repo_key(root), args.name, "claimed", "done", "back"), contents(args.file) if args.file else None)
+    reopen(head_task(args.task, repo_key(root), args.name, "claimed", "done", "back"), drafts.text(root, args.file) if args.file else None)
+    if args.file:
+        drafts.drop(args.file)
     print(f"Task {args.task} is open again. The next worker gets its folder as it is.")
     tell_head(repo_key(root), args.name)
 
@@ -489,7 +507,7 @@ def show(repo: str, me: str) -> None:
             show_task(task)
         if found["head"] == me:
             print(MERGE.format(folder=folder.as_posix(), merged=command(repo, "merged", "<number>", "--as", me),
-                               free=command(repo, "free", "<number>", "<file>", "--as", me)))
+                               free=command(repo, "free", "<number>", quoted(draft(me)), "--as", me), file=quoted(draft(me))))
     if not goals:
         print("No goal is open here.")
     held = "(SELECT id FROM tasks WHERE state = 'claimed' AND worker = agents.name)"
@@ -538,7 +556,7 @@ def seconds(text: str) -> int:
 
 
 COMMANDS = {
-    "status": (status, "wait"), "goal": (goal, "file"), "tasks": (tasks, "goal", "file"), "split": (split, "task", "file"),
+    "status": (status, "wait"), "goal": (goal, "file?"), "tasks": (tasks, "goal", "file"), "split": (split, "task", "file"),
     "merged": (merged, "task"), "free": (free, "task", "file?"), "clear": (clear, "agent"), "stop": (stop, "goal"),
     "finish": (finish, "goal"), "take": (take, "task?", "wait"), "folder": (folder, "task"),
     "done": (done, "task", "file"), "note": (note, "task", "file"), "back": (back, "task", "file"),
@@ -574,6 +592,9 @@ def main(argv: list[str]) -> int:
         args.new = args.name in APPS
         args.name = sign_in(args.name, repo_key(root)) if args.name else ""
         args.run(root, args)
+    except drafts.Missed as missed:
+        print(f"agent-guard: {missed}\n  `{drafts.again('team', argv, args.name)}`", file=sys.stderr)
+        return 1
     except (sqlite3.Error, OSError, ValueError) as error:
         print(f"agent-guard: {error}", file=sys.stderr)
         return 1

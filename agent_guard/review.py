@@ -6,9 +6,10 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from . import drafts
 from .core import db, push
 from .core.allow import guard_command
-from .core.config import repo_key, resolve
+from .core.config import draft, repo_key, resolve
 from .gate.files import EMPTY, git, joined, starts, toplevel
 
 APPS = ("claude", "antigravity", "codex", "opencode")
@@ -40,6 +41,7 @@ Goal:
 1. Look at the size of the change: `git -C "{folder}" diff --stat {base_sha} {commit_sha}`
 2. If it is only docs, or small and safe, answer `skip`. Agent rules, hooks and CI are never small.{second}
 3. Otherwise run the review-full skill in that folder, on the scope `{base_sha}..{commit_sha}`. Nobody is there to answer questions.{tests}
+   Write any findings to {file}, in short, plain lines.
 4. Don't change the repo. Save your answer with one of these:
 {answers}
 If the review failed, save no answer, and say so to whoever started you."""
@@ -80,17 +82,11 @@ def command(root: Path, *args) -> str:
     return guard_command("review", *args, "--repo", f'"{root.as_posix()}"')
 
 
-def contents(path: str) -> str:
-    text = Path(resolve(path, "")).read_text(encoding="utf-8-sig").strip()
-    if not text:
-        raise ValueError(f"{path} is empty")
-    return text
-
-
-def findings(path: str) -> str:
-    found = json.loads(contents(path))
+def findings(root: Path, path: str) -> str:
+    found = json.loads(drafts.contents(path))
     if not isinstance(found, list) or not found or not all(isinstance(f, dict) and f.get("summary") for f in found):
         raise ValueError(f"{path} is not a list of findings from review-full")
+    drafts.check(root, path, {f"Finding {k}:": f"{f['summary']}\n\n{f.get('evidence') or ''}" for k, f in enumerate(found, 1)})
     return json.dumps(found)
 
 
@@ -110,7 +106,8 @@ def ask(root: Path, args: argparse.Namespace) -> None:
     result, base = db.saved_check(repo_key(root), args.remote, commit)
     if result not in ("pass", "no_tests") or not push.on_remote(root, base, args.remote):
         raise ValueError(push.unchecked(root, args.remote, branch, commit))
-    number = db.add_review(repo_key(root), args.remote, branch, base, commit, contents(args.brief), args.name)
+    number = db.add_review(repo_key(root), args.remote, branch, base, commit, drafts.text(root, args.brief), args.name)
+    drafts.drop(args.brief)
     waiting = db.rows(READY, repo_key(root), args.name.split("-")[0], args.name, branch)
     names = [row["name"] for row in waiting]
     print(ASKED.format(author=args.name, id=number, waiting=WAITING.format(names=", ".join(names)) if names else "", show=command(root, "show", number),
@@ -129,10 +126,11 @@ def hand_over(root: Path, name: str, number: int) -> None:
     row = loaded(root, number)
     before = db.answers(row, "findings")
     again = bool(db.answers(row, "second"))
-    forms = [("pass",), ("findings", "--findings", "<file>"), ("skip",), *([] if again else [("second",)])]
+    file = f'"{draft(name, "json").as_posix()}"'
+    forms = [("pass",), ("findings", "--findings", file), ("skip",), *([] if again else [("second",)])]
     print(TAKEN.format(**row | {
         "base_sha": joined(root, starts(root, row["remote"], row["commit_sha"])) or row["base_sha"],
-        "name": name, "folder": root.as_posix(), "commits": push.counted(root, row["commit_sha"], row["remote"]),
+        "name": name, "file": file, "folder": root.as_posix(), "commits": push.counted(root, row["commit_sha"], row["remote"]),
         "earlier": "".join(f"\nAn earlier reviewer of these commits found:\n{push.listed(found)}\n" for found in before),
         "second": "" if again else SECOND,
         "tests": NO_TESTS if db.saved_check(row["repo"], row["remote"], row["commit_sha"])[0] == "no_tests" else "",
@@ -146,7 +144,7 @@ def answer(root: Path, args: argparse.Namespace) -> None:
     app = loaded(root, args.number)["author"].split("-")[0]
     if (args.result == "findings") != bool(args.findings):
         raise ValueError("give --findings <file> with the answer `findings`, and only then")
-    found = findings(args.findings) if args.findings else None
+    found = findings(root, args.findings) if args.findings else None
     try:
         saved, following = db.answer_review(args.number, args.name, args.result, found)
     except sqlite3.IntegrityError as error:
@@ -154,6 +152,8 @@ def answer(root: Path, args: argparse.Namespace) -> None:
     if not saved:
         raise ValueError(f"{args.name} can't answer review {args.number}. Only its reviewer can, once, with the name "
                          "`review take` printed, and only if no newer review replaced it")
+    if found:
+        drafts.drop(args.findings)
     print(f"Saved: review {args.number} is {args.result}.")
     if following:
         print(f"Review {following} is open for another reviewer. Tell whoever started you:\n"
@@ -179,6 +179,9 @@ def main(argv: list[str]) -> int:
         if root is None:
             raise ValueError(f"{args.repo} is not inside a git repo")
         args.run(root, args)
+    except drafts.Missed as missed:
+        print(f"agent-guard: {missed}\n  `{drafts.again('review', argv, args.name)}`", file=sys.stderr)
+        return 1
     except (sqlite3.Error, OSError, ValueError) as error:
         print(f"agent-guard: {error}", file=sys.stderr)
         return 1

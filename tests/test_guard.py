@@ -531,9 +531,10 @@ class GuardTest(RepoCase):
         self.assertEqual(action("git status &"), "deny")
 
     def test_draft_file_is_writable(self):
-        self.assertEqual(decide(Event("write", path=str(draft()), cwd=str(self.repo))).action, "pass")
-        other = decide(Event("write", path=str(self.state / "x.json"), cwd=str(self.repo)))
-        self.assertNotEqual(other.action, "pass")
+        for path in (draft(), draft("claude-0001"), draft("claude-0001", "json")):
+            self.assertEqual(decide(Event("write", path=str(path), cwd=str(self.repo))).action, "pass", path)
+        for rel in ("x.json", "limits/draft-a.json", "draft-a.py"):
+            self.assertNotEqual(decide(Event("write", path=str(self.state / rel), cwd=str(self.repo))).action, "pass", rel)
 
     def test_store_is_protected_except_notes(self):
         store = self.repo.parent / ".agents" / "state"
