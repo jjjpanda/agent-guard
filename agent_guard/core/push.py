@@ -196,7 +196,7 @@ def unreviewed(root: Path, remote: str, branch: str, commit: str, row: dict | No
         return f"{row['reviewer']} has not answered review {row['id']} yet. Wait for it. If it is gone, ask again. {again}"
     if row["result"] == "findings" and row["round"] < ROUNDS:
         return (f"{reviewed(row)} Fix them in a new commit, then run the checks and ask for a review again. "
-                "If one is wrong, ask again for this commit, and say why in the file.")
+                f"If one is wrong, ask again for this commit. {again} In that file, do say why the finding is wrong.")
     return ""
 
 
