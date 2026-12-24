@@ -34,6 +34,13 @@ READY = ("SELECT name FROM agents WHERE repo = ? AND app <> ? AND last_seen > da
         "AND (g.head = ? OR 'goal-' || g.id = ?) AND instr(t.past || ' ' || ifnull(t.worker, ''), agents.name))) "
          "ORDER BY name")
 
+PASS_ON = """You hold review {id}. Don't review it yourself: you may know too much from earlier work.
+Start a fresh helper, a new agent with a shell that sees none of this chat, and tell it only this:
+  Run `{take}` and do what it says.
+If you can't start one, give the user that line to paste in a new chat.
+
+When it is done, look at the result: `{show}`"""
+
 TAKEN = """You are {name}. Review {id}: {commits} for {remote}/{branch}, in {folder}
 
 Goal:
@@ -116,11 +123,16 @@ def ask(root: Path, args: argparse.Namespace) -> None:
 
 
 def take(root: Path, args: argparse.Namespace) -> None:
-    loaded(root, args.number)
-    if not db.take_review(args.number, args.name):
+    row = loaded(root, args.number)
+    held = row["reviewer"] == args.name and not row["result"]
+    if not held and not db.take_review(args.number, args.name):
         raise ValueError(f"review {args.number} can't be taken. It is already taken, a newer one replaced it, "
                          "or you wrote or reviewed this commit")
     hand_over(root, args.name, args.number)
+
+
+def pass_on(root: Path, name: str, number: int) -> None:
+    print(PASS_ON.format(id=number, take=command(root, "take", number, "--as", name), show=command(root, "show", number)))
 
 
 def hand_over(root: Path, name: str, number: int) -> None:
