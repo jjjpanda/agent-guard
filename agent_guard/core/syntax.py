@@ -1,3 +1,4 @@
+import os
 import re
 import sys
 
@@ -109,9 +110,12 @@ def gate_repo_exec(rest: list[str], cwd: str) -> bool:
 
 
 def interpreter(token: str, cwd: str) -> bool:
+    folder, name = os.path.split(token)
+    named = bool(allow.PYTHON_NAME.fullmatch(allow.strip_exe(name).lower()))
     if "/" not in token.replace("\\", "/"):
-        return bool(allow.PYTHON_NAME.fullmatch(allow.strip_exe(token).lower()))
-    return same(allow.program(token, cwd), allow.strip_exe(sys.executable))
+        return named
+    # The venv's Python may link to the system one, so compare folders: following the link would trust the target.
+    return same(allow.program(token, cwd), allow.strip_exe(sys.executable)) or (named and same(resolve(folder, cwd), STRATA.parent))
 
 
 def guard_kind(rest: list[str], cwd: str) -> str:
