@@ -54,6 +54,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   goal_id    INTEGER NOT NULL REFERENCES goals (id),
   title      TEXT NOT NULL,
   done_when  TEXT NOT NULL,
+  repo       TEXT,
   state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'claimed', 'done', 'back', 'split', 'merged')),
   worker     TEXT,
   past       TEXT NOT NULL DEFAULT '',
@@ -85,6 +86,12 @@ def opened(wait: float = 5):
             con.execute("PRAGMA journal_mode = WAL")
         for table in TABLES:
             con.execute(table)
+        if not any(row[1] == "repo" for row in con.execute("PRAGMA table_info(tasks)")):
+            try:
+                con.execute("ALTER TABLE tasks ADD COLUMN repo TEXT")
+            except sqlite3.OperationalError as error:
+                if "duplicate column" not in str(error).lower():
+                    raise
         yield con
 
 

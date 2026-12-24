@@ -517,6 +517,114 @@ class TeamTest(CommandCase):
         self.assertEqual((len(taken), len(set(taken))), (300, 300))
         self.assertEqual({row["state"] for row in db.rows("SELECT state FROM tasks WHERE goal_id <> ?", goal)}, {"open"})
 
+    def make_other_repo(self, name="other"):
+        other = self.repo.parent / name
+        other.mkdir()
+        self.git("-C", str(other), "init", "-q")
+        self.git("-C", str(other), "config", "user.name", "Test")
+        self.git("-C", str(other), "config", "user.email", "test@users.noreply.github.com")
+        (other / "b.py").write_text("z = 1\n", encoding="utf-8")
+        self.git("-C", str(other), "add", "-A")
+        self.git("-C", str(other), "commit", "-q", "--no-verify", "-m", "init")
+        return other
+
+    def test_two_repos_under_one_goal_from_start_to_finish(self):
+        other = self.make_other_repo()
+        goal = self.start()
+        self.ok(self.HEAD, "tasks", goal, self.file([
+            {"title": "main work", "done_when": "a works"},
+            {"title": "other work", "done_when": "b works", "repo": str(other)},
+        ]))
+        self.assertTrue((other / ".worktrees" / f"goal-{goal}").exists())
+        self.assertIn("Task 1 of goal 1: main work", self.ok(self.ONE, "take"))
+        self.assertIn("Task 2 of goal 1: other work", self.ok(self.TWO, "take", repo=other))
+        self.assertIn(f"folder 2 --as {self.TWO}", self.ok(self.TWO, "take", repo=other))
+        self.ok(self.ONE, "folder", 1)
+        self.ok(self.TWO, "folder", 2, repo=other)
+        other_task = other / ".worktrees" / "task-2"
+        self.assertTrue(other_task.exists())
+        self.work(self.ONE, 1)
+        (other_task / "t2.py").write_text("z = 2\n", encoding="utf-8")
+        self.git("-C", str(other_task), "add", "-A")
+        self.git("-C", str(other_task), "commit", "-q", "--no-verify", "-m", "work")
+        self.ok(self.ONE, "done", 1, self.file("done one"))
+        self.ok(self.TWO, "done", 2, self.file("done two"), repo=other)
+        status_here = self.ok(self.HEAD, "status")
+        status_there = self.ok(self.HEAD, "status", repo=other)
+        self.assertIn(f"(in {other.as_posix()})", status_here)
+        self.assertIn(f'git -C "{self.folder("goal-1").as_posix()}" merge --no-edit task-<number>', status_here)
+        self.assertIn(f'git -C "{(other / ".worktrees" / "goal-1").as_posix()}" merge --no-edit task-<number>', status_here)
+        self.assertIn("main work", status_there)
+        self.assertIn("other work", status_there)
+        self.merge(goal, 1)
+        self.ok(self.HEAD, "merged", 1)
+        self.git("-C", str(other / ".worktrees" / "goal-1"), "merge", "-q", "--no-edit", "task-2")
+        self.ok(self.HEAD, "merged", 2, repo=other)
+        self.assertFalse(other_task.exists())
+        self.git("merge", "-q", "goal-1")
+        out = self.ok(self.HEAD, "finish", goal)
+        self.assertIn(f"in {(other / '.worktrees' / 'goal-1').as_posix()}", out)
+        self.assertFalse(self.folder("goal-1").exists())
+        self.assertTrue((other / ".worktrees" / "goal-1").exists())
+        self.git("-C", str(other), "merge", "-q", "goal-1")
+        self.ok(self.HEAD, "finish", goal)
+        self.assertFalse((other / ".worktrees" / "goal-1").exists())
+
+    def test_a_bad_repo_in_the_list_saves_nothing(self):
+        plain = self.repo.parent / "plain"
+        plain.mkdir()
+        empty = self.repo.parent / "empty"
+        empty.mkdir()
+        self.git("-C", str(empty), "init", "-q")
+        goal = self.start()
+        for bad in (plain, empty):
+            out = self.refused(self.HEAD, "tasks", goal, self.file([
+                {"title": "good", "done_when": "works"},
+                {"title": "bad", "done_when": "fails", "repo": str(bad)},
+            ]))
+            self.assertIn(str(bad), out)
+            self.assertEqual(self.states(), {})
+        with mock.patch.object(team, "GUARD_ROOT", self.repo):
+            out = self.refused(self.HEAD, "tasks", goal, self.file([
+                {"title": "guard", "done_when": "fails", "repo": str(self.repo)},
+            ]))
+            self.assertIn("separate clone", out)
+            self.assertEqual(self.states(), {})
+        self.assertEqual(self.states(), {})
+
+    def test_failed_goal_folder_creation_saves_no_tasks(self):
+        other = self.make_other_repo("blocked")
+        blocker = other / ".worktrees" / "goal-1"
+        blocker.mkdir(parents=True)
+        (blocker / "x").write_text("x", encoding="utf-8")
+        goal = self.start()
+        self.refused(self.HEAD, "tasks", goal, self.file([
+            {"title": "main", "done_when": "works"},
+            {"title": "other", "done_when": "fails", "repo": str(other)},
+        ]))
+        self.assertEqual(self.states(), {})
+
+    def test_branch_clash_and_review_exclusion_across_repos(self):
+        other = self.make_other_repo("second")
+        self.git("-C", str(other), "branch", "task-40")
+        goal = self.start()
+        self.ok(self.HEAD, "tasks", goal, self.file([
+            {"title": "first", "done_when": "works"},
+            {"title": "second", "done_when": "works", "repo": str(other)},
+        ]))
+        self.assertEqual(sorted(self.states()), [41, 42])
+        self.ok(self.ONE, "take")
+        self.ok(self.TWO, "take", repo=other)
+        number = db.add_review(repo_key(other), "origin", f"goal-{goal}", "0" * 40, "1" * 40, "brief", self.HEAD)
+        self.assertEqual([team.claim_review(repo_key(other), name) for name in (self.HEAD, self.ONE, self.TWO)], [None] * 3)
+        self.assertEqual(team.claim_review(repo_key(other), "codex-0009"), number)
+        from agent_guard import review as rev
+        db.rows("INSERT OR REPLACE INTO agents (name, app, repo) VALUES (?, 'codex', ?), ('codex-0009', 'codex', ?)",
+                self.ONE, repo_key(other), repo_key(other))
+        ready = [row["name"] for row in db.rows(rev.READY, repo_key(other), "claude", self.HEAD, f"goal-{goal}")]
+        self.assertNotIn(self.ONE, ready)
+        self.assertIn("codex-0009", ready)
+
 
 class GuardedTeamTest(CommandCase):
     def test_team_commands_run_and_the_users_own_always_ask(self):

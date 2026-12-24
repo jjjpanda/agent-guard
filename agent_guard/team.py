@@ -21,9 +21,12 @@ STEPS = (90, 180, 300, 600)
 LONGEST = 3600
 WAKES = {"claude": 1500, "opencode": 1500}
 SETUP_LIMIT = 900
-TASK = ("SELECT t.*, g.title AS goal, g.done_when AS goal_done, g.repo, g.head, g.state AS goal_state "
+TASK = ("SELECT t.id, t.goal_id, t.title, t.done_when, t.state, t.worker, t.past, t.result, t.note, t.last_seen, t.changed_at, "
+        "g.title AS goal, g.done_when AS goal_done, g.repo AS goal_repo, coalesce(t.repo, g.repo) AS repo, g.head, g.state AS goal_state "
         "FROM tasks t JOIN goals g ON g.id = t.goal_id ")
-WORKED = ("EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE g.repo = r.repo "
+IN_GOAL = "(g.repo = ? OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND gt.repo = ?))"
+WORKED = ("EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE "
+          "(g.repo = r.repo OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND gt.repo = r.repo)) "
           "AND (g.head = r.author OR r.branch = 'goal-' || g.id) AND instr(t.past || ' ' || ifnull(t.worker, ''), {me}))")
 LATEST = ("NOT EXISTS (SELECT 1 FROM reviews n WHERE n.repo = {0}.repo AND n.remote = {0}.remote "
           "AND n.branch = {0}.branch AND n.id > {0}.id)")
@@ -52,7 +55,7 @@ Only if nothing more can be done, or the task is too big, write why or how to sp
    `{back}`"""
 
 MERGE = """To merge a task that is done, and drop its folder:
-  git -C "{folder}" merge --no-edit task-<number>
+{merges}
   {merged}
 To send it back, write why to {file}, and run:
   {free}"""
@@ -135,12 +138,28 @@ def one_task(number: int) -> dict:
 
 
 def one_goal(number: int, repo: str, head: str = "") -> dict:
-    found = db.rows("SELECT * FROM goals WHERE id = ? AND repo = ?", number, repo)
+    found = db.rows(f"SELECT g.* FROM goals g WHERE g.id = ? AND {IN_GOAL}", number, repo, repo)
     if not found:
         raise ValueError(f"there is no goal {number} in {repo}")
     if head and found[0]["head"] != head:
         raise ValueError(f"{found[0]['head']} is the head of goal {number}, not {head}")
     return found[0]
+
+
+def goal_repos(goal: int, extra=()) -> list[str]:
+    found = db.rows("SELECT repo FROM goals WHERE id = ? UNION SELECT DISTINCT repo FROM tasks WHERE goal_id = ? AND repo IS NOT NULL", goal, goal)
+    return list(dict.fromkeys([*(row["repo"] for row in found), *extra]))
+
+
+def check_repo(raw: str, root: Path) -> str:
+    target = toplevel(resolve(raw, str(root)))
+    if target is None:
+        raise ValueError(f"{raw} is not inside a git repo")
+    if same(target, GUARD_ROOT):
+        raise ValueError(f"{raw} is the folder of the running guard; use a separate clone")
+    if not (git(target, "rev-parse", "--verify", "-q", "HEAD") or "").strip():
+        raise ValueError(f"{raw} has no commit yet")
+    return repo_key(target)
 
 
 def my_task(number: int, me: str) -> dict:
@@ -171,12 +190,12 @@ def reopen(task: dict, note: str | None = None) -> None:
 
 
 def active(repo: str, head: str = "") -> bool:
-    return bool(db.rows("SELECT 1 FROM goals WHERE repo = ? AND state = 'active' AND ? IN ('', head)", repo, head))
+    return bool(db.rows(f"SELECT 1 FROM goals g WHERE {IN_GOAL} AND g.state = 'active' AND ? IN ('', g.head)", repo, repo, head))
 
 
 def worked(repo: str, me: str) -> bool:
-    return bool(db.rows("SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE g.repo = ? "
-                        "AND instr(t.past || ' ' || ifnull(t.worker, ''), ?)", repo, me))
+    return bool(db.rows(f"SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE {IN_GOAL} "
+                        "AND instr(t.past || ' ' || ifnull(t.worker, ''), ?)", repo, repo, me))
 
 
 def holding(me: str) -> dict | None:
@@ -187,7 +206,7 @@ def claim(repo: str, me: str, number: int | None = None) -> dict | None:
     try:
         db.rows("UPDATE tasks SET state = 'claimed', worker = ?, changed_at = CURRENT_TIMESTAMP, last_seen = CURRENT_TIMESTAMP "
                 "WHERE id = (SELECT t.id FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE t.state = 'open' AND g.state = 'active' "
-                "AND g.repo = ? AND ifnull(?, t.id) = t.id ORDER BY t.id LIMIT 1) RETURNING id", me, repo, number)
+                "AND coalesce(t.repo, g.repo) = ? AND ifnull(?, t.id) = t.id ORDER BY t.id LIMIT 1) RETURNING id", me, repo, number)
     except sqlite3.IntegrityError:
         pass
     return holding(me)
@@ -203,9 +222,36 @@ def claim_review(repo: str, me: str) -> int | None:
     return next((row["id"] for row in found if db.take_review(row["id"], me)), None)
 
 
-def add_tasks(repo: str, goal: int, items: list[tuple[str, str]]) -> list[int]:
-    return [db.rows("INSERT INTO tasks (id, goal_id, title, done_when) VALUES (max(?, (SELECT ifnull(max(id), 0) FROM tasks)) + 1, ?, ?, ?) "
-                    "RETURNING id", used(repo, "task"), goal, *item)[0]["id"] for item in items]
+def open_goal(target: str, goal: int) -> Path | None:
+    folder = place(target, "goal", goal)
+    main = main_checkout(folder)
+    if main and same(main, target):
+        return None
+    commit = (git(target, "rev-parse", "--verify", "-q", "HEAD") or "").strip()
+    if not commit:
+        raise ValueError(f"{target} has no commit yet")
+    return folder if make(target, folder, commit) else None
+
+
+def add_tasks(repo: str, goal: int, items: list[tuple]) -> list[int]:
+    normalized = [(title, done_when, extra[0] if extra and extra[0] != repo else None) for title, done_when, *extra in items]
+    new_repos = list(dict.fromkeys(target for _, _, target in normalized if target))
+    repos = goal_repos(goal, new_repos)
+    created = []
+    try:
+        for target in new_repos:
+            if folder := open_goal(target, goal):
+                created.append((target, folder))
+        start = max(used(target, "task") for target in repos)
+        with db.opened() as con:
+            return [con.execute("INSERT INTO tasks (id, goal_id, title, done_when, repo) "
+                                "VALUES (max(?, (SELECT ifnull(max(id), 0) FROM tasks)) + 1, ?, ?, ?, ?) RETURNING id",
+                                (start, goal, title, done_when, target)).fetchone()[0]
+                    for title, done_when, target in normalized]
+    except (sqlite3.Error, ValueError, OSError):
+        for target, folder in created:
+            drop(target, folder, target)
+        raise
 
 
 def used(root, kind: str) -> int:
@@ -213,19 +259,29 @@ def used(root, kind: str) -> int:
     return max((int(m[1]) for name in names if (m := re.fullmatch(rf"{kind}-(\d{{1,9}})", name))), default=0)
 
 
-def task_list(root: Path, path: str) -> list[tuple[str, str]]:
+def valid_item(item) -> bool:
+    if not isinstance(item, dict):
+        return False
+    if not all(isinstance(item.get(key), str) and item[key].strip() for key in ("title", "done_when")):
+        return False
+    repo = item.get("repo")
+    return repo is None or (isinstance(repo, str) and bool(repo.strip()))
+
+
+def task_list(root: Path, path: str, goal_repo: str = "") -> list[tuple[str, str, str | None]]:
     found = json.loads(drafts.contents(path))
-    keys = ("title", "done_when")
-    if not isinstance(found, list) or not found or not all(
-            isinstance(item, dict) and all(isinstance(item.get(key), str) and item[key].strip() for key in keys) for item in found):
+    if not isinstance(found, list) or not found or not all(valid_item(item) for item in found):
         raise ValueError(f'{path} must hold a JSON list such as [{{"title": "...", "done_when": "..."}}]')
-    items = [tuple(item[key].strip() for key in keys) for item in found]
-    drafts.check(root, path, {f"Task {k} in the list:": "\n\n".join(item) for k, item in enumerate(items, 1)})
+    items = []
+    for item in found:
+        target = check_repo(item["repo"].strip(), root) if item.get("repo") else None
+        items.append((item["title"].strip(), item["done_when"].strip(), None if target in (None, goal_repo) else target))
+    drafts.check(root, path, {f"Task {k} in the list:": f"{title}\n\n{done_when}" for k, (title, done_when, _) in enumerate(items, 1)})
     return items
 
 
 def head_tasks(repo: str, me: str, *states: str) -> list[dict]:
-    return [task for task in db.rows(TASK + "WHERE g.repo = ? AND g.head = ? AND g.state = 'active' ORDER BY t.id", repo, me)
+    return [task for task in db.rows(TASK + f"WHERE {IN_GOAL} AND g.head = ? AND g.state = 'active' ORDER BY t.id", repo, repo, me)
             if task["state"] in states]
 
 
@@ -382,9 +438,10 @@ def goal(root: Path, args: argparse.Namespace) -> None:
 
 def tasks(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
-    if one_goal(args.goal, repo, args.name)["state"] == "done":
+    found = one_goal(args.goal, repo, args.name)
+    if found["state"] == "done":
         raise ValueError(f"goal {args.goal} is done")
-    added = add_tasks(repo, args.goal, task_list(root, args.file))
+    added = add_tasks(found["repo"], args.goal, task_list(root, args.file, found["repo"]))
     drafts.drop(args.file)
     print(f"Added task {', '.join(map(str, added))}. Agents in any app can take them:\n  `{command(repo, 'take', '--as', '<app>')}`\n"
           f"You can take one too. To wait for results instead:\n{wait_command(repo, args.name, 'status', 0)}")
@@ -392,9 +449,10 @@ def tasks(root: Path, args: argparse.Namespace) -> None:
 
 def split(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
-    task, items = head_task(args.task, repo, args.name, "back"), task_list(root, args.file)
+    task = head_task(args.task, repo, args.name, "back")
+    items = task_list(root, args.file, task["goal_repo"])
+    added = add_tasks(task["goal_repo"], task["goal_id"], items)
     change(task, state="split")
-    added = add_tasks(repo, task["goal_id"], items)
     drafts.drop(args.file)
     print(f"Task {args.task} became task {', '.join(map(str, added))}. "
           f"Its own work, if any, stays on branch task-{args.task}.")
@@ -404,12 +462,13 @@ def split(root: Path, args: argparse.Namespace) -> None:
 def merged(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
     task = head_task(args.task, repo, args.name, "done", "merged")
-    folder, branch = place(repo, "goal", task["goal_id"]), f"task-{args.task}"
+    task_repo = task["repo"]
+    folder, branch = place(task_repo, "goal", task["goal_id"]), f"task-{args.task}"
     if task["state"] == "done":
-        if git(repo, "merge-base", "--is-ancestor", f"refs/heads/{branch}", f"refs/heads/{folder.name}") is None:
+        if git(task_repo, "merge-base", "--is-ancestor", f"refs/heads/{branch}", f"refs/heads/{folder.name}") is None:
             raise ValueError(f"{branch} is not merged into {folder.name}. First run `git -C \"{folder.as_posix()}\" merge --no-edit {branch}`")
         change(task, state="merged")
-    print("\n".join([f"Task {args.task} is merged.", *drop(repo, place(repo, "task", args.task), folder)]))
+    print("\n".join([f"Task {args.task} is merged.", *drop(task_repo, place(task_repo, "task", args.task), folder)]))
     tell_head(repo, args.name)
 
 
@@ -423,12 +482,15 @@ def free(root: Path, args: argparse.Namespace) -> None:
 
 def clear(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
-    if not db.rows("SELECT 1 FROM goals WHERE repo = ? AND head = ? AND state <> 'done'", repo, args.name):
+    if not db.rows(f"SELECT 1 FROM goals g WHERE {IN_GOAL} AND g.head = ? AND g.state <> 'done'", repo, repo, args.name):
         raise ValueError(f"{args.name} is not the head of a goal here")
     if task := holding(args.agent):
         reopen(head_task(task["id"], repo, args.name, "claimed"))
         print(f"Task {task['id']} is open again.")
-    if not db.rows("DELETE FROM agents WHERE name = ? AND repo = ? RETURNING name", args.agent, repo) and not task:
+    agent_repo = task["repo"] if task else repo
+    if not db.rows(f"DELETE FROM agents WHERE name = ? AND (repo = ? OR repo IN (SELECT DISTINCT coalesce(t.repo, g.repo) "
+                   f"FROM goals g LEFT JOIN tasks t ON t.goal_id = g.id WHERE {IN_GOAL} AND g.head = ? AND g.state <> 'done')) RETURNING name",
+                   args.agent, agent_repo, repo, repo, args.name) and not task:
         raise ValueError(f"there is no agent {args.agent} in {repo}")
     print(f"{args.agent} is cleared.")
     tell_head(repo, args.name)
@@ -463,7 +525,8 @@ def kept_elsewhere(repo: str, name: str) -> bool:
 def finish(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
     one_goal(args.goal, repo, args.name)
-    found = db.rows("SELECT id, state FROM tasks WHERE goal_id = ? ORDER BY id", args.goal)
+    found = db.rows("SELECT t.id, t.state, coalesce(t.repo, g.repo) AS repo FROM tasks t JOIN goals g ON g.id = t.goal_id "
+                    "WHERE t.goal_id = ? ORDER BY t.id", args.goal)
     if busy := [f"task {task['id']} is {task['state']}" for task in found if task["state"] in ("claimed", "done")]:
         raise ValueError(f"goal {args.goal} still has work: {', '.join(busy)}. Merge it, or open the task again with `team free`")
     db.rows("UPDATE goals SET state = 'done' WHERE id = ?", args.goal)
@@ -471,15 +534,19 @@ def finish(root: Path, args: argparse.Namespace) -> None:
     for task in found:
         if task["state"] in ("open", "back"):
             print(f"Task {task['id']} was never finished.")
-        for line in drop(repo, place(repo, "task", task["id"]), place(repo, "goal", args.goal)):
+        for line in drop(task["repo"], place(task["repo"], "task", task["id"]), place(task["repo"], "goal", args.goal)):
             print(line)
-    folder = place(repo, "goal", args.goal)
-    if has_branch(repo, folder.name) and not kept_elsewhere(repo, folder.name):
-        print(f"Its work is on branch {folder.name}, in {folder.as_posix()}. Push or merge that branch from there. "
-              f"Then drop the folder:\n  `{command(repo, 'finish', args.goal, '--as', args.name)}`")
-    else:
-        for line in drop(repo, folder, repo):
-            print(line)
+    kept = False
+    for target in goal_repos(args.goal):
+        folder = place(target, "goal", args.goal)
+        if has_branch(target, folder.name) and not kept_elsewhere(target, folder.name):
+            kept = True
+            print(f"Its work is on branch {folder.name}, in {folder.as_posix()}. Push or merge that branch from there.")
+        else:
+            for line in drop(target, folder, target):
+                print(line)
+    if kept:
+        print(f"Then drop the folder:\n  `{command(repo, 'finish', args.goal, '--as', args.name)}`")
 
 
 def ago(seconds: int) -> str:
@@ -488,7 +555,8 @@ def ago(seconds: int) -> str:
 
 def show_task(task: dict) -> None:
     who = f" by {task['worker']}" if task["worker"] else ""
-    print(f"  Task {task['id']}, {task['state']}{who}: {task['title']}")
+    where = f" (in {task['repo']})" if task["repo"] != task["goal_repo"] else ""
+    print(f"  Task {task['id']}, {task['state']}{who}{where}: {task['title']}")
     if task["state"] == "claimed":
         print(f"    Quiet for {ago(task['quiet'])}. Folder: {place(task['repo'], 'task', task['id']).as_posix()}")
     if task["state"] in ("open", "claimed", "back") and task["note"]:
@@ -498,27 +566,31 @@ def show_task(task: dict) -> None:
 
 
 def show(repo: str, me: str) -> None:
-    goals = db.rows("SELECT * FROM goals WHERE repo = ? AND state <> 'done' ORDER BY id", repo)
+    goals = db.rows(f"SELECT g.* FROM goals g WHERE {IN_GOAL} AND g.state <> 'done' ORDER BY g.id", repo, repo)
     for found in goals:
-        folder = place(repo, "goal", found["id"])
+        folder = place(found["repo"], "goal", found["id"])
         print(f"Goal {found['id']}, {found['state']}, head {found['head']}: {found['title']}\n  Folder: {folder.as_posix()}")
         times = "ifnull(t.last_seen, t.changed_at), t.changed_at, ifnull((SELECT last_seen FROM agents WHERE name = t.worker), t.changed_at)"
-        for task in db.rows(TASK.replace("SELECT t.*", f"SELECT t.*, {QUIET.format(times)} AS quiet") + "WHERE g.id = ? ORDER BY t.id", found["id"]):
+        for task in db.rows(TASK.replace("SELECT t.id", f"SELECT t.id, {QUIET.format(times)} AS quiet") + "WHERE g.id = ? ORDER BY t.id", found["id"]):
             show_task(task)
         if found["head"] == me:
-            print(MERGE.format(folder=folder.as_posix(), merged=command(repo, "merged", "<number>", "--as", me),
+            merges = "\n".join(f'  git -C "{place(target, "goal", found["id"]).as_posix()}" merge --no-edit task-<number>'
+                               for target in goal_repos(found["id"]))
+            print(MERGE.format(merges=merges, merged=command(repo, "merged", "<number>", "--as", me),
                                free=command(repo, "free", "<number>", quoted(draft(me)), "--as", me), file=quoted(draft(me))))
     if not goals:
         print("No goal is open here.")
+    repos = list(dict.fromkeys([repo, *(target for found in goals for target in goal_repos(found["id"]))]))
+    marks = ", ".join("?" * len(repos))
     held = "(SELECT id FROM tasks WHERE state = 'claimed' AND worker = agents.name)"
-    for agent in db.rows(f"SELECT name, {held} AS task, {QUIET.format('last_seen, last_seen')} AS quiet FROM agents WHERE repo = ? "
-                         f"AND (last_seen > datetime('now', '-1 day') OR {held}) ORDER BY name", repo):
+    for agent in db.rows(f"SELECT name, {held} AS task, {QUIET.format('last_seen, last_seen')} AS quiet FROM agents WHERE repo IN ({marks}) "
+                         f"AND (last_seen > datetime('now', '-1 day') OR {held}) ORDER BY name", *repos):
         print(f"{agent['name']}: {'working on task ' + str(agent['task']) if agent['task'] else 'ready'}, last command {ago(agent['quiet'])} ago")
 
 
 def news(repo: str, me: str) -> dict:
     return {task["id"]: (task["state"] == "back", task["note"]) for task in
-            db.rows(TASK + "WHERE g.repo = ? AND g.head = ? AND g.state = 'active'", repo, me)}
+            db.rows(TASK + f"WHERE {IN_GOAL} AND g.head = ? AND g.state = 'active'", repo, repo, me)}
 
 
 def told(before: dict, now: dict) -> bool:
