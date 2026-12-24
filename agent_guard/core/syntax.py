@@ -7,7 +7,7 @@ from ..gate.install import installed
 from . import allow, verification
 from .config import ENTRY, STRATA, load, resolve, same
 from .event import Decision
-from .shell import HEREDOC, masked
+from .shell import HEREDOC, masked, without_text
 
 NULL_OUT = re.compile(r"\d?>>?\s*(?:/dev/null|nul|\$null)\b|\d?>&\d|&>\s*/dev/null", re.I)
 PATTERNS = {
@@ -48,7 +48,7 @@ REASONS = {
 }
 UNTRUSTED = ("Verification can run code from an untrusted repository. Review it before approving this run "
              "or adding the exact repository root to trusted_repos in ~/.agents/guard.toml.")
-USER_ONLY = "Only the user decides to restart a goal, or to give it a new head."
+USER_ONLY = "Only the user restarts a goal, gives it a new head, or runs a command as the user."
 
 
 def word_kinds(command: str) -> set[str]:
@@ -119,7 +119,8 @@ def interpreter(token: str, cwd: str) -> bool:
 
 def guard_kind(rest: list[str], cwd: str) -> str:
     if rest[0] == "team" and rest[1:]:
-        return "user_only" if rest[1] in USER_TEAM else "gate"
+        as_user = "--as=user" in rest or ("--as", "user") in zip(rest, rest[1:])
+        return "user_only" if as_user or rest[1] in USER_TEAM else "gate"
     if rest[0] != "gate":
         return "gate" if rest == ["freezes"] or rest[0] in ("review", "feedback", "message") or (rest[0] == "report" and len(rest) == 3) else ""
     kind = gate_kind(rest[1:])
@@ -168,6 +169,8 @@ def decide(command: str, cwd: str, table: dict | None, allow_enabled: bool = Tru
     parts, owned = [], []
     for words, here in allow.located(command, cwd):
         kind = own(words, here)
+        if kind == "user_only" and (words, here) not in allow.located(without_text(command), cwd):
+            kind = ""
         listed, checks = policy(words, here, kind, table, allow_enabled)
         parts.append(listed)
         owned.append(kind in ("gate", "strata"))

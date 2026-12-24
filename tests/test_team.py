@@ -332,6 +332,57 @@ class TeamTest(CommandCase):
         self.assertIn("Task 1 of", self.ok(self.TWO, "take"))
         self.assertIn("isn't yours any more", self.refused(self.ONE, "done", 1, self.file("x")))
 
+    def names(self):
+        return {row["name"] for row in db.rows("SELECT name FROM agents")}
+
+    def test_old_names_without_work_go_when_an_agent_signs_in(self):
+        goal = self.start("one")
+        self.ok(self.ONE, "take")
+        reviewer, author, gone, replaced = "codex-000a", "codex-000b", "codex-000c", "codex-000d"
+        repo = repo_key(self.repo)
+        for name in (self.TWO, reviewer, author, gone, replaced):
+            self.ok(name, "status")
+        db.add_review(repo, "origin", "side", "b", "c0", "x", replaced)
+        db.take_review(db.add_review(repo, "origin", "side", "b", "c1", "x", author), reviewer)
+        db.add_review(repo, "origin", "old", "b", "c2", "x", gone)
+        db.rows("UPDATE reviews SET reviewer = ?, result = 'pass' WHERE author = ?", self.TWO, gone)
+        everyone = {self.HEAD, self.ONE, self.TWO, reviewer, author, gone, replaced}
+        db.rows("UPDATE agents SET last_seen = datetime('now', '-23 hours')")
+        self.ok(self.TWO, "status")
+        self.assertEqual(self.names(), everyone)
+        db.rows("UPDATE agents SET last_seen = datetime('now', '-25 hours')")
+        self.ok(self.TWO, "status")
+        self.assertEqual(self.names(), everyone - {gone, replaced})
+        db.rows("UPDATE goals SET state = 'done' WHERE id = ?", goal)
+        db.rows("UPDATE tasks SET state = 'done'")
+        self.ok(gone, "status")
+        self.assertEqual(self.names(), {self.TWO, reviewer, author, gone})
+
+    def test_the_user_runs_the_heads_commands_on_any_goal(self):
+        goal = self.start("one")
+        out = self.ok("user", "tasks", goal, self.file([{"title": "two", "done_when": "works"}]))
+        self.assertIn("Added task 2", out)
+        self.assertNotIn("--as user", out)
+        self.ok(self.ONE, "take")
+        self.assertEqual(self.ok("user", "free", 1), "Task 1 is open again. The next worker gets its folder as it is.\n")
+        self.ok(self.ONE, "take")
+        self.assertIn("still has work", self.refused("user", "finish", goal))
+        self.assertEqual(self.ok("user", "clear", self.ONE), f"Task 1 is open again.\n{self.ONE} is cleared.\n")
+        self.assertIn("no agent", self.refused("user", "clear", self.ONE))
+        self.ok("user", "stop", goal)
+        self.git("-C", str(self.folder("goal-1")), "commit", "-q", "--allow-empty", "--no-verify", "-m", "work")
+        self.assertIn(team.command(self.repo, "finish", goal, "--as", "user"), self.ok("user", "finish", goal))
+        self.ok(self.TWO, "status")
+        self.assertIn("is cleared", self.ok("user", "clear", self.TWO))
+        self.assertEqual(self.names(), {self.HEAD})
+
+    def test_the_user_name_is_refused_elsewhere(self):
+        values = {"goal": "1", "task": "1", "agent": self.ONE, "file": "x"}
+        for name in team.COMMANDS.keys() - team.AS_USER:
+            inputs = [values[key] for key in team.COMMANDS[name][1:] if key in values]
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                team.parse([name, *inputs, "--as", "user"])
+
     def test_a_dead_head_is_replaced(self):
         goal = self.start("one")
         self.ok("", "head", goal, self.TWO)
@@ -651,6 +702,14 @@ class TeamTest(CommandCase):
         self.ok(self.HEAD, "clear", self.ONE, repo=other)
         self.assertEqual(db.rows("SELECT 1 FROM agents WHERE name = ?", self.ONE), [])
 
+    def test_the_user_clears_an_agent_from_a_repo_with_no_goal(self):
+        other = self.make_other_repo()
+        self.start("one")
+        self.ok(self.ONE, "take")
+        self.ok(self.ONE, "status", repo=other)
+        self.assertIn("Task 1 is open again", self.ok("user", "clear", self.ONE, repo=other))
+        self.assertEqual((self.states(), self.names()), ({1: ("open", None)}, {self.HEAD}))
+
     def test_a_bad_repo_in_the_list_saves_nothing(self):
         plain = self.repo.parent / "plain"
         plain.mkdir()
@@ -748,7 +807,8 @@ class GuardedTeamTest(CommandCase):
         note = f'"{draft("codex-0001").as_posix()}"'
         cases = {guard("team", "take", "--as", "codex"): "allow", guard("team", "done", 1, note, "--as", "codex-0001", "--repo", '"C:/a b"'): "allow",
                  guard("team", "take", "--as", "codex", "--wait", 90): "allow", guard("team", "goal", "--as", "codex"): "allow", guard("team"): "pass",
-                 guard("team", "start", 1): "ask", guard("team", "head", 1, "codex-0001"): "ask"}
+                 guard("team", "start", 1): "ask", guard("team", "head", 1, "codex-0001"): "ask",
+                 guard("team", "clear", "codex-0001", "--as", "user"): "ask", guard("team", "stop", 1, "--as=user"): "ask"}
         for extra in ("", '[syntax]\ngate = "yes"\n', 'disable = ["syntax", "ask"]\n'):
             self.write("../.agents/guard.toml", 'allow = ["python *"]\n' + extra)
             for command, action in cases.items():
@@ -757,6 +817,26 @@ class GuardedTeamTest(CommandCase):
                 self.assertEqual(self.verdicts(command), self.every(action), (extra, command))
         self.write("../.agents/guard.toml", '[syntax]\ngate = "no"\n')
         self.assertEqual(self.verdicts(guard("team", "start", 1)), self.every("deny"))
+
+    def test_calls_to_the_users_board_ask(self):
+        as_user = guard_command("team", "free", 1, "--as", "user")
+        calls = ("curl -s http://localhost:47821/api", "curl 127.0.0.1:47821", "git status && curl http://LOCALHOST:47821/",
+                 '$r = Invoke-RestMethod -Uri "http://localhost:47821/x"', "Test-NetConnection localhost -Port 47821",
+                 "python -c \"import http.client\nhttp.client.HTTPConnection('localhost', 47821)\"",
+                 "python - <<'EOF'\nurlopen('http://localhost:47821')\nEOF", 'echo "$(curl localhost:47821)"',
+                 "curl localhost:47821 | grep x", f'echo "$({as_user})"', f"cd sub && {as_user}")
+        safe = ("curl http://localhost:47822/api", "curl localhost:478210", "curl example.com:47821",
+                "git commit -m 'Call localhost:47821'", 'git commit -m "Board\n\nIt\'s on localhost:47821; see $HOME"',
+                "git commit -m \"$(cat <<'EOF'\nBoard; don't\nlocalhost:47821\nEOF\n)\" && python -m tests",
+                "git commit -m @'\nBoard; don't\nlocalhost:47821\n'@", "rg localhost:47821 | head", "find . | xargs grep -n 127.0.0.1:47821",
+                "# localhost:47821\nls", f'git commit -m "Free it\n{as_user}"', f"git commit -F - <<'EOF'\n{as_user}\nEOF",
+                f"git log --grep='{as_user}'", f"rg '{as_user}'")
+        for extra in ("", 'disable = ["syntax", "ask"]\n'):
+            self.write("../.agents/guard.toml", 'allow = ["curl *"]\n' + extra)
+            for command in calls:
+                self.assertEqual(self.verdicts(command), self.every("ask"), command)
+            for command in safe:
+                self.assertFalse({"ask", "deny"} & set(self.verdicts(command).values()), command)
 
     def test_guard_calls_show_where_a_worker_is(self):
         self.start("one", "two")

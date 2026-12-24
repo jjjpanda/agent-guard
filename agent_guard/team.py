@@ -19,6 +19,7 @@ from .review import APPS, NAME
 POLL = 3
 STEPS = (90, 180, 300, 600)
 LONGEST = 3600
+USER = "user"
 WAKES = {"claude": 1500, "opencode": 1500}
 SETUP_LIMIT = 900
 TASK = ("SELECT t.*, g.title AS goal, g.done_when AS goal_done, g.repo AS goal_repo, coalesce(t.task_repo, g.repo) AS repo, "
@@ -30,6 +31,11 @@ WORKED = ("EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE 
           "AND (g.head = r.author OR r.branch = 'goal-' || g.id) AND instr(t.past || ' ' || ifnull(t.worker, ''), {me}))")
 LATEST = ("NOT EXISTS (SELECT 1 FROM reviews n WHERE n.repo = {0}.repo AND n.remote = {0}.remote "
           "AND n.branch = {0}.branch AND n.id > {0}.id)")
+OLD = ("DELETE FROM agents WHERE name <> ? AND last_seen < datetime('now', '-1 day') "
+       "AND NOT EXISTS (SELECT 1 FROM goals WHERE head = agents.name AND state <> 'done') "
+       "AND NOT EXISTS (SELECT 1 FROM tasks WHERE worker = agents.name AND state = 'claimed') "
+       "AND NOT EXISTS (SELECT 1 FROM reviews WHERE agents.name IN (author, reviewer) AND result IS NULL "
+       f"AND {db.NEWEST} AND {LATEST.format('reviews')})")
 QUIET = "CAST(strftime('%s', 'now') - strftime('%s', max({})) AS INTEGER)"
 
 PASS_ON = """You are {name}. Task {id} of goal {goal_id}: {title}
@@ -130,6 +136,9 @@ def seen(name: str, repo: str) -> None:
 
 
 def sign_in(name: str, repo: str) -> str:
+    if name == USER:
+        return name
+    db.rows(OLD, name)
     if name not in APPS:
         seen(name, repo)
         return name
@@ -151,7 +160,7 @@ def one_goal(number: int, repo: str, head: str = "") -> dict:
     found = db.rows(f"SELECT g.* FROM goals g WHERE g.id = ? AND {IN_GOAL}", number, repo, repo)
     if not found:
         raise ValueError(f"there is no goal {number} in {repo}")
-    if head and found[0]["head"] != head:
+    if head not in ("", USER, found[0]["head"]):
         raise ValueError(f"{found[0]['head']} is the head of goal {number}, not {head}")
     return found[0]
 
@@ -293,6 +302,8 @@ def head_tasks(repo: str, me: str, *states: str) -> list[dict]:
 
 
 def tell_head(repo: str, me: str) -> None:
+    if me == USER:
+        return
     for task in head_tasks(repo, me, "done", "back"):
         print(f"Waiting for you: task {task['id']} was handed {'in' if task['state'] == 'done' else 'back'}.")
     print(f"Next, look at everything: `{command(repo, 'status', '--as', me)}`")
@@ -478,8 +489,9 @@ def tasks(root: Path, args: argparse.Namespace) -> None:
     added = add_tasks(args.goal, items)
     drafts.drop(args.file)
     takes = "\n".join(f"  `{command(target, 'take', '--as', '<app>')}`" for target in dict.fromkeys(item[2] or found["repo"] for item in items))
-    print(f"Added task {', '.join(map(str, added))}. Agents in any app can take them:\n{takes}\n"
-          f"You can take one too. To wait for results instead:\n{wait_command(repo, args.name, 'status', 0)}")
+    print(f"Added task {', '.join(map(str, added))}. Agents in any app can take them:\n{takes}")
+    if args.name != USER:
+        print(f"You can take one too. To wait for results instead:\n{wait_command(repo, args.name, 'status', 0)}")
 
 
 def split(root: Path, args: argparse.Namespace) -> None:
@@ -517,11 +529,11 @@ def free(root: Path, args: argparse.Namespace) -> None:
 
 def clear(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
-    goals = db.rows(f"SELECT g.id FROM goals g WHERE {IN_GOAL} AND g.head = ? AND g.state <> 'done'", repo, repo, args.name)
-    if not goals:
+    goals = db.rows(f"SELECT g.id FROM goals g WHERE {IN_GOAL} AND ? IN ('{USER}', g.head) AND g.state <> 'done'", repo, repo, args.name)
+    if not goals and args.name != USER:
         raise ValueError(f"{args.name} is not the head of a goal here")
     if task := holding(args.agent):
-        reopen(head_task(task["id"], repo, args.name, "claimed"))
+        reopen(head_task(task["id"], task["repo"] if args.name == USER else repo, args.name, "claimed"))
         print(f"Task {task['id']} is open again.")
     repos, marks = nearby(repo, goals)
     if not db.rows(f"DELETE FROM agents WHERE name = ? AND repo IN ({marks}) RETURNING name", args.agent, *repos) and not task:
@@ -653,6 +665,10 @@ def agent_name(name: str) -> str:
     return name
 
 
+def agent_or_user(name: str) -> str:
+    return name if name == USER else agent_name(name)
+
+
 def full_name(name: str) -> str:
     if not NAME.fullmatch(name):
         raise argparse.ArgumentTypeError("use a full name, such as codex-7f3a. `team status` lists them")
@@ -670,6 +686,7 @@ COMMANDS = {
     "done": (done, "task", "file"), "note": (note, "task", "file"), "back": (back, "task", "file"),
     "start": (start, "goal"), "head": (head, "goal", "agent"),
 }
+AS_USER = {"clear", "free", "stop", "finish", "tasks"}
 TYPES = {"goal": int, "task": int, "agent": full_name, "file": str}
 
 
@@ -680,7 +697,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
         sub = commands.add_parser(name)
         sub.set_defaults(run=run)
         sub.add_argument("--repo", default=".", help="repo path (default: cwd)")
-        sub.add_argument("--as", dest="name", type=agent_name, required=name not in ("start", "head"),
+        sub.add_argument("--as", dest="name", type=agent_or_user if name in AS_USER else agent_name, required=name not in ("start", "head"),
                          help="your app, or the name you were given")
         for key in inputs:
             if key == "wait":

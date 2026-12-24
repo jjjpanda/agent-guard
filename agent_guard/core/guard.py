@@ -10,6 +10,8 @@ from .rules import private, protected
 
 BACK = re.compile(r"\b(?:cd|chdir|sl|set-location)\s+(?:-(?=[\s;|&)]|$)|[\"']?[$`])", re.I)
 FIRST_CD = re.compile(r"(?:(?:[^()|]|\|(?!\|))*?(?:;|&&|\n))??\s*(?:cd|set-location)\s", re.I)
+BOARD = re.compile(r"(?:localhost|127\.0\.0\.1)\W+(?:port\W+)?47821\b", re.I)
+BOARD_ASK = "agent-guard: this command names the user's board, which acts as the user; confirm before running."
 TIMEOUT = 10
 TIMED_OUT = "I couldn't check this in time. Try it once more. If it happens again, split it up, or write files with the edit tool."
 
@@ -66,6 +68,8 @@ def permit(decision: Decision, event: Event) -> Decision:
         return decision
     if reason := allow.rule_reason(shell.without_heredocs(event.command), event.cwd):
         return Decision("ask", reason, decision.warnings)
+    if BOARD.search(shell.without_text(event.command)):
+        return Decision("ask", BOARD_ASK, decision.warnings)
     if found.action == "allow" and (path := firewall_below(event.command, event.cwd)):
         return Decision("ask", f"agent-guard: {path} contains firewalled path(s); confirm before running.", decision.warnings)
     action = "pass" if found.action == "allow" and shell.wildcard(event.command) else found.action

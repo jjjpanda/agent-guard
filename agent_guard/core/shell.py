@@ -58,6 +58,9 @@ DQUOTE_BAD = set("$`\r\n")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC = re.compile(r"<<-?\s*[\\'\"]?[A-Za-z_]")
 HEREDOC_BODY = re.compile(r"(?<!<)<<-?[ \t]*['\"\\]?([A-Za-z_][\w.-]*)['\"]?([^\n]*)\n(?:.*?\n)??[ \t]*\1[ \t]*\r?(?=\n|$)", re.DOTALL)
+PART = re.compile(r"""(?:<<-?[ \t]*(['"]?)(\w+)\1.*?\n[ \t]*\2\b|@(['"])\r?\n.*?\n\3@|"(?:\\.|[^"\\])*"|'[^']*'|[^;&|\n"'])+""", re.S)
+TEXT = re.compile(r"""\s*(?:\#|(?:[^"'\n<]*\s)?(?:git|grep|egrep|fgrep|rg|findstr|select-string|sls|sed|echo|printf|cat)(?:\.exe)?\s)"""
+                  r"(?!.*\$\((?!cat\s))", re.I | re.S)
 DRIVE_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 REMOTE = re.compile(r"^(?!file:)[a-z][a-z0-9+.-]+://", re.I)
 UPLOAD = re.compile(r"(?:-[A-Za-z]|[\w.-]+=)?@+(?=.)")
@@ -380,6 +383,10 @@ class Configs(dict):
 
 def without_heredocs(command: str) -> str:
     return HEREDOC_BODY.sub(r"\2", command)
+
+
+def without_text(command: str) -> str:
+    return "\n".join(part[0] for part in PART.finditer(command) if not TEXT.match(part[0]))
 
 
 def without_redirects(segment: str) -> str:
