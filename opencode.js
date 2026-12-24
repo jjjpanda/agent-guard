@@ -104,7 +104,8 @@ async function pre(state, event) {
   if (!isGuarded(event.tool)) return;
   const cwd = await sessionCwd(state, event.sessionID);
   const session = await rootSession(state, event.sessionID);
-  const payload = { event: "pre", tool: event.tool, args: event.input ?? {}, session, cwd, codemode: !!event.codemode };
+  const agent_id = event.sessionID === session ? "" : event.sessionID;
+  const payload = { event: "pre", tool: event.tool, args: event.input ?? {}, session, agent_id, cwd, codemode: !!event.codemode };
   const result = await runGuard(payload).catch(failedPre);
   const { decision, reason } = verdict(result);
   const asks = decision === "ask" || decision === "force_ask";

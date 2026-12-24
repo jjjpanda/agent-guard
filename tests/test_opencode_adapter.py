@@ -215,14 +215,15 @@ console.log(await before({ codemode: true, tool: "shell", input: { command: "git
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_logs_helper_calls_under_the_main_session(self):
         copy = self.write("fake/opencode.js", PLUGIN.read_text(encoding="utf-8"))
-        self.write("fake/guard.py", "import json, sys\nopen('seen.txt', 'a').write(json.load(sys.stdin)['session'])\n"
+        self.write("fake/guard.py", "import json, sys\nopen('seen.txt', 'a').write('{session} {agent_id},'.format(**json.load(sys.stdin)))\n"
                                     "print('{\"decision\": \"pass\"}')\n")
         with mock.patch(f"{__name__}.PLUGIN", copy):
             self._run_plugin_node(SETUP.replace("const session = {", """const session = {
   get: async ({ sessionID }) => (sessionID === "s1" ? { parentID: "main" } : {}),""") + """
 await before({ tool: "shell", input: { command: "ls" } })
+await before({ sessionID: "main", tool: "shell", input: { command: "ls" } })
 """)
-        self.assertEqual((copy.parent / "seen.txt").read_text(), "main")
+        self.assertEqual((copy.parent / "seen.txt").read_text(), "main s1,main ,")
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_plugin_lets_a_hung_guard_through(self):

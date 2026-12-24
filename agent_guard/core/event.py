@@ -16,6 +16,11 @@ class Event:
     session_id: str = ""
     reply: str = ""
     app: str = ""
+    agent_id: str = ""
+
+    @property
+    def caller(self) -> str:
+        return self.agent_id or self.session_id
 
 
 @dataclass
