@@ -1,10 +1,14 @@
 import os
 from unittest import mock
 
+from agent_guard.core import repos
+from agent_guard.core.config import resolve
 from agent_guard.core.event import Event
 from agent_guard.core.guard import screen
 
 from .helpers import RepoCase
+
+TEMP_FOLDERS = repos.temp_folders
 
 
 class RepoFoldersTest(RepoCase):
@@ -13,6 +17,7 @@ class RepoFoldersTest(RepoCase):
         self.top = self.repo.parent
         self.write("../.agents/guard.toml", 'repo_folders = ["~/code"]\n')
         self.enterContext(mock.patch.dict(os.environ, {"TMPDIR": str(self.top / "temp")}))
+        self.enterContext(mock.patch.object(repos, "temp_folders", lambda cwd: [str(self.top / "temp")]))
 
     def denied(self, command, cwd=None):
         decision = screen(Event("bash", command=command, cwd=str(cwd or self.repo)))
@@ -28,12 +33,15 @@ class RepoFoldersTest(RepoCase):
     def test_allows_the_named_folders_and_temp(self):
         temp = (self.top / "temp" / "x").as_posix()
         for command in ("git clone https://example.com/a.git ~/code/a", f"git clone https://example.com/a.git {temp}",
-                        "git clone https://example.com/a.git /tmp/a", f"git init {temp}", "cd ~/code && git init new",
+                        f"git init {temp}", "cd ~/code && git init new",
                         "git worktree add -b topic ~/code/topic origin/master", "cd ~/code && gh repo clone o/a -- --depth 1",
                         'git init "$(mktemp -d)"', 'cd "$DIR" && git init', 'cd "$(mktemp -d)" && git clone https://example.com/a.git',
                         "D=~/code/a; git init $D"):
             self.assertFalse(self.denied(command), command)
         self.assertFalse(self.denied("git clone https://example.com/a.git", self.top / "code"))
+
+    def test_temp_folders(self):
+        self.assertEqual(TEMP_FOLDERS(str(self.repo)), [str(self.top / "temp"), resolve("/tmp", str(self.repo))])
 
     def test_leaves_other_commands_alone(self):
         for command in ("git worktree list", "git worktree remove ../topic", "git status", "gh repo view o/a", "git init -h",

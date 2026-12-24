@@ -27,6 +27,10 @@ def new_repo(words: list[str], cwd: str) -> str:
     return resolve((positional(args)[sub != "init":] or ["."])[0], base)
 
 
+def temp_folders(cwd: str) -> list[str]:
+    return [str(state_dir().parent), resolve("/tmp", cwd)]
+
+
 def check(command: str, cwd: str) -> list[Decision]:
     if "$(" in command or "`" in command:
         return []
@@ -35,7 +39,7 @@ def check(command: str, cwd: str) -> list[Decision]:
         if not folders or not (path := new_repo(words, here)) or "$" in path:
             continue
         allowed = [resolve(folder, here) for folder in folders]
-        if not any(under(path, folder) for folder in (*allowed, state_dir().parent, resolve("/tmp", here))):
+        if not any(under(path, folder) for folder in allowed + temp_folders(here)):
             return [Decision("deny", f"agent-guard: new repos and worktrees go in {' or '.join(folders)}, or the temp folder. "
                                      f"{path} is outside them. Pick a path there.", fix=True)]
     return []
