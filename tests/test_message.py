@@ -109,6 +109,39 @@ class MessageTest(RepoCase):
             self.send(*args, code=1)
         self.call("read", 9, code=1)
 
+    def test_a_new_sender_signs_in_before_its_message_is_saved(self):
+        out = self.call("send", "note.md", "--as", "claude", "--to", YOU)
+        self.assertIn('send "note.md" --as claude-', out)
+        self.assertEqual(db.rows("SELECT * FROM messages"), [])
+
+    def test_a_reviewer_can_be_answered(self):
+        self.hook(codex, allow.guard_command("review", "answer", 1, "--as", "codex-00bb", "pass"))
+        self.send("--to", "codex-00bb")
+        self.assertIn("to codex-00bb", self.hook(codex))
+
+    def test_a_search_or_another_app_does_not_claim_a_name(self):
+        own = allow.guard_command("team", "status", "--as", YOU)
+        for app, command in ((codex, f"grep '{own}' README.md"), (codex, f"grep 'guard.py team status --as {YOU}' README.md"), (claude, own)):
+            self.hook(app, command)
+            self.assertEqual(db.rows("SELECT caller FROM agents WHERE name = ?", YOU), [{"caller": None}], command)
+        for command in (own, f"cd x && {own}", f"& {own}"):
+            db.rows("UPDATE agents SET caller = NULL")
+            self.hook(codex, command)
+            self.assertEqual(db.rows("SELECT caller FROM agents WHERE name = ?", YOU), [{"caller": "s1"}], command)
+
+    def test_a_message_just_before_a_wait_ends_it(self):
+        self.join(codex, YOU)
+        self.send("--to", YOU)
+        self.assertNotIn("message", self.hook(codex, allow.guard_command("team", "take", "--as", YOU, "--wait", 90)))
+        self.assertIn(f"to {YOU}", self.call("take", "--as", YOU, "--wait", 30, main=team.main))
+
+    def test_reading_works_outside_a_repo(self):
+        self.send("--to", YOU)
+        with mock.patch.object(message, "toplevel", return_value=None):
+            self.assertIn("The login file moved.", self.call("read", 1))
+            self.assertIn("1  ", self.call("list"))
+            self.call("send", "--as", ME, code=1)
+
     def test_hard_text_is_not_saved(self):
         self.score.return_value = {"passed": False, "problems": [{"rule": "r", "line": 1, "fix": "Cut it."}]}
         self.assertIn("Cut it.", self.send("--to", YOU, code=1))

@@ -57,10 +57,11 @@ def target(args: argparse.Namespace) -> list[str]:
 def send(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
     place = scope(repo, args)
-    if args.name in APPS:
+    new = args.name in APPS
+    if new:
         args.name = team.sign_in(args.name, repo)
-    if not args.file:
-        file = f'"{draft(args.name).as_posix()}"'
+    if new or not args.file:
+        file = f'"{Path(args.file or draft(args.name)).as_posix()}"'
         command = guard_command("message", "send", file, "--as", args.name, *target(args), "--repo", f'"{root.as_posix()}"')
         print(f"Write the message to {file}, in short, plain lines. Then run:\n  `{command}`")
         return
@@ -78,13 +79,13 @@ def audience(row: dict) -> str:
     return f"goal {row['goal_id']}" if row["goal_id"] else row["repo"] or "everyone"
 
 
-def show_all(root: Path, args: argparse.Namespace) -> None:
+def show_all(root: Path | None, args: argparse.Namespace) -> None:
     found = db.rows("SELECT * FROM messages ORDER BY id DESC LIMIT ?", SHOWN)
     print("\n".join(f"{row['id']}  {row['author']} to {audience(row)}: {json.dumps(row['text'].splitlines()[0][:80], ensure_ascii=False)}"
                     for row in found) or "no messages yet")
 
 
-def read(root: Path, args: argparse.Namespace) -> None:
+def read(root: Path | None, args: argparse.Namespace) -> None:
     found = db.rows("SELECT * FROM messages WHERE id = ?", args.number)
     if not found:
         raise ValueError(f"there is no message {args.number}")
@@ -99,7 +100,7 @@ def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     try:
         root = toplevel(resolve(args.repo, ""))
-        if root is None:
+        if root is None and args.command == "send":
             raise ValueError(f"{args.repo} is not inside a git repo")
         args.run(root, args)
     except drafts.Missed as missed:
