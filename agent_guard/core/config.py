@@ -38,7 +38,8 @@ RISKY = [
 ]
 PRIVATE = [
     ".ssh", ".aws", ".gnupg", ".netrc", ".git-credentials", ".config/gh", "AppData/Roaming/GitHub CLI",
-    ".codex/auth.json", ".claude/.credentials.json", ".gemini/oauth_creds.json", "**/.env", "**/.env.*",
+    ".codex/auth.json", ".claude/.credentials.json", ".gemini/oauth_creds.json", ".config/opencode/service.json",
+    "**/.env", "**/.env.*",
 ]
 PUBLIC_ENV = {".env.example", ".env.sample", ".env.template"}
 DEFAULTS = {
