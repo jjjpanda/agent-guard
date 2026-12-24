@@ -116,6 +116,8 @@ function render(data) {
         target.push(row("feedback-" + f.id, "#" + f.id + " · " + f.title, repo(f.repo) + " · " + f.author, f.state,
             {Title: f.title, Repo: f.repo, "How to repeat": f.reproduce, Impact: f.impact, "Filed (UTC)": f.created_at}));
     }
+    const messages = data.messages.map(m => row("message-" + m.id, m.text,
+        m.author + " → " + m.audience + " · " + m.created_at + " UTC", "#" + m.id, {Message: m.text}));
     const agents = data.agents.map(a => {
         const task = data.tasks.find(t => t.state === "claimed" && t.worker === a.name);
         const state = task ? "Task #" + task.id : a.idle_since ? "Idle" : a.app;
@@ -128,7 +130,8 @@ function render(data) {
     const focused = document.activeElement.closest("details")?.id;
     const alertTarget = document.activeElement.closest("a")?.hash;
     main.replaceChildren(...attention, ...goals, ...reviews,
-        ...section("Feedback", feedback, "No open feedback", closed), ...section("Agents", agents, "No agents yet"));
+        ...section("Feedback", feedback, "No open feedback", closed),
+        ...section("Recent messages", messages, "No messages yet"), ...section("Agents", agents, "No agents yet"));
     for (const el of main.querySelectorAll("details")) {
         el.open = open.has(el.id);
         if (visible.has(el.id) && el.parentElement.matches("details")) el.parentElement.open = true;

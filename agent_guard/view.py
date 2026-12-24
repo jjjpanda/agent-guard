@@ -7,6 +7,7 @@ from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import message
 from .core import db
 from .core.config import store_dir
 from .team import LATEST
@@ -28,7 +29,12 @@ def snapshot() -> dict:
     with closing(sqlite3.connect(uri, uri=True, timeout=1)) as con:
         con.row_factory = sqlite3.Row
         con.execute("BEGIN")
-        return {key: [dict(row) for row in con.execute(sql)] for key, sql in QUERIES.items()}
+        data = {key: [dict(row) for row in con.execute(sql)] for key, sql in QUERIES.items()}
+        data["messages"] = []
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").fetchone():
+            rows = con.execute("SELECT * FROM messages ORDER BY id DESC LIMIT ?", (message.SHOWN,))
+            data["messages"] = [dict(row, audience=message.audience(row)) for row in rows]
+        return data
 
 
 class Handler(BaseHTTPRequestHandler):

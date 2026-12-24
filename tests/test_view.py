@@ -55,6 +55,24 @@ class ViewTest(RepoCase):
         self.assertTrue(db.take_review(2, "helper"))
         self.assertEqual(json.loads(self.get("/data")[2])["reviews"][1]["reviewer"], "helper")
 
+    def test_recent_messages_are_plain_text_newest_first(self):
+        with db.opened() as con:
+            con.execute("INSERT INTO messages (author, text) VALUES ('lead', 'hello')")
+            con.execute("INSERT INTO messages (author, to_agent, text) VALUES ('helper', 'lead', ?)", (ODD,))
+        latest, first = json.loads(self.get("/data")[2])["messages"]
+        self.assertEqual((latest["author"], latest["audience"], latest["text"]), ("helper", "lead", ODD))
+        self.assertTrue(latest["created_at"])
+        self.assertEqual(first["audience"], "everyone")
+        self.assertNotIn("<img", self.get("/")[2])
+
+    def test_older_database_without_messages(self):
+        with db.opened() as con:
+            con.execute("DROP TABLE messages")
+            con.execute("INSERT INTO agents (name, app, repo) VALUES ('helper', 'codex', 'two')")
+        data = json.loads(self.get("/data")[2])
+        self.assertEqual(data["messages"], [])
+        self.assertEqual(data["agents"][0]["name"], "helper")
+
     def test_agent_text_is_data_only(self):
         db.add_review("one", "origin", ODD, "base", "new", ODD, "lead")
         _, headers, page = self.get("/")
