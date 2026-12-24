@@ -181,6 +181,13 @@ Goals, tasks, notes, results, briefs, findings and feedback are kept only in `~/
 - If strata is off, missing or broken, the text is saved, and the guard says it wasn't checked.
 - A file from another place works too, and is never deleted.
 
+### Pull request text
+
+strata also checks the description in `gh pr create` and `gh pr edit`, with the same limits.
+
+- Text that fails is blocked, and the agent is told what to fix.
+- If it passes, or the guard can't read or check it, you are asked as usual.
+
 ## Repository trust
 
 Repositories start untrusted. To authorize automatic verification, add exact repository roots to the top level of `~/.agents/guard.toml`.

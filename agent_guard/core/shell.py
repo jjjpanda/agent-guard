@@ -167,8 +167,9 @@ def tokens(text: str) -> list[str]:
     return [next(g for g in groups if g) for groups in TOKEN.findall(text)]
 
 
-def lex_words(text: str) -> list[str] | None:
-    lex = shlex.shlex(text, posix=True, punctuation_chars="()")
+def lex_words(text: str, marks: str = "()") -> list[str] | None:
+    lex = shlex.shlex(text, posix=True, punctuation_chars=marks)
+    lex.whitespace = "".join(ch for ch in lex.whitespace if ch not in marks)
     lex.whitespace_split, lex.commenters, lex.escape = True, "", "\\" if '\\"' in text or "\\'" in text else ""
     try:
         return list(lex)
