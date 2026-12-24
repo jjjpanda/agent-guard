@@ -170,6 +170,11 @@ All commands start with `python -I -S guard.py feedback`, and take `--repo <path
 | `show <number>` | Prints one in full |
 | `close <number>` | Closes one that is fixed |
 
+## Live view
+
+Run `python -I -S guard.py view` to see live updates from all repos in your browser.
+The page is read-only and local to this machine. Press Ctrl+C in the first terminal to stop it.
+
 ## Drafts
 
 Goals, tasks, notes, results, briefs, findings and feedback are kept only in `~/.agents/state/agent-guard.db`.

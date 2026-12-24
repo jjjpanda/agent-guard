@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activity · Agent Guard</title>
+<style>
+:root { font: 15px/1.5 system-ui, sans-serif; color: #1d2f3c; background: #f5f7fa; }
+body { margin: 0; }
+header { background: #152d3b; color: white; }
+nav, main { max-width: 980px; margin: auto; padding: 0 4vw; }
+nav { display: flex; align-items: center; gap: 12px; min-height: 64px; }
+nav strong { font-size: 18px; }
+nav small { color: #bed1dd; border-left: 1px solid #466171; padding-left: 14px; }
+#status { margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+#status::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: #ffc264; }
+#status.live::before { background: #59daba; }
+main { padding-bottom: 60px; }
+h2 { font-size: 18px; margin: 28px 0 10px; }
+h2 span { display: inline-block; vertical-align: 2px; margin-left: 9px; padding: 1px 8px; border-radius: 9px; font-size: 12px; background: #e2e9ef; }
+section { border: 1px solid #dce3e9; border-radius: 10px; background: white; overflow: hidden; }
+section > * + *, details > details { border-top: 1px solid #e7ecf1; }
+summary, a, .empty { display: flex; align-items: center; gap: 12px; padding: 13px 16px; }
+summary, a { cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: ""; border: solid #748694; border-width: 0 2px 2px 0; padding: 3px; transform: rotate(-45deg); }
+[open] > summary::before { transform: rotate(45deg); }
+summary:hover, a:hover { background: #f3f9fc; }
+:focus-visible { outline: 2px solid #128878; outline-offset: -3px; }
+b { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+.item { flex: 1; min-width: 0; }
+small, .empty, dt, .history { color: #556a7c; font-size: 13px; overflow-wrap: anywhere; }
+em { font: 600 12px system-ui; color: #485a70; background: #eef2f6; padding: 4px 10px; border-radius: 14px; }
+.active, .claimed { background: #e4efff; color: #2453a0; }
+.pass, .done, .merged { background: #def6ec; color: #10644f; }
+.waiting, .stopped, .findings, .back, a, h2.alert span { color: #90460b; background: #fff2db; }
+a { text-decoration: none; overflow-wrap: anywhere; }
+a::after { content: "↓"; margin-left: auto; }
+a:hover { background: #ffe9c2; }
+.task { margin-left: 30px; border-left: 2px solid #e1e9ef; }
+dl { margin: 0 16px 16px 36px; display: grid; grid-template-columns: 110px 1fr; gap: 9px; }
+dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+@media (max-width: 560px) {
+  nav small { display: none; }
+  summary { padding: 11px; gap: 9px; }
+  .task { margin-left: 14px; }
+  dl { display: block; margin-left: 28px; }
+  dt { margin-top: 8px; }
+}
+</style>
+<header>
+  <nav>
+    <svg width="27" height="30" viewBox="0 0 28 30" fill="none" stroke="#59daba" stroke-width="2.4" stroke-linejoin="round">
+      <path d="M14 2 25 6v8q0 9-11 14Q3 23 3 14V6Z M8 14l4 4 8-8"/>
+    </svg>
+    <strong>Agent Guard</strong>
+    <small>All repos · Read only</small>
+    <span id="status">Connecting…</span>
+  </nav>
+</header>
+<main></main>
+<script src="/view.js"></script>
+</html>

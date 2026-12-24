@@ -310,7 +310,7 @@ class GateTest(RepoCase):
         self.assertIn("exit 3", (hooks / "pre-commit").read_text())
 
     def test_install_hooks_twice_from_any_folder_name(self):
-        with mock.patch.object(sys.modules["agent_guard.gate.install"], "GUARD_ROOT", Path("/src/ag")):
+        with mock.patch.object(sys.modules["agent_guard.gate.install"], "GUARD_ROOT", self.repo.parent / "ag"):
             for _ in range(2):
                 self.assertEqual(self.gate("--install-hooks")[0], 0)
         self.assertFalse((self.repo / ".git" / "hooks" / "pre-commit.local").exists())

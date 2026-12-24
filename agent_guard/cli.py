@@ -1,9 +1,13 @@
 import sys
 
-USAGE = "usage: guard.py claude | antigravity | codex | opencode | gate [--changed|--staged|--push REMOTE] [--run-tests] [--install-hooks] [--repo PATH] | review ask|take|answer|show | team status|take|... | feedback add|list|show|close | freezes | report ID FILE"
+USAGE = "usage: guard.py claude | antigravity | codex | opencode | gate [--changed|--staged|--push REMOTE] [--run-tests] [--install-hooks] [--repo PATH] | review ask|take|answer|show | team status|take|... | feedback add|list|show|close | view | freezes | report ID FILE"
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["view"]:
+        from . import view
+
+        return view.main()
     if argv[:1] == ["claude"]:
         from .adapters import claude
 
