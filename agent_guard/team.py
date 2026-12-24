@@ -314,6 +314,19 @@ def not_idle(me: str) -> None:
     db.rows("UPDATE agents SET idle_since = NULL WHERE name = ?", me)
 
 
+def stop_or_wait(root: Path, me: str, wait: int, live, ended: bool, limit: int, late: bool) -> None:
+    if ended or late:
+        not_idle(me)
+    if ended:
+        print("The goal has ended. Stop here, and tell the user.")
+    elif late:
+        print(f"You had nothing to do for {ago(limit)}, so your time is up. Stop here, and tell the user.\n"
+              f"If they want you to keep waiting, run: `{command(root, 'take', '--as', me)}`")
+    else:
+        print("Nothing to take yet." if live else "No goal is active here yet.")
+        print(wait_command(root, me, "take", wait))
+
+
 def set_up(folder: Path, root: Path, new: bool) -> None:
     if (root / ".env").exists() and not (folder / ".env").exists():
         print("\nThe main folder has a .env, and this one doesn't. It is never copied. If you need it, ask the user.")
@@ -380,17 +393,7 @@ def take(root: Path, args: argparse.Namespace) -> None:
             break
         began = live
         pause(end, me, repo)
-    if began and not live:
-        not_idle(me)
-        print("The goal has ended. Stop here, and tell the user.")
-        return
-    if time.monotonic() >= stop:
-        not_idle(me)
-        print(f"You had nothing to do for {ago(limit)}, so your time is up. Stop here, and tell the user.\n"
-              f"If they want you to keep waiting, run: `{command(root, 'take', '--as', me)}`")
-        return
-    print("Nothing to take yet." if live else "No goal is active here yet.")
-    print(wait_command(root, me, "take", wait))
+    stop_or_wait(root, me, wait, live, bool(began and not live), limit, time.monotonic() >= stop)
 
 
 def done(root: Path, args: argparse.Namespace) -> None:
