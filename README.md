@@ -206,6 +206,7 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 
 - `allow`, `ask` and `deny` take patterns like `git status *`. An `allow` pattern also covers `git -C <folder> status`.
 - By default, the guard asks before acts that are hard to undo: deleting, discarding work, pushing, publishing and wiping disks.
+- To keep new repos and worktrees in one place, set `repo_folders = ["~/code"]` in `~/.agents/guard.toml`. `git clone`, `git init`, `git worktree add` and `gh repo clone` are then blocked outside those folders and the temp folder.
 - In a task's own worktree, `<repo>/.worktrees/task-<number>`, undoing work with `git reset`, `restore`, `checkout`, `switch` or `clean` skips the default ask rules. Your own ask rules still apply, and so do the app's prompts.
 - It also asks before touching `private` files, such as SSH keys, saved logins and `.env`. The default `.env.*` rule exempts `.env.example`, `.env.sample` and `.env.template`.
 - Folder searches and `git add .` do not look for private files inside. Naming a private file asks.

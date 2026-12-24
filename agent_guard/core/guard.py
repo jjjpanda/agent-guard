@@ -3,7 +3,7 @@ import re
 import threading
 import time
 
-from . import allow, db, push, risk, shell, syntax
+from . import allow, db, push, repos, risk, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings, under
 from .event import Decision, Event, strongest
 from .rules import private, protected
@@ -96,8 +96,9 @@ def check_shell(command: str, cwd: str) -> list[Decision]:
 
 
 def denied(command: str, cwd: str) -> list[Decision]:
-    reason = allow.deny_reason(shell.without_heredocs(command), cwd)
-    return [Decision("deny", reason)] if reason else []
+    bare = shell.without_heredocs(command)
+    reason = allow.deny_reason(bare, cwd)
+    return [Decision("deny", reason)] if reason else repos.check(bare, cwd)
 
 
 def screen(event: Event) -> Decision:
