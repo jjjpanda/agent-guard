@@ -267,17 +267,25 @@ def set_up(folder: Path, root: Path, new: bool) -> None:
 
 
 def hand_over(task: dict, me: str) -> None:
+    print(f"You are {me}. Task {task['id']} of goal {task['goal_id']}: {task['title']}\n"
+          f"Next, run: `{command(task['repo'], 'folder', task['id'], '--as', me)}`")
+
+
+def folder(root: Path, args: argparse.Namespace) -> None:
+    me = args.name
+    task = my_task(args.task, me)
     root, number = Path(task["repo"]), task["id"]
     folder, notes = place(root, "task", number), notes_dir().as_posix()
+    forms = {key: command(root, verb, number, quoted(f"{notes}/task-{number}.md"), "--as", me)
+             for key, verb in (("done", "done"), ("stuck", "note"), ("back", "back"))}
     try:
         new = make(root, folder, f"goal-{task['goal_id']}")
     except (ValueError, OSError) as error:
-        reopen(task)
-        raise ValueError(f"task {number} is open again, since its folder can't be made. Tell the head or the user. {error}") from error
+        raise ValueError(f"{error}\nTask {number} is still yours. Run this again or ask the user:\n"
+                         f"  `{command(root, 'folder', number, '--as', me)}`\n"
+                         f"To hand it back, write why in {notes}/task-{number}.md and run:\n  `{forms['back']}`") from error
     again = (f" It holds earlier work. If you haven't yet, first run `git -C \"{folder.as_posix()}\" merge --no-edit goal-{task['goal_id']}`."
              if task["past"] else "")
-    forms = {key: command(root, verb, number, quoted(f"{notes}/task-{number}.md"), "--as", me)
-             for key, verb in (("done", "done"), ("stuck", "note"), ("back", "back"))}
     print(WORK.format(**task | forms | {"name": me, "folder": folder.as_posix(), "notes": notes, "again": again,
                                         "note": f"\nNote from before:\n{task['note']}\n" if task["note"] else ""}), flush=True)
     set_up(folder, root, new)
@@ -532,8 +540,9 @@ def seconds(text: str) -> int:
 COMMANDS = {
     "status": (status, "wait"), "goal": (goal, "file"), "tasks": (tasks, "goal", "file"), "split": (split, "task", "file"),
     "merged": (merged, "task"), "free": (free, "task", "file?"), "clear": (clear, "agent"), "stop": (stop, "goal"),
-    "finish": (finish, "goal"), "take": (take, "task?", "wait"), "done": (done, "task", "file"), "note": (note, "task", "file"),
-    "back": (back, "task", "file"), "start": (start, "goal"), "head": (head, "goal", "agent"),
+    "finish": (finish, "goal"), "take": (take, "task?", "wait"), "folder": (folder, "task"),
+    "done": (done, "task", "file"), "note": (note, "task", "file"), "back": (back, "task", "file"),
+    "start": (start, "goal"), "head": (head, "goal", "agent"),
 }
 TYPES = {"goal": int, "task": int, "agent": full_name, "file": str}
 
