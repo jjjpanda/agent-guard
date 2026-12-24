@@ -49,6 +49,7 @@ DEFAULTS = {
     "ask": RISKY,
     "allow": [],
     "trusted_repos": [],
+    "repo_folders": [],
     "deny": [],
     "leak_patterns": [],
     "leak_patterns_file": "",
@@ -227,6 +228,7 @@ def restrict(cfg: dict, data: dict, locks: list[str], trusted: bool) -> None:
     data["inherited"] += locks
     data.pop("prose_command", None)
     data.pop("trusted_repos", None)
+    data.pop("repo_folders", None)
     data.pop("risk_check", None)
     if trusted:
         return

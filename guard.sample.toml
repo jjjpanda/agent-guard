@@ -1,4 +1,5 @@
 trusted_repos = []
+repo_folders = []
 leak_patterns_file = ".agents/leaks.local"
 test_timeout = 150
 prose_coref = true

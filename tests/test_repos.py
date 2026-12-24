@@ -1,0 +1,47 @@
+import os
+from unittest import mock
+
+from agent_guard.core.event import Event
+from agent_guard.core.guard import screen
+
+from .helpers import RepoCase
+
+
+class RepoFoldersTest(RepoCase):
+    def setUp(self):
+        super().setUp()
+        self.top = self.repo.parent
+        self.write("../.agents/guard.toml", 'repo_folders = ["~/code"]\n')
+        self.enterContext(mock.patch.dict(os.environ, {"TMPDIR": str(self.top / "temp")}))
+
+    def denied(self, command, cwd=None):
+        decision = screen(Event("bash", command=command, cwd=str(cwd or self.repo)))
+        return decision.action == "deny" and "new repos" in decision.reason
+
+    def test_blocks_new_repos_elsewhere(self):
+        for command in ("git clone https://example.com/a.git", "git clone -b dev https://example.com/a.git ~/Desktop/a",
+                        "git clone https://example.com/a.git ~/code-old/a", "git init", "git init -b main ../other",
+                        "git worktree add -b topic ../topic", "git -C ../code/a worktree add ../../topic", "gh repo clone o/a",
+                        "cd .. && git init new", "mkdir -p ../x; git init ../x"):
+            self.assertTrue(self.denied(command), command)
+
+    def test_allows_the_named_folders_and_temp(self):
+        temp = (self.top / "temp" / "x").as_posix()
+        for command in ("git clone https://example.com/a.git ~/code/a", f"git clone https://example.com/a.git {temp}",
+                        "git clone https://example.com/a.git /tmp/a", f"git init {temp}", "cd ~/code && git init new",
+                        "git worktree add -b topic ~/code/topic origin/master", "cd ~/code && gh repo clone o/a -- --depth 1",
+                        'git init "$(mktemp -d)"', 'cd "$DIR" && git init', 'cd "$(mktemp -d)" && git clone https://example.com/a.git',
+                        "D=~/code/a; git init $D"):
+            self.assertFalse(self.denied(command), command)
+        self.assertFalse(self.denied("git clone https://example.com/a.git", self.top / "code"))
+
+    def test_leaves_other_commands_alone(self):
+        for command in ("git worktree list", "git worktree remove ../topic", "git status", "gh repo view o/a", "git init -h",
+                        "git submodule update --init", "echo git clone x", "git commit -m 'git init'", "npm init"):
+            self.assertFalse(self.denied(command), command)
+
+    def test_only_the_user_sets_it(self):
+        self.write(".agents/guard.toml", 'repo_folders = ["/"]\n')
+        self.assertTrue(self.denied("git init ../other"))
+        self.write("../.agents/guard.toml", "")
+        self.assertFalse(self.denied("git init ../other"))
