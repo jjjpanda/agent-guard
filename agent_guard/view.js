@@ -55,7 +55,8 @@ function goalRows(data, alerts) {
         target.push(goal);
         const tasks = data.tasks.filter(t => t.goal_id === g.id);
         if (g.state === "stopped") alerts.push(link(goal.id, "Stopped · " + title));
-        if (g.state === "active" && tasks.length && tasks.every(t => t.state === "merged")) {
+        const work = tasks.filter(t => t.state !== "split");
+        if (g.state === "active" && work.length && work.every(t => t.state === "merged")) {
             alerts.push(link(goal.id, "All tasks merged · " + title));
         }
         for (const t of tasks) {
@@ -66,6 +67,7 @@ function goalRows(data, alerts) {
                           "Updated (UTC)": t.changed_at, "Last seen (UTC)": t.last_seen, "Past workers": t.past});
             task.className = "task";
             if (t.state === "done") alerts.push(link(task.id, "Awaiting merge · " + taskTitle));
+            if (t.state === "back" && g.state !== "done") alerts.push(link(task.id, "Handed back · " + taskTitle));
             target.push(task);
         }
     }
@@ -124,6 +126,7 @@ function render(data) {
     const open = new Set(Array.from(main.querySelectorAll("details[open]"), el => el.id));
     const visible = new Set(Array.from(main.querySelectorAll("section > details[open]"), el => el.id));
     const focused = document.activeElement.closest("details")?.id;
+    const alertTarget = document.activeElement.closest("a")?.hash;
     main.replaceChildren(...attention, ...goals, ...reviews,
         ...section("Feedback", feedback, "No open feedback", closed), ...section("Agents", agents, "No agents yet"));
     for (const el of main.querySelectorAll("details")) {
@@ -131,6 +134,10 @@ function render(data) {
         if (visible.has(el.id) && el.parentElement.matches("details")) el.parentElement.open = true;
     }
     if (focused) document.getElementById(focused)?.firstChild.focus({preventScroll: true});
+    if (alertTarget) {
+        const next = alerts.find(a => a.hash === alertTarget) || alerts[0] || document.getElementById(alertTarget.slice(1))?.firstChild;
+        next?.focus({preventScroll: true});
+    }
 }
 
 async function refresh() {
@@ -138,15 +145,17 @@ async function refresh() {
         const response = await fetch("/data");
         if (!response.ok) throw new Error();
         const text = await response.text();
+        if (!window.getSelection().isCollapsed) return;
         if (previous !== text) render(JSON.parse(text));
         previous = text;
         statusLine.textContent = "Live · " + new Date().toLocaleTimeString();
         statusLine.className = "live";
     } catch {
-        statusLine.textContent = "No data · Retrying…";
+        if (window.getSelection().isCollapsed) statusLine.textContent = "No data · Retrying…";
         statusLine.className = "";
+    } finally {
+        setTimeout(refresh, 3000);
     }
-    setTimeout(refresh, 3000);
 }
 
 refresh();
