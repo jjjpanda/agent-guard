@@ -156,6 +156,8 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 - **Setup:** in trusted repos, `folder` runs `setup_command` once when it makes the task folder. To install packages, for example, set `setup_command = "npm ci"` in the repo's `.agents/guard.toml`.
 - **Idle workers:** a worker that finds no task or review for 1.5 hours stops, and tells you. To change that, set `worker_idle_limit`, in seconds, in `guard.toml`. A head that waits has no limit.
 - **Dead agents:** no claim expires. `status` shows how long each one has been quiet, and the head clears it.
+- **Old names:** a name unseen for 24 hours goes at the next sign-in, unless it leads a goal, holds a task or has an open review. It comes back when used again.
+- **As the user:** the user can run `clear`, `free`, `stop`, `finish` and `tasks` on any goal with `--as user`. The guard asks if an agent does.
 - **Files:** each `<file>` is a [draft](#drafts).
 - The guard's own live folder can't hold a goal. Use a separate clone.
 
@@ -238,6 +240,7 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 - In a task's own worktree, `<repo>/.worktrees/task-<number>`, undoing work with `git reset`, `restore`, `checkout`, `switch` or `clean` skips the default ask rules. Your own ask rules still apply, and so do the app's prompts.
 - It also asks before touching `private` files, such as SSH keys, saved logins and `.env`. The default `.env.*` rule exempts `.env.example`, `.env.sample` and `.env.template`.
 - Folder searches and `git add .` do not look for private files inside. Naming a private file asks.
+- It also asks before a command that names the user's board, port 47821 on `localhost` or `127.0.0.1`. Text tools such as `git`, `grep` and `echo` don't count.
 - It also asks before `sudo`, Git hook installs, gate runs that could execute an untrusted repository's code, and edits to protected rules and config files.
 - Most other commands go to the harness, including scripts. The guard cannot see what a script does.
 - Setting `ask` or `private` in `~/.agents/guard.toml` replaces that default list. A repository can only add to it.
