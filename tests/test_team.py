@@ -507,8 +507,8 @@ class TeamTest(CommandCase):
         goal = self.start()
         db.rows("INSERT INTO goals (title, done_when, repo, head, state) VALUES ('s', 's', ?, 'x', 'stopped'), ('o', 'o', 'other', 'x', 'active')",
                 self.repo.as_posix())
-        team.add_tasks(self.repo.as_posix(), 2, [("s", "s")])
-        team.add_tasks(self.repo.as_posix(), 3, [("o", "o")])
+        team.add_tasks(2, [("s", "s", None)])
+        team.add_tasks(3, [("o", "o", None)])
         with db.opened() as con:
             con.executemany("INSERT INTO tasks (goal_id, title, done_when) VALUES (?, 't', 't')", [(goal,)] * 300)
         runs = [subprocess.Popen([sys.executable, "-c", RACE, str(ROOT), self.repo.as_posix(), f"codex-000{i}"], stdout=subprocess.PIPE, text=True)
@@ -571,6 +571,16 @@ class TeamTest(CommandCase):
         self.git("-C", str(other), "merge", "-q", "goal-1")
         self.ok(self.HEAD, "finish", goal)
         self.assertFalse((other / ".worktrees" / "goal-1").exists())
+
+    def test_split_tasks_stay_in_the_repo_of_the_old_one(self):
+        other, goal = self.make_other_repo(), self.start()
+        self.ok(self.HEAD, "tasks", goal, self.file([{"title": "other", "done_when": "works", "repo": str(other)}]))
+        self.ok(self.ONE, "take", repo=other)
+        self.ok(self.ONE, "back", 1, self.file("too big"), repo=other)
+        self.ok(self.HEAD, "split", 1, self.file([{"title": "a", "done_when": "a"},
+                                                {"title": "b", "done_when": "b", "repo": str(self.repo)}]))
+        self.assertIn("Task 2 of goal 1: a", self.ok(self.ONE, "take", repo=other))
+        self.assertIn("Task 3 of goal 1: b", self.ok(self.TWO, "take"))
 
     def test_clear_reaches_the_goals_own_repo(self):
         other, goal = self.make_other_repo(), self.start()

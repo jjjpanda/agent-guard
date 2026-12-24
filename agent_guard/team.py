@@ -227,9 +227,8 @@ def claim_review(repo: str, me: str) -> int | None:
     return next((row["id"] for row in found if db.take_review(row["id"], me)), None)
 
 
-def add_tasks(repo: str, goal: int, items: list[tuple]) -> list[int]:
-    normalized = [(title, done_when, extra[0] if extra and extra[0] != repo else None) for title, done_when, *extra in items]
-    new_repos = list(dict.fromkeys(target for _, _, target in normalized if target))
+def add_tasks(goal: int, items: list[tuple[str, str, str | None]]) -> list[int]:
+    new_repos = list(dict.fromkeys(target for _, _, target in items if target))
     known, repos = goal_repos(goal), goal_repos(goal, new_repos)
     created = []
     try:
@@ -245,7 +244,7 @@ def add_tasks(repo: str, goal: int, items: list[tuple]) -> list[int]:
             return [con.execute("INSERT INTO tasks (id, goal_id, title, done_when, task_repo) "
                                 "VALUES (max(?, (SELECT ifnull(max(id), 0) FROM tasks)) + 1, ?, ?, ?, ?) RETURNING id",
                                 (start, goal, title, done_when, target)).fetchone()[0]
-                    for title, done_when, target in normalized]
+                    for title, done_when, target in items]
     except (sqlite3.Error, ValueError, OSError):
         for target, folder in created:
             drop(target, folder, target)
@@ -266,14 +265,14 @@ def valid_item(item) -> bool:
     return repo is None or (isinstance(repo, str) and bool(repo.strip()))
 
 
-def task_list(root: Path, path: str, goal_repo: str = "") -> list[tuple[str, str, str | None]]:
+def task_list(root: Path, path: str, goal_repo: str, default_repo: str) -> list[tuple[str, str, str | None]]:
     found = json.loads(drafts.contents(path))
     if not isinstance(found, list) or not found or not all(valid_item(item) for item in found):
         raise ValueError(f'{path} must hold a JSON list such as [{{"title": "...", "done_when": "..."}}]')
     items = []
     for item in found:
-        target = check_repo(item["repo"].strip(), root) if item.get("repo") else None
-        items.append((item["title"].strip(), item["done_when"].strip(), None if target in (None, goal_repo) else target))
+        target = check_repo(item["repo"].strip(), root) if item.get("repo") else default_repo
+        items.append((item["title"].strip(), item["done_when"].strip(), None if target == goal_repo else target))
     drafts.check(root, path, {f"Task {k} in the list:": f"{title}\n\n{done_when}" for k, (title, done_when, _) in enumerate(items, 1)})
     return items
 
@@ -439,8 +438,8 @@ def tasks(root: Path, args: argparse.Namespace) -> None:
     found = one_goal(args.goal, repo, args.name)
     if found["state"] == "done":
         raise ValueError(f"goal {args.goal} is done")
-    items = task_list(root, args.file, found["repo"])
-    added = add_tasks(found["repo"], args.goal, items)
+    items = task_list(root, args.file, found["repo"], found["repo"])
+    added = add_tasks(args.goal, items)
     drafts.drop(args.file)
     takes = "\n".join(f"  `{command(target, 'take', '--as', '<app>')}`" for target in dict.fromkeys(item[2] or found["repo"] for item in items))
     print(f"Added task {', '.join(map(str, added))}. Agents in any app can take them:\n{takes}\n"
@@ -450,8 +449,8 @@ def tasks(root: Path, args: argparse.Namespace) -> None:
 def split(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
     task = head_task(args.task, repo, args.name, "back")
-    items = task_list(root, args.file, task["goal_repo"])
-    added = add_tasks(task["goal_repo"], task["goal_id"], items)
+    items = task_list(root, args.file, task["goal_repo"], task["repo"])
+    added = add_tasks(task["goal_id"], items)
     change(task, state="split")
     drafts.drop(args.file)
     print(f"Task {args.task} became task {', '.join(map(str, added))}. "
