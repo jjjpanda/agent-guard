@@ -220,7 +220,9 @@ class TeamTest(CommandCase):
         out = self.ok(name, "folder", 1)
         self.assertIn((self.folder("task-1")).as_posix(), out)
         self.assertEqual(self.git("status", "--porcelain"), "")
-        self.assertIn(f"take --as {name}", self.hand_in(name, 1))
+        out = self.hand_in(name, 1)
+        self.assertIn("Task 1 is handed in. Stop here.", out)
+        self.assertNotIn("team take", out)
         self.assertIn("Did it → fine", self.ok(self.HEAD, "status"))
         self.assertIn("is not merged into goal-1", self.refused(self.HEAD, "merged", 1))
         self.assertTrue(self.folder("task-1").exists())
@@ -256,6 +258,19 @@ class TeamTest(CommandCase):
         self.assertEqual(self.states(), {1: ("claimed", self.ONE), 2: ("claimed", self.TWO)})
         self.assertIn("Task 1, claimed by codex-0001", self.ok("claude", "status"))
 
+    def test_a_worker_passes_its_task_to_a_fresh_helper(self):
+        self.start("one")
+        out = self.ok(self.ONE, "take")
+        self.assertIn("a shell that sees none of this chat", out)
+        self.assertIn(f"Run `{team.command(self.repo, 'folder', 1, '--as', self.ONE)}` and do what it says.", out)
+        self.assertIn("do this one task yourself with that line", out)
+        self.assertIn("stop, and ask the user for a new chat. Don't take another task.", out)
+        self.assertIn("check that the task is handed in or handed back", out)
+        self.assertIn(team.command(self.repo, "status", "--as", self.ONE), out)
+        self.assertIn(f"Only then take the next task: `{team.command(self.repo, 'take', '--as', self.ONE)}`", out)
+        self.assertNotIn("one works", out)
+        self.assertEqual(self.ok(self.ONE, "take"), out)
+
     def test_take_leaves_the_folder_and_branch_for_the_worker_to_make(self):
         self.start("one")
         self.ok(self.ONE, "take")
@@ -290,7 +305,9 @@ class TeamTest(CommandCase):
         self.work(self.ONE, 1)
         self.assertIn("still yours", self.ok(self.ONE, "note", 1, self.file("needs a key")))
         self.assertIn("Note: needs a key", self.ok(self.HEAD, "status"))
-        self.ok(self.ONE, "back", 1, self.file("too big: a, then b"))
+        out = self.ok(self.ONE, "back", 1, self.file("too big: a, then b"))
+        self.assertIn("Task 1 is handed back. Stop here.", out)
+        self.assertNotIn("team take", out)
         for name in (self.ONE, self.TWO):
             self.assertIn("Nothing to take yet", self.ok(name, "take"))
         self.assertIn("It is back", self.refused(self.TWO, "take", 1))

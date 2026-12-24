@@ -32,6 +32,16 @@ LATEST = ("NOT EXISTS (SELECT 1 FROM reviews n WHERE n.repo = {0}.repo AND n.rem
           "AND n.branch = {0}.branch AND n.id > {0}.id)")
 QUIET = "CAST(strftime('%s', 'now') - strftime('%s', max({})) AS INTEGER)"
 
+PASS_ON = """You are {name}. Task {id} of goal {goal_id}: {title}
+
+Start a fresh helper, a new agent with a shell that sees none of this chat, and tell it only this:
+  Run `{folder}` and do what it says.
+If you can't start one, do this one task yourself with that line.
+Then stop, and ask the user for a new chat. Don't take another task.
+
+When the helper ends, check that the task is handed in or handed back: `{status}`
+Only then take the next task: `{take}`"""
+
 WORK = """You are {name}. Task {id} of goal {goal_id}: {title}
 
 Folder: {folder}
@@ -345,8 +355,9 @@ def set_up(folder: Path, root: Path, new: bool) -> None:
 
 
 def hand_over(task: dict, me: str) -> None:
-    print(f"You are {me}. Task {task['id']} of goal {task['goal_id']}: {task['title']}\n"
-          f"Next, run: `{command(task['repo'], 'folder', task['id'], '--as', me)}`")
+    print(PASS_ON.format(**task | {"name": me, "folder": command(task["repo"], "folder", task["id"], "--as", me),
+                                  "status": command(task["repo"], "status", "--as", me),
+                                  "take": command(task["repo"], "take", "--as", me)}))
 
 
 def folder(root: Path, args: argparse.Namespace) -> None:
@@ -409,7 +420,7 @@ def done(root: Path, args: argparse.Namespace) -> None:
         raise ValueError(f"{folder.as_posix()} has unsaved work. Commit it or undo it, then run this again:\n{unsaved}")
     change(task, state="done", result=drafts.text(root, args.file))
     drafts.drop(args.file)
-    print(f"Task {task['id']} is handed in. Take the next: `{command(root, 'take', '--as', args.name)}`")
+    print(f"Task {task['id']} is handed in. Stop here.")
 
 
 def note(root: Path, args: argparse.Namespace) -> None:
@@ -422,7 +433,7 @@ def note(root: Path, args: argparse.Namespace) -> None:
 def back(root: Path, args: argparse.Namespace) -> None:
     change(my_task(args.task, args.name), state="back", note=drafts.text(root, args.file))
     drafts.drop(args.file)
-    print(f"Task {args.task} is handed back. Take another: `{command(root, 'take', '--as', args.name)}`")
+    print(f"Task {args.task} is handed back. Stop here.")
 
 
 def goal(root: Path, args: argparse.Namespace) -> None:

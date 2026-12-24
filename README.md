@@ -151,6 +151,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 | User | `start <goal>`, `head <goal> <name>` | Restarts a stopped goal, or picks a new head. Always asks |
 
 - **Folders:** goal 3 is on branch `goal-3` in `<repo>/.worktrees/goal-3`. After `take 12`, run `folder 12` to make branch `task-12` and its folder beside `goal-3`. Git ignores both folders. If `folder` fails, you keep the task and can try again.
+- **Workers:** pass each task to a fresh helper that sees none of the chat. It runs `folder` and works under your name, then stops. Check its result before you take more work. If you can't start a helper, do one task, then stop and ask for a new chat.
 - **Many repos:** a task in `tasks` or `split` can name another git repo with `"repo"`. That repo gets its own `goal-<number>` branch and folder when its first task is added. `team status` shows the whole goal from any of its repos, and `take --repo <path>` gives out only tasks for that repo.
 - **Setup:** in trusted repos, `folder` runs `setup_command` once when it makes the task folder. To install packages, for example, set `setup_command = "npm ci"` in the repo's `.agents/guard.toml`.
 - **Idle workers:** a worker that finds no task or review for 1.5 hours stops, and tells you. To change that, set `worker_idle_limit`, in seconds, in `guard.toml`. A head that waits has no limit.
