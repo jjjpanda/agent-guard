@@ -145,13 +145,17 @@ async function refresh() {
         const response = await fetch("/data");
         if (!response.ok) throw new Error();
         const text = await response.text();
-        if (!window.getSelection().isCollapsed) return;
+        if (!window.getSelection().isCollapsed) {
+            statusLine.textContent = "Paused while text is selected";
+            statusLine.className = "";
+            return;
+        }
         if (previous !== text) render(JSON.parse(text));
         previous = text;
         statusLine.textContent = "Live · " + new Date().toLocaleTimeString();
         statusLine.className = "live";
     } catch {
-        if (window.getSelection().isCollapsed) statusLine.textContent = "No data · Retrying…";
+        statusLine.textContent = "No data · Retrying…";
         statusLine.className = "";
     } finally {
         setTimeout(refresh, 3000);

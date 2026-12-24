@@ -20,7 +20,7 @@ h2 span { display: inline-block; vertical-align: 2px; margin-left: 9px; padding:
 section { border: 1px solid #dce3e9; border-radius: 10px; background: white; overflow: hidden; }
 section > * + *, details > details { border-top: 1px solid #e7ecf1; }
 summary, a, .empty { display: flex; align-items: center; gap: 12px; padding: 13px 16px; }
-summary, a { cursor: pointer; }
+summary, a { cursor: pointer; user-select: none; }
 summary::-webkit-details-marker { display: none; }
 summary::before { content: ""; border: solid #748694; border-width: 0 2px 2px 0; padding: 3px; transform: rotate(-45deg); }
 [open] > summary::before { transform: rotate(45deg); }
