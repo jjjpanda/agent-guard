@@ -12,9 +12,9 @@ from unittest import mock
 
 from agent_guard import team
 from agent_guard.adapters import antigravity, claude, codex, opencode
-from agent_guard.core import db
+from agent_guard.core import db, prose
 from agent_guard.core.allow import guard_command
-from agent_guard.core.config import notes_dir, repo_key
+from agent_guard.core.config import draft, repo_key
 from agent_guard.core.event import Event
 from agent_guard.core.guard import decide
 
@@ -153,10 +153,11 @@ class CommandCase(TeamCase):
         self.write("a.py", "x = 1\n")
         self.commit()
         self.enterContext(mock.patch.object(team, "POLL", 0.05))
+        self.score = self.enterContext(mock.patch.object(prose, "score", return_value={"passed": True}))
 
-    def file(self, text, name="note.md"):
-        notes_dir().mkdir(parents=True, exist_ok=True)
-        path = notes_dir() / name
+    def file(self, text, name="draft-claude-0001.md"):
+        draft().parent.mkdir(parents=True, exist_ok=True)
+        path = draft().parent / name
         path.write_text(text if isinstance(text, str) else json.dumps(text), encoding="utf-8")
         return path
 
@@ -497,10 +498,10 @@ class TeamTest(CommandCase):
         self.assertEqual([team.claim_review(repo, name) for name in (self.ONE, self.TWO, "codex-0002")], [new, other, None])
 
     def test_printed_file_paths_survive_a_space(self):
-        with mock.patch.object(team, "notes_dir", return_value=self.repo.parent / "a b"):
+        with mock.patch.object(team, "draft", return_value=self.repo.parent / "a b" / "draft.md"):
             self.start("one")
             out = self.take_and_prepare(self.ONE, 1)
-        self.assertEqual(out.count(f'"{(self.repo.parent / "a b").as_posix()}/task-1.md"'), 3)
+        self.assertEqual(out.count(f'"{(self.repo.parent / "a b").as_posix()}/draft.md"'), 4)
 
     def test_eight_agents_race_for_300_tasks(self):
         goal = self.start()
@@ -520,9 +521,9 @@ class TeamTest(CommandCase):
 class GuardedTeamTest(CommandCase):
     def test_team_commands_run_and_the_users_own_always_ask(self):
         guard = guard_command
-        note = f"{notes_dir().as_posix()}/a.md"
+        note = f'"{draft("codex-0001").as_posix()}"'
         cases = {guard("team", "take", "--as", "codex"): "allow", guard("team", "done", 1, note, "--as", "codex-0001", "--repo", '"C:/a b"'): "allow",
-                 guard("team", "take", "--as", "codex", "--wait", 90): "allow", guard("team"): "pass",
+                 guard("team", "take", "--as", "codex", "--wait", 90): "allow", guard("team", "goal", "--as", "codex"): "allow", guard("team"): "pass",
                  guard("team", "start", 1): "ask", guard("team", "head", 1, "codex-0001"): "ask"}
         for extra in ("", '[syntax]\ngate = "yes"\n', 'disable = ["syntax", "ask"]\n'):
             self.write("../.agents/guard.toml", 'allow = ["python *"]\n' + extra)

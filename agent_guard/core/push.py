@@ -1,11 +1,12 @@
 import json
 import re
+import secrets
 import sqlite3
 from pathlib import Path
 
 from ..gate.files import EMPTY, git
 from . import allow, db, shell
-from .config import for_path, notes_dir, repo_key, trusted_repo
+from .config import draft, for_path, repo_key, trusted_repo
 from .event import Decision, Event
 
 QUIET = {"--quiet", "--verbose", "--no-verify", "--verify", "--set-upstream", "--progress", "--no-progress",
@@ -183,8 +184,9 @@ def unchecked(root: Path, remote: str, branch: str, commit: str) -> str:
 
 def unreviewed(root: Path, remote: str, branch: str, commit: str, row: dict | None, app: str) -> str:
     folder = f'"{root.as_posix()}"'
-    again = (f"{checkout(root, branch, commit)}Write the goal, and what done means, to a file in {notes_dir().as_posix()}, "
-             f"without your reasoning. Then run `{allow.guard_command('review', 'ask', remote, '--as', app, '--brief', '<file>', '--repo', folder)}`.")
+    file = f'"{draft(f"{app}-{secrets.token_hex(4)}").as_posix()}"'
+    again = (f"{checkout(root, branch, commit)}Write the goal, and what done means, in short, plain lines, to {file}, "
+             f"without your reasoning. Then run `{allow.guard_command('review', 'ask', remote, '--as', app, '--brief', file, '--repo', folder)}`.")
     if row is None or not on_remote(root, row["base_sha"], remote):
         return f"commit {commit[:7]} needs a review. {again}"
     if row["reviewer"] is None:

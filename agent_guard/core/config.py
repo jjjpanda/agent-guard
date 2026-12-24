@@ -15,6 +15,7 @@ ENTRY = (GUARD_ROOT / "guard.py").as_posix()
 HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 GLOB = re.compile(r"[*?\[]")
+DRAFT = re.compile(r"draft(-[\w-]+)?\.(md|json)")
 MEMO = threading.local()
 RISKY = [
     "rm *", "del *", "erase *", "rmdir *", "rd *", "Remove-Item *", "ri *", "unlink *", "shred *", "srm *",
@@ -114,8 +115,12 @@ def notes_dir() -> Path:
     return store_dir() / "notes"
 
 
-def draft() -> Path:
-    return state_dir() / "draft.md"
+def draft(name: str = "", kind: str = "md") -> Path:
+    return state_dir() / f"draft{'-' * bool(name)}{name}.{kind}"
+
+
+def is_draft(path) -> bool:
+    return same(os.path.dirname(path), state_dir()) and bool(DRAFT.fullmatch(os.path.basename(path)))
 
 
 def plain(path: str) -> str:

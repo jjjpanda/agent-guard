@@ -128,6 +128,7 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 - **Name:** give your app, such as `codex`, and you get a name such as `codex-7f3a`. Use that from then on.
 - **Reviewer:** never the author, or someone who already reviewed that commit.
 - **Findings:** the agent fixes them and asks again. After three rounds, the user decides.
+- **Files:** the brief and the findings are [drafts](#drafts).
 
 ## Shared work
 
@@ -136,7 +137,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 | Who | Command | What it does |
 |---|---|---|
 | Anyone | `status [--wait <seconds>]` | Lists goals, tasks and agents. The head can wait for news |
-| Head | `goal <file>` | Adds a goal: its title on the first line, and what done means below |
+| Head | `goal [file]` | Adds a goal: its title on the first line, and what done means below. Without a file, it names the draft to write |
 | Head | `tasks <goal> <file>` | Adds tasks from a JSON list with `title` and `done_when` |
 | Head | `split <task> <file>` | Replaces a task that was handed back with smaller ones |
 | Head | `merged <task>` | Checks that the branch is merged, then drops the task's folder |
@@ -151,7 +152,20 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 - **Folders:** goal 3 is on branch `goal-3` in `<repo>/.worktrees/goal-3`. After `take 12`, run `folder 12` to make branch `task-12` and its folder beside `goal-3`. Git ignores both folders. If `folder` fails, you keep the task and can try again.
 - **Setup:** in trusted repos, `folder` runs `setup_command` once when it makes the task folder. To install packages, for example, set `setup_command = "npm ci"` in the repo's `.agents/guard.toml`.
 - **Dead agents:** nothing expires. `status` shows how long each one has been quiet, and the head clears it.
+- **Files:** each `<file>` is a [draft](#drafts).
 - The guard's own live folder can't hold a goal. Use a separate clone.
+
+## Drafts
+
+Goals, tasks, notes, results, briefs and findings are kept only in `~/.agents/state/agent-guard.db`.
+
+1. The agent writes its text to the draft the guard names, such as `draft-codex-7f3a.md`, in the temp folder `agent-guard`.
+2. [strata](#reply-complexity) checks each section, task or finding, with looser limits than a reply.
+3. If it passes, the guard saves the text and deletes the draft.
+4. If it fails, nothing is saved. The draft stays, and the guard says what to fix and what to run.
+
+- If strata is off, missing or broken, the text is saved, and the guard says it wasn't checked.
+- A file from another place works too, and is never deleted.
 
 ## Repository trust
 

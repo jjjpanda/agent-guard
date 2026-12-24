@@ -46,11 +46,11 @@ def detail(args: list[str]) -> str:
     return draft_hint(command and f"{command} --detail", "\nFor detail")
 
 
-def fixes(result: dict) -> str:
+def fixes(result: dict, whole: str = "Reply") -> str:
     worst = {}
     for problem in result.get("problems") or []:
         worst.setdefault(problem["rule"], problem)
-    return "".join(f"\n- {'Reply' if p['line'] is None else 'Line ' + str(p['line'])}: {p['fix']}" for p in worst.values())
+    return "".join(f"\n- {whole if p['line'] is None else 'Line ' + str(p['line'])}: {p['fix']}" for p in worst.values())
 
 
 def score(reply: str, args: list[str], cwd) -> dict:
