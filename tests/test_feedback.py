@@ -62,7 +62,8 @@ class FeedbackTest(RepoCase):
         self.assertEqual(db.rows("SELECT * FROM feedback"), [])
 
     def test_agents_are_told_and_need_no_approval(self):
-        self.assertIn("feedback add", brevity.SELF)
+        self.write(".agents/guard.toml", 'disable = ["self"]\n')
+        self.assertIn("feedback add", brevity.session_prompt(str(self.repo)))
         for args in (("add", "--as", "codex"), ("list",), ("show", 1), ("close", 1)):
             command = allow.guard_command("feedback", *args)
             self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "allow", command)

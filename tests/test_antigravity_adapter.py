@@ -109,12 +109,12 @@ class AdapterTest(RepoCase):
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         invocation = {"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo)}
         out = antigravity.handle(invocation | {"invocationNum": 0})
-        self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], f"{brevity.SELF}\n{brevity.PROMPT}")
+        self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], f"{brevity.SELF}\n{brevity.FEEDBACK}\n{brevity.PROMPT}")
         loop.queue_warnings("c1", ["w1"])
         out = antigravity.handle(invocation | {"invocationNum": 2})
         self.assertEqual(out["injectSteps"][0]["systemMessage"]["systemMessage"], "w1")
         self.assertEqual(antigravity.handle(invocation | {"invocationNum": 3}), {})
-        self.write(".agents/guard.toml", 'disable = ["brevity", "self"]\n')
+        self.write(".agents/guard.toml", 'disable = ["brevity", "self", "feedback"]\n')
         self.assertEqual(antigravity.handle(invocation | {"invocationNum": 0}), {})
 
     def test_limits_from_stop_reach_prompt(self):

@@ -176,8 +176,8 @@ class AdapterTest(RepoCase):
         note = brevity.UNTRUSTED.format(root=self.repo.as_posix())
         def context():
             return claude.handle(payload)["hookSpecificOutput"]["additionalContext"]
-        self.assertEqual(context(), f"{brevity.SELF}\n{note}")
-        self.write(".agents/guard.toml", 'disable = ["self"]\n')
+        self.assertEqual(context(), f"{brevity.SELF}\n{brevity.FEEDBACK}\n{note}")
+        self.write(".agents/guard.toml", 'disable = ["self", "feedback"]\n')
         self.assertEqual(context(), note)
         self.write("../.agents/guard.toml", 'trusted_repos = ["~/repo"]\n')
         self.assertEqual(claude.handle(payload), {})
