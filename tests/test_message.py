@@ -103,8 +103,12 @@ class MessageTest(RepoCase):
         self.assertFalse(draft(ME).exists())
         self.assertIn("Line one", self.call("list"))
         shown = self.call("read", 1)
-        for text in ("Line one\nLine two", "not the user", f"--to {ME}"):
+        for text in ("Line one\nLine two", "not the user", f"--to {ME}", "reply draft path", "without a file"):
             self.assertIn(text, shown)
+        self.assertIn(draft(YOU).as_posix(), self.call("send", "--as", YOU, "--to", ME))
+        with contextlib.redirect_stdout(io.StringIO()) as help_text, self.assertRaises(SystemExit):
+            message.parse(["send", "--help"])
+        self.assertIn("omit to print your draft path", help_text.getvalue())
         for args in (("--to", "codex-ffff"), ("--goal", 99), ("--task", 99)):
             self.send(*args, code=1)
         self.call("read", 9, code=1)

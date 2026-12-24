@@ -13,6 +13,7 @@ STRATA = GUARD_ROOT / "strata" / ".venv" / ("Scripts/strata.exe" if os.name == "
 PREFS = GUARD_ROOT / "prose.json"
 ENTRY = (GUARD_ROOT / "guard.py").as_posix()
 HOME_VAR = re.compile(r"^(?:\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:(?:USERPROFILE|HOME))(?=[\\/]|$)", re.I)
+TEMP_VAR = re.compile(r"^(?:\$(?:env:)?(TEMP|TMP|TMPDIR)|\$\{(TEMP|TMP|TMPDIR)\}|%(TEMP|TMP|TMPDIR)%)(?=[\\/]|$)", re.I)
 DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 GLOB = re.compile(r"[*?\[]")
 DRAFT = re.compile(r"draft(-[\w-]+)?\.(md|json)")
@@ -128,6 +129,7 @@ def is_draft(path) -> bool:
 
 def plain(path: str) -> str:
     path = os.path.expanduser(HOME_VAR.sub("~", path.strip().strip("\"'")))
+    path = TEMP_VAR.sub(lambda m: os.environ.get(next(g for g in m.groups() if g).upper(), m[0]), path)
     return DRIVE.sub(r"\1:", path) if os.name == "nt" else path
 
 
