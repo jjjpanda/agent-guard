@@ -10,6 +10,7 @@ from .event import Decision, Event
 
 BREAKS = ";&|()<>\n"
 PASTED = re.compile(r"\"\$\(\s*cat\s+" + shell.HEREDOC_BODY.pattern + r"\s*\)\"", re.DOTALL)
+HERE_STRING = re.compile(r"@(['\"])[ \t]*\r?\n(.*?)\n\1@", re.DOTALL)
 UNKNOWN = re.compile(r"\$[A-Za-z_({]|^\$\d")
 TEXT_FLAGS = ("--body", "-b")
 FILE_FLAGS = ("--body-file", "-F")
@@ -20,12 +21,14 @@ LIMIT = 4
 def marked(command: str) -> tuple[str, dict[str, str]]:
     texts = {}
 
-    def swap(match: re.Match) -> str:
+    def keep(text: str, rest: str = "") -> str:
         mark = f"heredoc:{len(texts)}"
-        texts[mark] = match[0].split("\n", 1)[1].rpartition(match[1])[0]
-        return f"{mark}{match[2]}"
+        texts[mark] = text
+        return f"{mark}{rest}"
 
-    return shell.HEREDOC_BODY.sub(swap, PASTED.sub(swap, command)), texts
+    for pattern in (PASTED, shell.HEREDOC_BODY):
+        command = pattern.sub(lambda m: keep(m[0].split("\n", 1)[1].rpartition(m[1])[0], m[2]), command)
+    return HERE_STRING.sub(lambda m: keep(m[2]), command), texts
 
 
 def pr_commands(command: str, cwd: str) -> Iterator[tuple[list[str], str]]:

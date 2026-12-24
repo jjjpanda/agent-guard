@@ -40,6 +40,8 @@ class PrTextTest(RepoCase):
             "cd sub && gh pr create \\\n  -F other.md": "other",
             "D=sub; gh pr create -F \"$D/other.md\"": "other",
             "gh pr create --body \"$(cat <<'EOF'\n- it's \"one\"; `two`\nEOF\n)\" --base main": "- it's \"one\"; `two`",
+            "gh pr create --body @'\nit's; here\n'@ --base main": "it's; here",
+            'gh pr edit 3 --body @"\nit\'s; "here"\n"@': 'it\'s; "here"',
             "gh pr create --body-file - <<'EOF'\npiped; in\nEOF": "piped; in",
             "cat > new.md <<'EOF'\njust; made\nEOF\ngh pr create --body-file new.md": "just; made",
             "gh pr edit 3 --title x\ngh pr edit 4 --body 'later'": "later",
