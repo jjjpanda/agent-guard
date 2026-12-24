@@ -572,6 +572,13 @@ class TeamTest(CommandCase):
         self.ok(self.HEAD, "finish", goal)
         self.assertFalse((other / ".worktrees" / "goal-1").exists())
 
+    def test_clear_reaches_the_goals_own_repo(self):
+        other, goal = self.make_other_repo(), self.start()
+        self.ok(self.HEAD, "tasks", goal, self.file([{"title": "other", "done_when": "works", "repo": str(other)}]))
+        self.ok(self.ONE, "status")
+        self.ok(self.HEAD, "clear", self.ONE, repo=other)
+        self.assertEqual(db.rows("SELECT 1 FROM agents WHERE name = ?", self.ONE), [])
+
     def test_a_bad_repo_in_the_list_saves_nothing(self):
         plain = self.repo.parent / "plain"
         plain.mkdir()

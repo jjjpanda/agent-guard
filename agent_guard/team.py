@@ -151,6 +151,11 @@ def goal_repos(goal: int, extra=()) -> list[str]:
     return list(dict.fromkeys([*(row["repo"] for row in found), *extra]))
 
 
+def nearby(repo: str, goals: list[dict]) -> tuple[list[str], str]:
+    repos = list(dict.fromkeys([repo, *(target for found in goals for target in goal_repos(found["id"]))]))
+    return repos, ", ".join("?" * len(repos))
+
+
 def check_repo(raw: str, root: Path) -> str:
     target = toplevel(resolve(raw, str(root)))
     if target is None:
@@ -476,15 +481,14 @@ def free(root: Path, args: argparse.Namespace) -> None:
 
 def clear(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
-    if not db.rows(f"SELECT 1 FROM goals g WHERE {IN_GOAL} AND g.head = ? AND g.state <> 'done'", repo, repo, args.name):
+    goals = db.rows(f"SELECT g.id FROM goals g WHERE {IN_GOAL} AND g.head = ? AND g.state <> 'done'", repo, repo, args.name)
+    if not goals:
         raise ValueError(f"{args.name} is not the head of a goal here")
     if task := holding(args.agent):
         reopen(head_task(task["id"], repo, args.name, "claimed"))
         print(f"Task {task['id']} is open again.")
-    agent_repo = task["repo"] if task else repo
-    if not db.rows(f"DELETE FROM agents WHERE name = ? AND (repo = ? OR repo IN (SELECT DISTINCT coalesce(t.task_repo, g.repo) "
-                   f"FROM goals g LEFT JOIN tasks t ON t.goal_id = g.id WHERE {IN_GOAL} AND g.head = ? AND g.state <> 'done')) RETURNING name",
-                   args.agent, agent_repo, repo, repo, args.name) and not task:
+    repos, marks = nearby(repo, goals)
+    if not db.rows(f"DELETE FROM agents WHERE name = ? AND repo IN ({marks}) RETURNING name", args.agent, *repos) and not task:
         raise ValueError(f"there is no agent {args.agent} in {repo}")
     print(f"{args.agent} is cleared.")
     tell_head(repo, args.name)
@@ -574,8 +578,7 @@ def show(repo: str, me: str) -> None:
                                free=command(repo, "free", "<number>", quoted(draft(me)), "--as", me), file=quoted(draft(me))))
     if not goals:
         print("No goal is open here.")
-    repos = list(dict.fromkeys([repo, *(target for found in goals for target in goal_repos(found["id"]))]))
-    marks = ", ".join("?" * len(repos))
+    repos, marks = nearby(repo, goals)
     held = "(SELECT id FROM tasks WHERE state = 'claimed' AND worker = agents.name)"
     for agent in db.rows(f"SELECT name, {held} AS task, {QUIET.format('last_seen, last_seen')} AS quiet FROM agents WHERE repo IN ({marks}) "
                          f"AND (last_seen > datetime('now', '-1 day') OR {held}) ORDER BY name", *repos):
