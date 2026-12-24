@@ -4,7 +4,7 @@ import threading
 import time
 
 from . import allow, db, push, risk, shell, syntax
-from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings
+from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings, under
 from .event import Decision, Event, strongest
 from .rules import private, protected
 
@@ -78,7 +78,10 @@ def first_folder(bare: str, placed: list[tuple[str, str]], cwd: str) -> str:
     if not lead or BACK.search(bare, lead.end()):
         return cwd
     first = next((here for _, here in placed if here != cwd), cwd)
-    return first if "[" not in first and (os.path.isdir(first) or "mkdir " in lead[0]) else cwd
+    made = (resolve(arg, here) for text, here in placed for name, args in [shell.command(text)] if name == "mkdir"
+            for arg in shell.operands(args))
+    exists = os.path.isdir(first) or ("$" not in first and any(under(folder, first) for folder in made))
+    return first if exists and "[" not in first else cwd
 
 
 def check_shell(command: str, cwd: str) -> list[Decision]:
