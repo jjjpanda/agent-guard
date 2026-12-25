@@ -321,16 +321,16 @@ def tell_head(repo: str, me: str) -> None:
     print(f"Next, look at everything: `{command(repo, 'status', '--as', me)}`")
 
 
-def next_wait(app: str, last: int) -> str:
+def next_wait(app: str) -> str:
     if app in WAKES:
         return "Run this in the background. You are told when it ends:"
     return f"Run this next, and give it {WAIT} seconds or more to end:"
 
 
-def wait_command(repo: str, me: str, verb: str, last: int) -> str:
+def wait_command(repo: str, me: str, verb: str) -> str:
     app = me.split("-")[0]
     seconds = WAKES.get(app, WAIT)
-    return f"{next_wait(app, last)}\n  `{command(repo, verb, '--as', me, '--wait', seconds)}`"
+    return f"{next_wait(app)}\n  `{command(repo, verb, '--as', me, '--wait', seconds)}`"
 
 
 def pause(end: float, me: str, repo: str) -> None:
@@ -347,7 +347,7 @@ def not_idle(me: str) -> None:
     db.rows("UPDATE agents SET idle_since = NULL WHERE name = ?", me)
 
 
-def stop_or_wait(root: Path, me: str, wait: int, live, ended: bool, limit: int, late: bool) -> None:
+def stop_or_wait(root: Path, me: str, live, ended: bool, limit: int, late: bool) -> None:
     if ended or late:
         leave(root, argparse.Namespace(name=me))
     if ended:
@@ -357,7 +357,7 @@ def stop_or_wait(root: Path, me: str, wait: int, live, ended: bool, limit: int, 
               f"If they want you to keep waiting, run: `{command(root, 'take', '--as', me)}`")
     else:
         print("Nothing to take yet." if live else "No goal is active here yet.")
-        print(wait_command(root, me, "take", wait))
+        print(wait_command(root, me, "take"))
 
 
 def set_up(folder: Path, root: Path, new: bool) -> None:
@@ -461,7 +461,7 @@ def take(root: Path, args: argparse.Namespace) -> None:
             break
         began = live
         pause(end, me, repo)
-    stop_or_wait(root, me, wait, live, bool(began and not live), limit, time.monotonic() >= stop)
+    stop_or_wait(root, me, live, bool(began and not live), limit, time.monotonic() >= stop)
 
 
 def done(root: Path, args: argparse.Namespace) -> None:
@@ -535,7 +535,7 @@ def tasks(root: Path, args: argparse.Namespace) -> None:
     print(f"Added task {', '.join(map(str, added))}. Agents in any app can take them:\n{takes}")
     print("Wait for existing workers. Only as a last resort, with the user's approval, start a sub-agent.")
     if args.name != USER:
-        print(f"You can take one too. To wait for results instead:\n{wait_command(repo, args.name, 'status', 0)}")
+        print(f"You can take one too. To wait for results instead:\n{wait_command(repo, args.name, 'status')}")
 
 
 def split(root: Path, args: argparse.Namespace) -> None:
@@ -714,7 +714,7 @@ def status(root: Path, args: argparse.Namespace) -> None:
             pause(end, me, repo)
     show(repo, me)
     if head_tasks(repo, me, "open", "claimed"):
-        print(f"\nTo wait for news: {wait_command(repo, me, 'status', args.wait)}")
+        print(f"\nTo wait for news: {wait_command(repo, me, 'status')}")
     elif active(repo, me) and not head_tasks(repo, me, "done", "back"):
         print(f"\nNo task is left. Add more, or if the goal is met, end it:\n  `{command(repo, 'finish', '<goal>', '--as', me)}`"
               "\nIf you open a PR, stop there. Don't chain merge or `team finish`.")

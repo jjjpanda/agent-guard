@@ -51,15 +51,14 @@ class TeamWaitsTest(CommandCase):
 
     def test_waiting(self):
         self.assertIn("--wait 1500 ", self.ok(self.ONE, "take"))
-        for wait in (0, 90, 180, 300, 600, 1500):
-            out = team.wait_command("r", self.ONE, "take", wait)
-            self.assertIn("--wait 1500 ", out)
-            self.assertIn("give it 1500 seconds or more", out)
-            self.assertNotIn("background", out)
+        out = team.wait_command("r", self.ONE, "take")
+        self.assertIn("--wait 1500 ", out)
+        self.assertIn("give it 1500 seconds or more", out)
+        self.assertNotIn("background", out)
         self.assertIn("background", self.ok(self.TWO, "take"))
         self.assertEqual(team.WAKES["antigravity"], 1500)
         self.assertIn("background", self.ok("antigravity-0001", "take"))
-        self.assertIn("--wait 1500", team.wait_command("r", "antigravity-0001", "status", 0))
+        self.assertIn("--wait 1500", team.wait_command("r", "antigravity-0001", "status"))
         goal = self.start()
         waiting = threading.Event()
         real_pause = team.pause

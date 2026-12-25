@@ -191,7 +191,9 @@ def unreviewed(root: Path, remote: str, branch: str, commit: str, row: dict | No
         return f"commit {commit[:7]} needs a review. {again}"
     if row["reviewer"] is None:
         take = allow.guard_command("review", "take", row["id"], "--as", app, "--repo", folder)
-        return f"review {row['id']} has no reviewer yet. Start a fresh helper, and tell it only this: Run `{take}` and do what it says."
+        return (f"review {row['id']} has no reviewer yet. Give the user this line to paste in a new chat, "
+                f"with that app's name after --as: Run `{take}` and do what it says. "
+                "Only as a last resort, with the user's approval, start a fresh helper with a shell and give it only that line.")
     if row["result"] is None:
         return f"{row['reviewer']} has not answered review {row['id']} yet. Wait for it. If it is gone, ask again. {again}"
     if row["result"] == "findings" and row["round"] < ROUNDS:

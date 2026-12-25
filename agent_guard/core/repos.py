@@ -10,7 +10,7 @@ VALUE_FLAGS = {
     "--upload-pack", "--upstream-remote-name",
 }
 SUBSTITUTION = re.compile(r"""'[^']*'|"(?:\\.|[^"\\$`])*"|\\.|(?<![^\s;&|(])#[^\n]*|\$\(([^()]*)\)|`(?![\r\n])([^`]*)`""")
-PLACEHOLDER = re.compile("\\$\0([0-9]+)")
+PLACEHOLDER = re.compile("\\$\1([0-9]+)")
 
 
 def collapsed(command: str) -> tuple[str, list[str]]:
@@ -20,7 +20,7 @@ def collapsed(command: str) -> tuple[str, list[str]]:
         if found.lastindex is None:
             return found[0]
         inner.append(found[found.lastindex])
-        return f"$\0{len(inner) - 1}"
+        return f"$\1{len(inner) - 1}"
 
     while (replaced := SUBSTITUTION.sub(hold, command)) != command:
         command = replaced

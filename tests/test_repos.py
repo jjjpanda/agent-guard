@@ -55,6 +55,9 @@ class RepoFoldersTest(RepoCase):
                         "echo $(date) # `git init ../x`"):
             self.assertFalse(self.denied(command), command)
 
+    def test_placeholders_hold_no_null_byte(self):
+        self.assertNotIn("\0", repos.collapsed("git init $(mktemp -d)/a `pwd`")[0])
+
     def test_temp_folders(self):
         self.assertEqual(TEMP_FOLDERS(str(self.repo)), [str(self.top / "temp"), resolve("/tmp", str(self.repo))])
 
