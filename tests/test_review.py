@@ -63,6 +63,15 @@ class ReviewTest(ReviewCase):
         db.rows("DELETE FROM agents WHERE name = 'codex-0005'")
         self.assertNotIn("in another app", self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("goal")))
 
+    def test_ask_names_a_parent_folder_worker(self):
+        parent, near = self.repo.parent.resolve().as_posix(), repo_key(self.repo) + "-near"
+        db.rows("INSERT INTO agents (name, app, repo) VALUES ('codex-0005', 'codex', ?), ('codex-0006', 'codex', ?)", parent, near)
+        ask = ("ask", "origin", "--as", "claude-0001", "--brief")
+        self.assertIn("in another app: codex-0005. One", self.ok(*ask, self.note("goal")))
+        db.rows("INSERT INTO goals (title, done_when, repo, head) VALUES ('g', 'g', ?, 'claude-0001')", repo_key(self.repo))
+        db.rows("INSERT INTO tasks (goal_id, title, done_when, past) VALUES (1, 't', 't', 'codex-0005')")
+        self.assertNotIn("in another app", self.ok(*ask, self.note("goal")))
+
     def test_second_opens_one_more_review(self):
         number = self.ask()
         self.assertIn("answer `second`", self.ok("take", number, "--as", "codex-7f3a"))

@@ -194,4 +194,80 @@ class TeamReposTest(CommandCase):
         self.assertNotIn(self.ONE, ready)
         self.assertIn("codex-0009", ready)
 
+    def make_repo_at(self, path):
+        path.mkdir(parents=True)
+        self.git("-C", str(path), "init", "-q")
+        self.git("-C", str(path), "config", "user.name", "Test")
+        self.git("-C", str(path), "config", "user.email", "test@users.noreply.github.com")
+        (path / "a.py").write_text("x = 1\n", encoding="utf-8")
+        self.git("-C", str(path), "add", "-A")
+        self.git("-C", str(path), "commit", "-q", "--no-verify", "-m", "init")
+        return path
 
+    def test_take_rejects_missing_and_non_directory_paths(self):
+        missing = self.repo.parent / "missing"
+        file_path = self.repo.parent / "plain.txt"
+        file_path.write_text("x", encoding="utf-8")
+        for bad in (missing, file_path):
+            self.assertIn("not a folder or inside a git repo", self.refused(self.ONE, "take", repo=bad))
+        parent = self.repo.parent / "code"
+        parent.mkdir()
+        self.assertIn("not inside a git repo", self.refused(self.HEAD, "status", repo=parent))
+
+    def test_take_watches_parent_folder_for_tasks_and_reviews(self):
+        parent = self.repo.parent / "code"
+        sibling = self.repo.parent / "code-other"
+        first = self.make_repo_at(parent / "alpha")
+        second = self.make_repo_at(parent / "beta")
+        outside = self.make_repo_at(sibling / "gamma")
+        self.ok(self.HEAD, "goal", self.file("g1\nd1"), repo=first)
+        self.ok(self.HEAD, "tasks", 1, self.file([{"title": "alpha task", "done_when": "ok"}]), repo=first)
+        self.ok(self.HEAD, "goal", self.file("g2\nd2"), repo=outside)
+        self.ok(self.HEAD, "tasks", 2, self.file([{"title": "gamma task", "done_when": "ok"}]), repo=outside)
+        out = self.ok(self.ONE, "take", repo=parent)
+        self.assertIn("Task 1 of goal 1: alpha task", out)
+        self.assertIn(team.command(repo_key(first), "folder", 1, "--as", self.ONE), out)
+        self.assertIn(team.command(repo_key(first), "status", "--as", self.ONE), out)
+        self.assertIn(team.command(repo_key(parent), "take", "--as", self.ONE), out)
+        review_id = db.add_review(repo_key(second), "origin", "main", "0" * 40, "1" * 40, "brief", self.HEAD)
+        db.add_review(repo_key(outside), "origin", "main", "0" * 40, "2" * 40, "outside", self.HEAD)
+        out = self.ok(self.TWO, "take", repo=parent)
+        self.assertIn(f"You hold review {review_id}", out)
+        self.assertIn(f'--repo "{repo_key(second)}"', out)
+        self.assertNotIn(f'--repo "{repo_key(parent)}"', out.splitlines()[2])
+        self.assertIn(team.command(repo_key(parent), "take", "--as", self.TWO), out)
+        self.assertIn("Task 2 of goal 2: gamma task", self.ok("codex-0003", "take", repo=sibling))
+
+    def test_take_parent_folder_waits_and_respects_case(self):
+        import os
+        parent = self.repo.parent / "code"
+        first = self.make_repo_at(parent / "alpha")
+        self.ok(self.HEAD, "goal", self.file("g1\nd1"), repo=first)
+        self.ok(self.HEAD, "tasks", 1, self.file([{"title": "alpha task", "done_when": "ok"}]), repo=first)
+        lookup = str(parent).upper() if os.name == "nt" else str(parent)
+        self.assertTrue(team.active(lookup, watch=True))
+        self.assertIn("Task 1 of goal 1: alpha task", self.ok(self.ONE, "take", repo=lookup))
+        self.assertTrue(team.worked(lookup, self.ONE, watch=True))
+        self.ok(self.HEAD, "free", 1, repo=first)
+        self.ok(self.HEAD, "stop", 1, repo=first)
+        out = self.ok(self.ONE, "take", repo=parent)
+        self.assertIn("The goal has ended. Stop here", out)
+        self.assertNotIn("--wait", out)
+        empty = self.repo.parent / "empty-parent"
+        empty.mkdir()
+        out = self.ok(self.TWO, "take", repo=empty)
+        self.assertIn("No goal is active here yet", out)
+        self.assertIn(team.command(repo_key(empty), "take", "--as", self.TWO, "--wait", 1500), out)
+
+    def test_status_and_clear_reach_a_parent_folder_worker(self):
+        self.start()
+        parent, near = self.repo.parent, self.repo.parent / (self.repo.name + "-near")
+        near.mkdir()
+        self.ok(self.ONE, "take", repo=parent)
+        self.ok(self.TWO, "take", repo=near)
+        out = self.ok(self.HEAD, "status")
+        self.assertIn(f"{self.ONE}: ready", out)
+        self.assertNotIn(self.TWO, out)
+        self.assertIn("is cleared", self.ok(self.HEAD, "clear", self.ONE))
+        self.assertIn("there is no agent", self.refused(self.HEAD, "clear", self.TWO))
+        self.assertEqual(self.names(), {self.HEAD, self.TWO})
