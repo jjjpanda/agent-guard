@@ -31,7 +31,8 @@ WORKED = ("EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE 
           "AND (g.head = r.author OR r.branch = 'goal-' || g.id) AND instr(t.past || ' ' || ifnull(t.worker, ''), {me}))")
 LATEST = ("NOT EXISTS (SELECT 1 FROM reviews n WHERE n.repo = {0}.repo AND n.remote = {0}.remote "
           "AND n.branch = {0}.branch AND n.id > {0}.id)")
-OLD = ("DELETE FROM agents WHERE name <> ? AND last_seen < datetime('now', '-1 day') "
+NAME_AGE = "-2 hours"
+OLD = (f"DELETE FROM agents WHERE name <> ? AND last_seen < datetime('now', '{NAME_AGE}') "
        "AND NOT EXISTS (SELECT 1 FROM goals WHERE head = agents.name AND state <> 'done') "
        "AND NOT EXISTS (SELECT 1 FROM tasks WHERE worker = agents.name AND state = 'claimed') "
        "AND NOT EXISTS (SELECT 1 FROM reviews WHERE agents.name IN (author, reviewer) AND result IS NULL "
@@ -629,7 +630,7 @@ def show(repo: str, me: str) -> None:
     repos, marks = nearby(repo, goals)
     held = "(SELECT id FROM tasks WHERE state = 'claimed' AND worker = agents.name)"
     for agent in db.rows(f"SELECT name, {held} AS task, {QUIET.format('last_seen, last_seen')} AS quiet FROM agents WHERE repo IN ({marks}) "
-                         f"AND (last_seen > datetime('now', '-1 day') OR {held}) ORDER BY name", *repos):
+                         f"AND (last_seen > datetime('now', '{NAME_AGE}') OR {held}) ORDER BY name", *repos):
         print(f"{agent['name']}: {'working on task ' + str(agent['task']) if agent['task'] else 'ready'}, last command {ago(agent['quiet'])} ago")
 
 
