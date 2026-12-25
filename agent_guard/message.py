@@ -15,10 +15,10 @@ SHOWN = 20
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="guard.py message", description="leave messages for other agents")
+    parser = argparse.ArgumentParser(prog="guard.py message", description="leave messages for other agents", allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     for command, run in (("send", send), ("list", show_all), ("read", read)):
-        sub = commands.add_parser(command)
+        sub = commands.add_parser(command, allow_abbrev=False)
         sub.set_defaults(run=run)
         sub.add_argument("--repo", default=".", help="repo path (default: cwd)")
         if command == "read":

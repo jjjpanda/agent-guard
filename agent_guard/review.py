@@ -59,10 +59,10 @@ NO_TESTS = " This project has no tests. Report that only if this change is compl
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="guard.py review", description="ask for a review of the commits you want to push")
+    parser = argparse.ArgumentParser(prog="guard.py review", description="ask for a review of the commits you want to push", allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     for command, run in (("ask", ask), ("take", take), ("answer", answer), ("show", show)):
-        sub = commands.add_parser(command)
+        sub = commands.add_parser(command, allow_abbrev=False)
         sub.set_defaults(run=run)
         sub.add_argument("--repo", default=".", help="repo path (default: cwd)")
         if command == "ask":

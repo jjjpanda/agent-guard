@@ -123,9 +123,12 @@ def make(root, folder: Path, start: str) -> bool:
 
 def drop(root, folder: Path, seen_from) -> list[str]:
     try:
-        if folder.exists():
+        present = folder.exists()
+        if present:
             run_git(root, "worktree", "remove", folder)
         if has_branch(root, folder.name):
+            if not present:
+                run_git(root, "worktree", "prune")
             run_git(seen_from, "branch", "-d", folder.name)
     except ValueError as error:
         return [f"Kept {folder.as_posix() if folder.exists() else 'branch ' + folder.name}: {error}"]
@@ -249,7 +252,7 @@ def claim_review(repo: str, me: str, watch: bool = False) -> int | None:
     return next((row["id"] for row in found if db.take_review(row["id"], me)), None)
 
 
-def add_tasks(goal: int, items: list[tuple[str, str, str | None]]) -> list[int]:
+def add_tasks(goal: int, items: list[tuple[str, str, str | None]], replacing: dict | None = None) -> list[int]:
     new_repos = list(dict.fromkeys(target for _, _, target in items if target))
     known, repos = goal_repos(goal), goal_repos(goal, new_repos)
     created = []
@@ -263,6 +266,11 @@ def add_tasks(goal: int, items: list[tuple[str, str, str | None]]) -> list[int]:
             make(target, folder, run_git(target, "rev-parse", "HEAD"))
         start = max(used(target, "task") for target in repos)
         with db.opened() as con:
+            if replacing and not con.execute(
+                "UPDATE tasks SET state = 'split', changed_at = CURRENT_TIMESTAMP WHERE id = ? AND state = ? AND worker IS ? RETURNING id",
+                (replacing["id"], replacing["state"], replacing["worker"]),
+            ).fetchone():
+                raise ValueError(f"task {replacing['id']} just changed. Look at `team status`, and try again")
             return [con.execute("INSERT INTO tasks (id, goal_id, title, done_when, task_repo) "
                                 "VALUES (max(?, (SELECT ifnull(max(id), 0) FROM tasks)) + 1, ?, ?, ?, ?) RETURNING id",
                                 (start, goal, title, done_when, target)).fetchone()[0]
@@ -530,8 +538,7 @@ def split(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
     task = head_task(args.task, repo, args.name, "back")
     items = task_list(root, args.file, task["goal_repo"], task["repo"])
-    added = add_tasks(task["goal_id"], items)
-    change(task, state="split")
+    added = add_tasks(task["goal_id"], items, replacing=task)
     drafts.drop(args.file)
     print(f"Task {args.task} became task {', '.join(map(str, added))}. "
           f"Its own work, if any, stays on branch task-{args.task}.")
@@ -612,14 +619,17 @@ def finish(root: Path, args: argparse.Namespace) -> None:
     for task in found:
         if task["state"] in ("open", "back"):
             print(f"Task {task['id']} was never finished.")
-        for line in drop(task["repo"], place(task["repo"], "task", task["id"]), place(task["repo"], "goal", args.goal)):
+        goal_folder = place(task["repo"], "goal", args.goal)
+        seen_from = goal_folder if goal_folder.is_dir() else task["repo"]
+        for line in drop(task["repo"], place(task["repo"], "task", task["id"]), seen_from):
             print(line)
     kept = False
     for target in goal_repos(args.goal):
         folder = place(target, "goal", args.goal)
         if has_branch(target, folder.name) and not kept_elsewhere(target, folder.name):
             kept = True
-            print(f"Its work is on branch {folder.name}, in {folder.as_posix()}. Open a PR from there, then stop. Don't chain merge or `team finish`.")
+            where = f", in {folder.as_posix()}" if folder.exists() else ""
+            print(f"Its work is on branch {folder.name}{where}. Open a PR from there, then stop. Don't chain merge or `team finish`.")
         else:
             for line in drop(target, folder, target):
                 print(line)
@@ -677,13 +687,16 @@ def told(before: dict, now: dict) -> bool:
 def status(root: Path, args: argparse.Namespace) -> None:
     me, repo = args.name, repo_key(root)
     end, before = time.monotonic() + args.wait, news(repo, me)
-    while time.monotonic() < end and head_tasks(repo, me, "open", "claimed") and not told(before, news(repo, me)):
-        if head_tasks(repo, me, "done"):
-            break
-        if letter := mail.for_name(me):
-            print(letter)
-            break
-        pause(end, me, repo)
+    if letter := mail.for_name(me):
+        print(letter)
+    else:
+        while time.monotonic() < end and head_tasks(repo, me, "open", "claimed") and not told(before, news(repo, me)):
+            if head_tasks(repo, me, "done"):
+                break
+            if letter := mail.for_name(me):
+                print(letter)
+                break
+            pause(end, me, repo)
     show(repo, me)
     if head_tasks(repo, me, "open", "claimed"):
         print(f"\nTo wait for news: {wait_command(repo, me, 'status', args.wait)}")
@@ -724,10 +737,10 @@ TYPES = {"goal": int, "task": int, "agent": full_name, "file": str}
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="guard.py team", description="share a goal between agents in any app")
+    parser = argparse.ArgumentParser(prog="guard.py team", description="share a goal between agents in any app", allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     for name, (run, *inputs) in COMMANDS.items():
-        sub = commands.add_parser(name)
+        sub = commands.add_parser(name, allow_abbrev=False)
         sub.set_defaults(run=run)
         sub.add_argument("--repo", default=".", help="repo path (default: cwd)")
         sub.add_argument("--as", dest="name", type=agent_or_user if name in AS_USER else agent_name, required=name not in ("start", "head"),
