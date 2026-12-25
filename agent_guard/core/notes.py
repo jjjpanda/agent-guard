@@ -10,7 +10,7 @@ from .state import load, session_file, update
 SHOWN = 5
 FULL = 100
 LEVELS = (50, 25, 10)
-LEFT = "agent-guard: {left}% of your context is left. Plan the rest to fit, and save what a new chat would need to know."
+LEFT = "agent-guard: {left}% of your context is left. Plan the rest to fit, save what a new chat would need to know, and stop taking new team tasks."
 GOALS = f"SELECT g.id || ' ' || g.title FROM goals g WHERE {db.IN_GOAL} AND g.state = 'active' ORDER BY g.id"
 TASKS = ("SELECT t.id || ' ' || t.title FROM tasks t JOIN goals g ON g.id = t.goal_id "
          "WHERE coalesce(t.task_repo, g.repo) = ? AND t.state = 'open' AND g.state = 'active' ORDER BY t.id")
@@ -45,15 +45,22 @@ def reached(told: int, left: int) -> int:
     return min([FULL if left > told + 10 else told, *(level for level in LEVELS if left <= level)])
 
 
+def left(app: str, session_id: str) -> int | None:
+    session = re.sub(r"[^\w-]", "", session_id)
+    with suppress(OSError, ValueError):
+        return int((state_dir().parent / f"agent-events-{user()}" / f"{app}.{session}.context").read_text(encoding="utf-8"))
+    return None
+
+
 def context(event: Event) -> list[str]:
     if event.agent_id:
         return []
-    session = re.sub(r"[^\w-]", "", event.session_id)
+    if (percent := left(event.app, event.session_id)) is None:
+        return []
     with suppress(OSError, ValueError):
-        left = int((state_dir().parent / f"agent-events-{user()}" / f"{event.app}.{session}.context").read_text(encoding="utf-8"))
         told = session_file(event.caller, "context")
-        if reached(old := load(told, FULL), left) != old:
-            old = update(told, FULL, lambda now: reached(now, left))
-            if reached(old, left) not in (old, FULL):
-                return [LEFT.format(left=left)]
+        if reached(old := load(told, FULL), percent) != old:
+            old = update(told, FULL, lambda now: reached(now, percent))
+            if reached(old, percent) not in (old, FULL):
+                return [LEFT.format(left=percent)]
     return []

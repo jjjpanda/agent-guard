@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from . import drafts, review
-from .core import db, mail
+from .core import db, mail, notes
 from .core.allow import guard_command
 from .core.config import GUARD_ROOT, draft, load, main_checkout, repo_key, resolve, same, trusted_repo
 from .core.db import IN_GOAL
@@ -21,7 +21,7 @@ POLL = 3
 STEPS = (90, 180, 300, 600)
 LONGEST = 3600
 USER = "user"
-WAKES = {"claude": 1500, "opencode": 1500}
+WAKES = {"claude": 1500, "opencode": 1500, "antigravity": 1500}
 SETUP_LIMIT = 900
 TASK = ("SELECT t.*, g.title AS goal, g.done_when AS goal_done, g.repo AS goal_repo, coalesce(t.task_repo, g.repo) AS repo, "
         "g.head, g.state AS goal_state "
@@ -47,6 +47,7 @@ If you can't start one, do this one task yourself with that line.
 Then stop, and ask the user for a new chat. Don't take another task.
 
 When the helper ends, check that the task is handed in or handed back: `{status}`
+Stop if you work directly, or under 50% context is left; only subagent-only workers keep going.
 Only then take the next task: `{take}`"""
 
 WORK = """You are {name}. Task {id} of goal {goal_id}: {title}
@@ -393,10 +394,19 @@ def folder(root: Path, args: argparse.Namespace) -> None:
     set_up(folder, root, new)
 
 
+def low_context(me: str) -> int | None:
+    found = db.rows("SELECT app, caller FROM agents WHERE name = ? AND caller IS NOT NULL", me)
+    if not found:
+        return None
+    left = notes.left(found[0]["app"], found[0]["caller"])
+    return left if left is not None and left < notes.LEVELS[0] else None
+
+
 def give_review(root: Path, me: str, number: int, watch: bool) -> None:
     not_idle(me)
     review.pass_on(Path(db.review(number)["repo"]) if watch else root, me, number)
-    print(f"\nThen take the next task: `{command(root, 'take', '--as', me)}`")
+    print("\nStop after this review if you work directly, or under 50% context is left.")
+    print(f"Only subagent-only workers take the next task: `{command(root, 'take', '--as', me)}`")
 
 
 def take(root: Path, args: argparse.Namespace) -> None:
@@ -406,9 +416,16 @@ def take(root: Path, args: argparse.Namespace) -> None:
     stop, began = time.monotonic() + limit - idle(me), active(repo, watch=watch) or worked(repo, me, watch=watch)
     end = min(stop, time.monotonic() + wait)
     while True:
-        if task := holding(me) or claim(repo, me, args.task, watch=watch):
+        if task := holding(me):
             if args.task not in (None, task["id"]):
                 print(f"You already hold task {task['id']}. Finish it, or hand it back, before you take another.\n")
+            not_idle(me)
+            return hand_over(task, me, root if watch else None)
+        if (left := low_context(me)) is not None:
+            not_idle(me)
+            print(f"Only {left}% of your context is left. Stop here, and ask the user for a new chat.")
+            return
+        if task := claim(repo, me, args.task, watch=watch):
             not_idle(me)
             return hand_over(task, me, root if watch else None)
         if args.task:
@@ -593,12 +610,12 @@ def finish(root: Path, args: argparse.Namespace) -> None:
         folder = place(target, "goal", args.goal)
         if has_branch(target, folder.name) and not kept_elsewhere(target, folder.name):
             kept = True
-            print(f"Its work is on branch {folder.name}, in {folder.as_posix()}. Push or merge that branch from there.")
+            print(f"Its work is on branch {folder.name}, in {folder.as_posix()}. Open a PR from there, then stop. Don't chain merge or `team finish`.")
         else:
             for line in drop(target, folder, target):
                 print(line)
     if kept:
-        print(f"Then drop the folder:\n  `{command(repo, 'finish', args.goal, '--as', args.name)}`")
+        print(f"After the user merges, drop the folder:\n  `{command(repo, 'finish', args.goal, '--as', args.name)}`")
 
 
 def ago(seconds: int) -> str:
@@ -662,7 +679,8 @@ def status(root: Path, args: argparse.Namespace) -> None:
     if head_tasks(repo, me, "open", "claimed"):
         print(f"\nTo wait for news: {wait_command(repo, me, 'status', args.wait)}")
     elif active(repo, me) and not head_tasks(repo, me, "done", "back"):
-        print(f"\nNo task is left. Add more, or if the goal is met, end it:\n  `{command(repo, 'finish', '<goal>', '--as', me)}`")
+        print(f"\nNo task is left. Add more, or if the goal is met, end it:\n  `{command(repo, 'finish', '<goal>', '--as', me)}`"
+              "\nIf you open a PR, stop there. Don't chain merge or `team finish`.")
 
 
 def agent_name(name: str) -> str:
