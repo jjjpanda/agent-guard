@@ -55,6 +55,31 @@ class RepoFoldersTest(RepoCase):
                         "echo $(date) # `git init ../x`"):
             self.assertFalse(self.denied(command), command)
 
+    def test_allows_escaped_and_quoted_backticks(self):
+        for command in (r'git commit -m "docs: explain \`git init D:/elsewhere\`"',
+                        r'git commit -m "it\'s $5: \`git init D:/elsewhere\`"', r"echo \`git init ../x\`",
+                        r"git commit -m $'it\'s `git init ../x`'",
+                        'git commit -m "$(date) \\`git init ../x\\`"',
+                        "echo \"\\`a\\`\" && echo 'run `git init ../x`'"):
+            self.assertFalse(self.denied(command), command)
+
+    def test_allows_powershell_here_strings(self):
+        for command in ("git commit -m @'\nit's `git init ../x` here\n'@",
+                        "git commit -m @'\r\nit's `git init ../x` here\r\n'@",
+                        "$m = @'\ndon't `git init ../x`\nwon't\n'@\ngit commit -m $m",
+                        "git commit -m @'\ngit init ../x\n'@",
+                        "git commit -m @\"\nit's `git init ../x` here\n\"@"):
+            self.assertFalse(self.denied(command), command)
+        for command in ("git commit -m @'\nit's `n\n'@; git init ../x", "git commit -m @\"\n$(git init ../x)\n\"@",
+                        "iex @'\ngit init ../x\n'@"):
+            self.assertTrue(self.denied(command), command)
+
+    def test_blocks_escaped_backticks_that_still_run(self):
+        for command in (r'bash -c "echo \`git init ../x\`"', r'eval "\`git init ../x\`"', "bash -c 'echo `git init ../x`'",
+                        r'echo \\`git init ../x`', r'echo "\\`git init ../x`"',
+                        r'git commit -m "\`a\`" && git init ../x', 'git commit -m "it\'s `git init ../x`"'):
+            self.assertTrue(self.denied(command), command)
+
     def test_placeholders_hold_no_null_byte(self):
         self.assertNotIn("\0", repos.collapsed("git init $(mktemp -d)/a `pwd`")[0])
 
