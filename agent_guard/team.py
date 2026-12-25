@@ -500,7 +500,6 @@ def leave(root: Path, args: argparse.Namespace) -> None:
     with db.opened() as con:
         tasks = con.execute("UPDATE tasks SET state = 'open', past = trim(past || ' ' || worker), worker = NULL, "
                             "changed_at = CURRENT_TIMESTAMP WHERE state = 'claimed' AND worker = ? RETURNING id", (args.name,)).fetchall()
-        con.execute("UPDATE reviews SET reviewer = NULL, changed_at = CURRENT_TIMESTAMP WHERE reviewer = ? AND result IS NULL", (args.name,))
         con.execute("DELETE FROM agents WHERE name = ?", (args.name,))
     for task in tasks:
         print(f"Task {task[0]} is open again. Its folder is kept.")
@@ -619,6 +618,7 @@ def route_feedback(goal: dict, target: str, number: int, newest: str) -> None:
                  "has commits that the PR lacks, hand the task back. Commit the accepted fixes. Don't push.")
     item = (f"Address feedback on PR #{number}", done_when, None if target == goal["repo"] else target)
     try:
+        make(target, place(target, "goal", goal["id"]), f"goal-{goal['id']}")
         task = add_tasks(goal["id"], [item])[0]
     except (sqlite3.Error, ValueError, OSError):
         db.rows("DELETE FROM prs WHERE goal_id = ? AND repo = ?", *key)
