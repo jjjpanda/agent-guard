@@ -1,6 +1,7 @@
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
+from agent_guard import review
 from agent_guard.core import db
 from agent_guard.core.config import repo_key
 
@@ -8,6 +9,17 @@ from .review_cases import ReviewCase
 
 
 class ReviewTest(ReviewCase):
+    def test_review_helpers_require_user_approval(self):
+        out = self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("goal"))
+        self.assertIn("Give the user this line to paste in a fresh chat", out)
+        self.assertIn("Only as a last resort, with the user's approval", out)
+        number = db.newest_review(repo_key(self.repo), "origin", self.head())["id"]
+        self.ok("take", number, "--as", "codex-7f3a")
+        out = self.ok("answer", number, "--as", "codex-7f3a", "second")
+        self.assertIn("Give the user this line to paste in a new chat", out)
+        self.assertIn("Only as a last resort, with the user's approval", out)
+        self.assertIn("Only as a last resort, with the user's approval", review.PASS_ON)
+
     def test_push_follows_the_newest_review(self):
         self.assertIn("review ask origin --as claude --brief", self.push("git push").reason)
         number = self.ask()

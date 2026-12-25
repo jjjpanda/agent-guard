@@ -50,8 +50,12 @@ class TeamWaitsTest(CommandCase):
         self.assertEqual(self.states()[3], ("claimed", "codex-0003"))
 
     def test_waiting(self):
-        self.assertIn("--wait 90 ", self.ok(self.ONE, "take"))
-        self.assertIn("--wait 300 ", team.wait_command("r", self.ONE, "take", 180))
+        self.assertIn("--wait 1500 ", self.ok(self.ONE, "take"))
+        for wait in (0, 90, 180, 300, 600, 1500):
+            out = team.wait_command("r", self.ONE, "take", wait)
+            self.assertIn("--wait 1500 ", out)
+            self.assertIn("give it 1500 seconds or more", out)
+            self.assertNotIn("background", out)
         self.assertIn("background", self.ok(self.TWO, "take"))
         self.assertEqual(team.WAKES["antigravity"], 1500)
         self.assertIn("background", self.ok("antigravity-0001", "take"))
@@ -73,6 +77,7 @@ class TeamWaitsTest(CommandCase):
             began = time.monotonic()
             out = self.ok(self.ONE, "take", "--wait", 30)
             self.assertIn("The goal has ended. Stop here", out)
+            self.assertEqual(db.rows("SELECT name FROM agents WHERE name = ?", self.ONE), [])
             self.assertNotIn("--wait", out)
             self.assertLess(time.monotonic() - began, 10)
             timer.result()
@@ -81,7 +86,7 @@ class TeamWaitsTest(CommandCase):
         for wait in (0, 1):
             out = self.ok(self.ONE, "take", "--wait", wait)
             self.assertIn("No goal is active here yet", out)
-            self.assertIn("--wait 90 ", out)
+            self.assertIn("--wait 1500 ", out)
 
     def test_a_worker_that_asks_after_the_end_is_told_to_stop(self):
         goal = self.start("one")
@@ -109,6 +114,7 @@ class TeamWaitsTest(CommandCase):
         self.idle_for(5400)
         out = self.ok(self.ONE, "take", "--wait", 30)
         self.assertIn("nothing to do for 90 min", out)
+        self.assertEqual(db.rows("SELECT name FROM agents WHERE name = ?", self.ONE), [])
         self.assertNotIn("--wait", out)
         self.assertIn("--wait", self.ok(self.ONE, "take"))
 
@@ -220,6 +226,7 @@ class TeamWaitsTest(CommandCase):
         (folder / "opencode.s1.context").write_text("49", encoding="utf-8")
         out = self.ok(self.TWO, "take")
         self.assertIn("Only 49% of your context is left. Stop here", out)
+        self.assertEqual(db.rows("SELECT name FROM agents WHERE name = ?", self.TWO), [])
         self.assertEqual(self.states()[1], ("open", None))
         db.rows("UPDATE tasks SET state = 'claimed', worker = ?", self.TWO)
         self.assertIn("Task 1 of", self.ok(self.TWO, "take"))
