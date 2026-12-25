@@ -1,7 +1,6 @@
 import contextlib
 import io
 import json
-import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
