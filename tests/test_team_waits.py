@@ -1,6 +1,4 @@
-import json
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -9,12 +7,9 @@ from unittest import mock
 
 from agent_guard import team
 from agent_guard.core import db
-from agent_guard.core.allow import guard_command
 from agent_guard.core.config import repo_key
-from agent_guard.core.event import Event
-from agent_guard.core.guard import decide
 
-from .team_cases import CommandCase, KILLED, RACE, ROOT, TeamCase
+from .team_cases import CommandCase, KILLED, ROOT
 
 
 class TeamWaitsTest(CommandCase):

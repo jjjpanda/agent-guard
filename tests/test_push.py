@@ -3,10 +3,6 @@ import io
 import shutil
 import subprocess
 
-from agent_guard.core import allow, db
-from agent_guard.core.config import repo_key, store_dir
-from agent_guard.core.event import Event
-from agent_guard.core.guard import decide
 from agent_guard.gate import files, main
 
 from .helpers import IDENTITY

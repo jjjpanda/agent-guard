@@ -7,8 +7,7 @@ from agent_guard.core.event import Event
 from agent_guard.core.guard import decide
 from agent_guard.gate import files
 
-from .helpers import IDENTITY
-from .push_cases import FAILING, PASSING, PushCase
+from .push_cases import PASSING, PushCase
 
 
 class PushCheckTest(PushCase):

@@ -1,18 +1,15 @@
 import contextlib
 import io
 import json
-import subprocess
-from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 from agent_guard import review
-from agent_guard.core import allow, db, prose
+from agent_guard.core import db, prose
 from agent_guard.core.config import draft, repo_key
 from agent_guard.core.event import Event
 from agent_guard.core.guard import decide
-from agent_guard.gate import files
 
-from .push_cases import PASSING, PushCase
+from .push_cases import PushCase
 
 FOUND = [{"path": "a.py", "line": 1, "kind": "bug", "summary": "x is wrong", "evidence": "b.py expects 2"}]
 

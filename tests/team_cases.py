@@ -1,22 +1,13 @@
 import contextlib
 import io
 import json
-import re
-import shutil
-import subprocess
-import sys
-import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
 from agent_guard import team
 from agent_guard.adapters import antigravity, claude, codex, opencode
 from agent_guard.core import db, prose
-from agent_guard.core.allow import guard_command
-from agent_guard.core.config import draft, repo_key
-from agent_guard.core.event import Event
-from agent_guard.core.guard import decide
+from agent_guard.core.config import draft
 
 from .helpers import RepoCase
 

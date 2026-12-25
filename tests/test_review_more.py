@@ -1,17 +1,12 @@
-import contextlib
-import io
 import json
 import re
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
-from unittest import mock
 
-from agent_guard import review
-from agent_guard.core import allow, db, prose
+from agent_guard.core import allow, db
 from agent_guard.core.config import draft, repo_key
 from agent_guard.gate import files
 
-from .push_cases import PASSING, PushCase
+from .push_cases import PASSING
 from .review_cases import FOUND, ReviewCase
 
 

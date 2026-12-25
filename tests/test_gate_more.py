@@ -11,7 +11,7 @@ from unittest import mock
 
 from agent_guard import scanners
 from agent_guard.core import verification
-from agent_guard.core.config import GUARD_ROOT, enabled, load
+from agent_guard.core.config import enabled, load
 from agent_guard.gate import files, main, tools
 from agent_guard.gate.install import check_hooks, current, ensure_global, global_command, global_set, installed, launcher, launcher_text, python_on_path, sync_global, write_command
 
