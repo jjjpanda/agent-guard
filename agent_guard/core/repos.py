@@ -9,7 +9,6 @@ VALUE_FLAGS = {
     "--object-format", "--origin", "--reason", "--ref-format", "--reference", "--separate-git-dir", "--template",
     "--upload-pack", "--upstream-remote-name",
 }
-# Quoted text, escapes and comments are matched first, so they stay as they are. A backtick at a line end is PowerShell's, not a pair.
 SUBSTITUTION = re.compile(r"""'[^']*'|"(?:\\.|[^"\\$`])*"|\\.|(?<![^\s;&|(])#[^\n]*|\$\(([^()]*)\)|`(?![\r\n])([^`]*)`""")
 PLACEHOLDER = re.compile("\\$\0([0-9]+)")
 
