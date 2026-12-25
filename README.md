@@ -149,7 +149,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 | Worker | `take [task] [--wait <seconds>]` | Claims a task or shows the one you hold. If none is open, takes a review of someone else's work |
 | Worker | `folder <task>` | Makes your task's folder and branch. Each run prints the work steps |
 | Worker | `done`, `note`, `back` `<task> <file>` | Hands in the result, saves why it is stuck, or hands the task back |
-| Worker | `leave` | Leaves the queue. Its open task and review can be taken again |
+| Worker | `leave` | Leaves the queue. Its open task can be taken again. Its open review stays assigned to it |
 | User | `start <goal>`, `head <goal> <name>` | Restarts a stopped goal, or picks a new head. Always asks |
 
 - **Folders:** goal 3 is on branch `goal-3` in `<repo>/.worktrees/goal-3`. After `take 12`, run `folder 12` to make branch `task-12` and its folder beside `goal-3`. Git ignores both folders. If `folder` fails, you keep the task and can try again.
