@@ -7,7 +7,7 @@ from unittest import mock
 
 from agent_guard import team
 from agent_guard.core import db
-from agent_guard.core.config import repo_key
+from agent_guard.core.config import repo_key, state_dir, user
 
 from .team_cases import CommandCase, KILLED, ROOT
 
@@ -52,6 +52,9 @@ class TeamWaitsTest(CommandCase):
         self.assertIn("--wait 90 ", self.ok(self.ONE, "take"))
         self.assertIn("--wait 300 ", team.wait_command("r", self.ONE, "take", 180))
         self.assertIn("background", self.ok(self.TWO, "take"))
+        self.assertEqual(team.WAKES["antigravity"], 1500)
+        self.assertIn("background", self.ok("antigravity-0001", "take"))
+        self.assertIn("--wait 1500", team.wait_command("r", "antigravity-0001", "status", 0))
         goal = self.start()
         with ThreadPoolExecutor(1) as pool:
             timer = pool.submit(lambda: (time.sleep(0.4), db.rows("UPDATE goals SET state = 'stopped' WHERE id = ?", goal)))
@@ -178,4 +181,34 @@ class TeamWaitsTest(CommandCase):
             self.start("one")
             out = self.take_and_prepare(self.ONE, 1)
         self.assertEqual(out.count(f'"{(self.repo.parent / "a b").as_posix()}/draft.md"'), 4)
+
+    def test_lead_stops_after_pr_create(self):
+        goal = self.start()
+        out = self.ok(self.HEAD, "status")
+        self.assertIn("open a PR, stop there", out)
+        self.assertIn("Don't chain merge or `team finish`", out)
+        self.git("-C", str(self.folder(f"goal-{goal}")), "commit", "-q", "--allow-empty", "--no-verify", "-m", "work")
+        out = self.ok(self.HEAD, "finish", goal)
+        self.assertIn("Open a PR from there, then stop", out)
+        self.assertIn("Don't chain merge or `team finish`", out)
+
+    def test_direct_worker_stops_and_low_context_stops_looping(self):
+        goal = self.start("one")
+        out = self.ok(self.ONE, "take")
+        self.assertIn("if you have worked directly on a task", out)
+        self.assertIn("only subagent-only workers keep going", out)
+        self.ok(self.TWO, "status")
+        folder = state_dir().parent / f"agent-events-{user()}"
+        folder.mkdir(exist_ok=True)
+        db.rows("UPDATE agents SET caller = 's1' WHERE name = ?", self.TWO)
+        (folder / "opencode.s1.context").write_text("50", encoding="utf-8")
+        db.add_review(self.repo.as_posix(), "origin", f"goal-{goal + 1}", "0" * 40, "1" * 40, "brief", self.HEAD)
+        self.assertIn("Stop after this review if you have worked directly on a task", self.ok(self.TWO, "take"))
+        self.ok(self.HEAD, "free", 1)
+        (folder / "opencode.s1.context").write_text("49", encoding="utf-8")
+        out = self.ok(self.TWO, "take")
+        self.assertIn("Only 49% of your context is left. Stop here", out)
+        self.assertEqual(self.states()[1], ("open", None))
+        db.rows("UPDATE tasks SET state = 'claimed', worker = ?", self.TWO)
+        self.assertIn("Task 1 of", self.ok(self.TWO, "take"))
 
