@@ -122,8 +122,8 @@ class ContextTest(NotesCase):
             found = list(pool.map(lambda _: notes.context(Event("read", session_id="s1", app="claude")), range(16)))
         self.assertEqual(sum(map(len, found)), 1)
 
-    def test_note_tells_workers_to_stop_taking_tasks(self):
-        self.assertIn("stop taking new team tasks", notes.LEFT)
+    def test_left_reads_context_file_and_note_stays_generic(self):
+        self.assertNotIn("team tasks", notes.LEFT)
         self.left("claude", 49)
         self.assertEqual(notes.left("claude", "s1"), 49)
         self.assertIsNone(notes.left("claude", "missing"))

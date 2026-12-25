@@ -195,6 +195,7 @@ class TeamWaitsTest(CommandCase):
     def test_direct_worker_stops_and_low_context_stops_looping(self):
         goal = self.start("one")
         out = self.ok(self.ONE, "take")
+        self.assertIn("if you have worked directly on a task", out)
         self.assertIn("only subagent-only workers keep going", out)
         self.ok(self.TWO, "status")
         folder = state_dir().parent / f"agent-events-{user()}"
@@ -202,7 +203,7 @@ class TeamWaitsTest(CommandCase):
         db.rows("UPDATE agents SET caller = 's1' WHERE name = ?", self.TWO)
         (folder / "opencode.s1.context").write_text("50", encoding="utf-8")
         db.add_review(self.repo.as_posix(), "origin", f"goal-{goal + 1}", "0" * 40, "1" * 40, "brief", self.HEAD)
-        self.assertIn("Stop after this review if you work directly", self.ok(self.TWO, "take"))
+        self.assertIn("Stop after this review if you have worked directly on a task", self.ok(self.TWO, "take"))
         self.ok(self.HEAD, "free", 1)
         (folder / "opencode.s1.context").write_text("49", encoding="utf-8")
         out = self.ok(self.TWO, "take")

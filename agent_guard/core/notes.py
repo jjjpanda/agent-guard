@@ -10,7 +10,7 @@ from .state import load, session_file, update
 SHOWN = 5
 FULL = 100
 LEVELS = (50, 25, 10)
-LEFT = "agent-guard: {left}% of your context is left. Plan the rest to fit, save what a new chat would need to know, and stop taking new team tasks."
+LEFT = "agent-guard: {left}% of your context is left. Plan the rest to fit, and save what a new chat would need to know."
 GOALS = f"SELECT g.id || ' ' || g.title FROM goals g WHERE {db.IN_GOAL} AND g.state = 'active' ORDER BY g.id"
 TASKS = ("SELECT t.id || ' ' || t.title FROM tasks t JOIN goals g ON g.id = t.goal_id "
          "WHERE coalesce(t.task_repo, g.repo) = ? AND t.state = 'open' AND g.state = 'active' ORDER BY t.id")

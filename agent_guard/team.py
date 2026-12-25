@@ -47,7 +47,7 @@ If you can't start one, do this one task yourself with that line.
 Then stop, and ask the user for a new chat. Don't take another task.
 
 When the helper ends, check that the task is handed in or handed back: `{status}`
-Stop if you work directly, or under 50% context is left; only subagent-only workers keep going.
+Stop if you have worked directly on a task, or under 50% context is left; only subagent-only workers keep going.
 Only then take the next task: `{take}`"""
 
 WORK = """You are {name}. Task {id} of goal {goal_id}: {title}
@@ -399,13 +399,13 @@ def low_context(me: str) -> int | None:
     if not found:
         return None
     left = notes.left(found[0]["app"], found[0]["caller"])
-    return left if left is not None and left < notes.LEVELS[0] else None
+    return left if left is not None and left < 50 else None
 
 
 def give_review(root: Path, me: str, number: int, watch: bool) -> None:
     not_idle(me)
     review.pass_on(Path(db.review(number)["repo"]) if watch else root, me, number)
-    print("\nStop after this review if you work directly, or under 50% context is left.")
+    print("\nStop after this review if you have worked directly on a task, or under 50% context is left.")
     print(f"Only subagent-only workers take the next task: `{command(root, 'take', '--as', me)}`")
 
 
