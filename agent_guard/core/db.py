@@ -1,6 +1,7 @@
 import re
 import sqlite3
 import sys
+import zlib
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
@@ -86,6 +87,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   told_at    TEXT
 )""")
 ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"))
+VERSION = zlib.crc32(repr((TABLES, ADDED)).encode()) & 0x7FFFFFFF
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
 REVIEW = ("SELECT *, (SELECT count(*) FROM reviews p WHERE p.repo = reviews.repo AND p.remote = reviews.remote "
@@ -121,17 +123,25 @@ def add_column(con, table: str, column: str) -> None:
             raise
 
 
+def set_up(con) -> None:
+    mode = None
+    with suppress(sqlite3.OperationalError):
+        mode = con.execute("PRAGMA journal_mode = WAL").fetchone()
+    for table in TABLES:
+        con.execute(table)
+    for table, column in ADDED:
+        add_column(con, table, column)
+    if mode == ("wal",):
+        con.execute(f"PRAGMA user_version = {VERSION}")
+
+
 @contextmanager
 def opened(wait: float = 5):
     notes_dir().mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(store_dir() / "agent-guard.db", timeout=wait)) as con, con:
-        with suppress(sqlite3.OperationalError):
-            con.execute("PRAGMA journal_mode = WAL")
+        if con.execute("PRAGMA user_version").fetchone() != (VERSION,):
+            set_up(con)
         con.create_function("under", 2, lambda path, root: bool(path and root) and under(path, root))
-        for table in TABLES:
-            con.execute(table)
-        for table, column in ADDED:
-            add_column(con, table, column)
         yield con
 
 
