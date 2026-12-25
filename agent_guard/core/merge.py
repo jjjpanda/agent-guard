@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import time
 
@@ -38,7 +39,7 @@ def found(words: list[str], cwd: str) -> dict:
 
 
 def tests(result: dict, states: set[str]) -> str:
-    runs = sorted(result.get("statusCheckRollup") or [], key=lambda run: run.get("startedAt") or "")
+    runs = sorted(result.get("statusCheckRollup") or [], key=lambda run: run.get("startedAt") or run.get("createdAt") or "")
     newest = {(run.get("workflowName"), run.get("name") or run.get("context")): run for run in runs}
     return ", ".join(str(name) for (_, name), run in newest.items()
                      if (run.get("conclusion") or run.get("status") or run.get("state")) in states)
@@ -57,7 +58,7 @@ def blockers(result: dict) -> list[str]:
 
 
 def check(event: Event) -> Decision:
-    if "gh" not in event.command or " merge" not in event.command:
+    if "gh" not in event.command or not re.search(r"\smerge\b", event.command):
         return Decision()
     command = expanded(strip_redirects(pr.marked(event.command)[0]))
     for args, cwd in pr.pr_commands(command, event.cwd, ("merge",)):

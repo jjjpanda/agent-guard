@@ -5,7 +5,7 @@ from itertools import groupby
 from pathlib import Path
 
 from . import allow, prose, shell
-from .config import enabled, for_path, resolve
+from .config import enabled, for_path, resolve, same
 from .event import Decision, Event
 
 BREAKS = ";&|()<>\n"
@@ -52,13 +52,20 @@ def flag_value(args: list[str], flags: tuple[str, ...]) -> str:
     return ""
 
 
+def mentions(file: str, cwd: str, command: str) -> int:
+    name = re.escape(Path(file).name)
+    found = re.findall(rf"""(?<![\w.-])(?:{re.escape(file)}|[^\s"'=<>;&|()]*(?<![\w.-]){name})(?![\w.-])""", command)
+    target = resolve(file, cwd)
+    return sum("/" not in path.replace("\\", "/") or same(resolve(path, cwd), target) for path in found)
+
+
 def body(args: list[str], cwd: str, command: str, texts: dict[str, str]) -> str:
     if text := flag_value(args, TEXT_FLAGS):
         return texts.get(text) or ("" if UNKNOWN.search(text) else text.replace("\\`", "`"))
     file = flag_value(args, FILE_FLAGS)
     if file == "-":
         return next((texts[arg] for arg in args if arg in texts), "")
-    uses = command.count(Path(file).name) if file else 0
+    uses = mentions(file, cwd, command) if file else 0
     if uses == 2 and (made := re.search(rf"""(?<!>)> ?["']?{re.escape(file)}["']? (heredoc:\d+)""", command)):
         return texts.get(made[1], "")
     if uses != 1:
@@ -80,7 +87,7 @@ def problems(text: str, cwd: str) -> list[str]:
 
 
 def check(event: Event) -> Decision:
-    if "gh" not in event.command or " pr " not in event.command:
+    if "gh" not in event.command or not re.search(r"\spr\s", event.command):
         return Decision()
     command, texts = marked(event.command)
     command = shell.expanded(command)
