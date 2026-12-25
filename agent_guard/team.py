@@ -611,6 +611,13 @@ def start(root: Path, args: argparse.Namespace) -> None:
     print(f"Goal {args.goal} is active again.")
 
 
+def handoff(root: Path, args: argparse.Namespace) -> None:
+    one_goal(args.goal, repo_key(root), args.name)
+    db.save_handoff(args.goal, args.name, drafts.text(root, args.file))
+    drafts.drop(args.file)
+    print(f"Goal {args.goal}: Needs lead. Handoff saved. Ask the user: `{command(repo_key(root), 'head', args.goal, '<agent>')}`")
+
+
 def head(root: Path, args: argparse.Namespace) -> None:
     one_goal(args.goal, repo_key(root))
     db.rows("UPDATE goals SET head = ? WHERE id = ?", args.agent, args.goal)
@@ -672,7 +679,10 @@ def show(repo: str, me: str) -> None:
     goals = db.rows(f"SELECT g.* FROM goals g WHERE {IN_GOAL} AND g.state <> 'done' ORDER BY g.id", repo, repo)
     for found in goals:
         folder = place(found["repo"], "goal", found["id"])
-        print(f"Goal {found['id']}, {found['state']}, head {found['head']}: {found['title']}\n  Folder: {folder.as_posix()}")
+        lead = f"head {found['head']}" if found["head"] else "Needs lead"
+        print(f"Goal {found['id']}, {found['state']}, {lead}: {found['title']}\n  Folder: {folder.as_posix()}")
+        if found["handoff"]:
+            print(f"  Handoff: {found['handoff']}")
         times = "ifnull(t.last_seen, t.changed_at), t.changed_at, ifnull((SELECT last_seen FROM agents WHERE name = t.worker), t.changed_at)"
         for task in db.rows(TASK.replace("SELECT t.*", f"SELECT t.*, {QUIET.format(times)} AS quiet") + "WHERE g.id = ? ORDER BY t.id", found["id"]):
             show_task(task)
@@ -745,7 +755,7 @@ COMMANDS = {
     "merged": (merged, "task"), "free": (free, "task", "file?"), "clear": (clear, "agent"), "stop": (stop, "goal"),
     "finish": (finish, "goal"), "take": (take, "task?", "wait"), "folder": (folder, "task"),
     "done": (done, "task", "file"), "note": (note, "task", "file"), "back": (back, "task", "file"),
-    "start": (start, "goal"), "head": (head, "goal", "agent"), "leave": (leave,),
+    "start": (start, "goal"), "head": (head, "goal", "agent"), "handoff": (handoff, "goal", "file"), "leave": (leave,),
 }
 AS_USER = {"clear", "free", "stop", "finish", "tasks"}
 TYPES = {"goal": int, "task": int, "agent": full_name, "file": str}

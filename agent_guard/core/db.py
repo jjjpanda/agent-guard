@@ -51,6 +51,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   done_when TEXT NOT NULL,
   repo      TEXT NOT NULL,
   head      TEXT NOT NULL,
+  handoff   TEXT,
   state     TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'stopped', 'done'))
 )""", """CREATE TABLE IF NOT EXISTS tasks (
   id         INTEGER PRIMARY KEY,
@@ -86,7 +87,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   told_at    TEXT
 )""")
-ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"))
+ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"), ("goals", "handoff"))
 VERSION = zlib.crc32(repr((TABLES, ADDED)).encode()) & 0x7FFFFFFF
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
@@ -188,6 +189,13 @@ def rows(sql: str, *values) -> list[dict]:
     with opened() as con:
         con.row_factory = sqlite3.Row
         return [dict(row) for row in con.execute(sql, values).fetchall()]
+
+
+def save_handoff(number: int, head: str, text: str) -> None:
+    with opened() as con:
+        if not con.execute("UPDATE goals SET handoff = ?, head = '' WHERE id = ? AND head = ? AND state <> 'done'",
+                           (text, number, head)).rowcount:
+            raise ValueError(f"goal {number} is done or {head} is no longer its head")
 
 
 def save_check(repo: str, remote: str, commit: str, base: str, result: str) -> None:

@@ -214,7 +214,7 @@ class FreezeTest(RepoCase):
         store_dir().mkdir(parents=True)
         old_tasks = db.TABLES[6].replace("  task_repo  TEXT,\n", "")
         with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
-            con.execute(db.TABLES[5])
+            con.execute(db.TABLES[5].replace("  handoff   TEXT,\n", ""))
             con.execute(old_tasks)
             con.execute(db.TABLES[4].replace("  idle_since TEXT,\n  caller    TEXT,\n", ""))
             con.execute("INSERT INTO goals (id, title, done_when, repo, head) VALUES (1, 'g', 'd', '/r', 'h')")
@@ -232,6 +232,7 @@ class FreezeTest(RepoCase):
         with db.opened() as con:
             cols = [row[1] for row in con.execute("PRAGMA table_info(tasks)")]
             self.assertIn("task_repo", cols)
+            self.assertEqual(con.execute("SELECT head, handoff FROM goals WHERE id = 1").fetchone(), ("h", None))
             self.assertLessEqual({"idle_since", "caller"}, {row[1] for row in con.execute("PRAGMA table_info(agents)")})
             con.execute("INSERT INTO tasks (id, goal_id, title, done_when) VALUES (2, 1, 'legacy', 'd')")
             rows = con.execute("SELECT id, task_repo FROM tasks ORDER BY id").fetchall()

@@ -145,6 +145,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 | Head | `free <task> [file]` | Opens a task again, with a note |
 | Head | `clear <agent>` | Removes a dead agent, and opens its task again |
 | Head | `stop <goal>`, `finish <goal>` | Ends a goal |
+| Head | `handoff <goal> <file>` | Saves a handoff note and releases the goal to Needs lead |
 | Worker | `take [task] [--wait <seconds>]` | Claims a task or shows the one you hold. If none is open, takes a review of someone else's work |
 | Worker | `folder <task>` | Makes your task's folder and branch. Each run prints the work steps |
 | Worker | `done`, `note`, `back` `<task> <file>` | Hands in the result, saves why it is stuck, or hands the task back |
@@ -157,6 +158,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 - **Setup:** in trusted repos, `folder` runs `setup_command` once when it makes the task folder. To install packages, for example, set `setup_command = "npm ci"` in the repo's `.agents/guard.toml`.
 - **Idle workers:** a worker that finds no task or review for 1.5 hours stops, and tells you. To change that, set `worker_idle_limit`, in seconds, in `guard.toml`. A head that waits has no limit.
 - **Dead agents:** no claim expires. `status` shows how long each one has been quiet, and the head clears it.
+- **Lead handoff:** the head writes context and next steps to a draft, then runs `handoff <goal> <file>`. The goal shows Needs lead until the user runs `head <goal> <name>`. Its tasks and folders stay in place, and `status` shows the handoff note for the next head.
 - **Old names:** a name unseen for 2 hours goes at the next sign-in, unless it leads a goal, holds a task or has an open review. It comes back when used again.
 - **As the user:** the user can run `clear`, `free`, `stop`, `finish` and `tasks` on any goal with `--as user`. The guard asks if an agent does.
 - **Files:** each `<file>` is a [draft](#drafts).
