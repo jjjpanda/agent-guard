@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from agent_guard.adapters import claude
-from agent_guard.core import allow, brevity, loop, prose
+from agent_guard.core import allow, brevity, loop, notes, prose
 from agent_guard.core.event import USER
 from agent_guard.core.rules import MANUAL_ONLY
 from agent_guard.core.state import load, session_file
@@ -173,6 +173,7 @@ class AdapterTest(RepoCase):
         self.assertIn("Act as a self", brevity.SELF)
         self.assertIn("replies, docs, specs and PRs.\n", brevity.SELF)
         self.assertNotIn("Human owns the boundaries", brevity.SELF)
+        self.enterContext(mock.patch.object(notes, "start", return_value=""))
         note = brevity.UNTRUSTED.format(root=self.repo.as_posix())
         def context():
             return claude.handle(payload)["hookSpecificOutput"]["additionalContext"]

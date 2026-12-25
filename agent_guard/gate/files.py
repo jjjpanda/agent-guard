@@ -9,13 +9,13 @@ HISTORY = ("-c", "log.showRoot=true", "log", "-p", "-U0", "--no-color", "--no-ex
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 
 
-def git(root, *args, codes=(0,)) -> str | None:
+def git(root, *args, codes=(0,), timeout=None) -> str | None:
     try:
         out = subprocess.run(
             ["git", "-c", "core.quotePath=false", "-c", "diff.noprefix=false", "-C", str(root), *args],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None
     return out.stdout if out.returncode in codes else None
 

@@ -127,7 +127,8 @@ async function addContext(state, event) {
   const first = !state.seen.has(event.sessionID);
   state.seen.add(event.sessionID);
   const cwd = await sessionCwd(state, event.sessionID);
-  const payload = { event: "context", session: event.sessionID, cwd, first };
+  const agent_id = event.sessionID === (await rootSession(state, event.sessionID)) ? "" : event.sessionID;
+  const payload = { event: "context", session: event.sessionID, agent_id, cwd, first };
   const result = await runGuard(payload).catch(() => ({}));
   if (result?.text) event.system.push({ type: "text", text: result.text });
 }

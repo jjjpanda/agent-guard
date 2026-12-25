@@ -12,6 +12,7 @@ from . import drafts, review
 from .core import db, mail
 from .core.allow import guard_command
 from .core.config import GUARD_ROOT, draft, load, main_checkout, repo_key, resolve, same, trusted_repo
+from .core.db import IN_GOAL
 from .gate.files import git, toplevel
 from .gate.tools import bounded, test_env
 from .review import APPS, NAME
@@ -25,7 +26,6 @@ SETUP_LIMIT = 900
 TASK = ("SELECT t.*, g.title AS goal, g.done_when AS goal_done, g.repo AS goal_repo, coalesce(t.task_repo, g.repo) AS repo, "
         "g.head, g.state AS goal_state "
         "FROM tasks t JOIN goals g ON g.id = t.goal_id ")
-IN_GOAL = "(g.repo = ? OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND gt.task_repo = ?))"
 WORKED = ("EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE "
           "(g.repo = r.repo OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND gt.task_repo = r.repo)) "
           "AND (g.head = r.author OR r.branch = 'goal-' || g.id) AND instr(t.past || ' ' || ifnull(t.worker, ''), {me}))")
