@@ -421,6 +421,12 @@ def folder(root: Path, args: argparse.Namespace) -> None:
     set_up(folder, root, new)
 
 
+def give_review(root: Path, me: str, number: int, watch: bool) -> None:
+    not_idle(me)
+    review.pass_on(Path(db.review(number)["repo"]) if watch else root, me, number)
+    print(f"\nThen take the next task: `{command(root, 'take', '--as', me)}`")
+
+
 def take(root: Path, args: argparse.Namespace) -> None:
     me, repo, wait = args.name, repo_key(root), 0 if args.new else args.wait
     watch = toplevel(root) is None
@@ -437,10 +443,7 @@ def take(root: Path, args: argparse.Namespace) -> None:
             task = one_task(args.task)
             raise ValueError(f"task {args.task} can't be taken. It is {task['state']}, and its goal is {task['goal_state']}, in {task['repo']}")
         if number := claim_review(repo, me, watch=watch):
-            not_idle(me)
-            review.pass_on(Path(db.review(number)["repo"]) if watch else root, me, number)
-            print(f"\nThen take the next task: `{command(root, 'take', '--as', me)}`")
-            return
+            return give_review(root, me, number, watch)
         live = active(repo, watch=watch)
         if letter := mail.for_name(me):
             print(letter)
