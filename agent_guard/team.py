@@ -409,6 +409,30 @@ def give_review(root: Path, me: str, number: int, watch: bool) -> None:
     print(f"Only subagent-only workers take the next task: `{command(root, 'take', '--as', me)}`")
 
 
+def next_work(root: Path, repo: str, me: str, want: int | None, watch: bool) -> bool:
+    if task := holding(me):
+        if want not in (None, task["id"]):
+            print(f"You already hold task {task['id']}. Finish it, or hand it back, before you take another.\n")
+        not_idle(me)
+        hand_over(task, me, root if watch else None)
+        return True
+    if (left := low_context(me)) is not None:
+        not_idle(me)
+        print(f"Only {left}% of your context is left. Stop here, and ask the user for a new chat.")
+        return True
+    if task := claim(repo, me, want, watch=watch):
+        not_idle(me)
+        hand_over(task, me, root if watch else None)
+        return True
+    if want:
+        task = one_task(want)
+        raise ValueError(f"task {want} can't be taken. It is {task['state']}, and its goal is {task['goal_state']}, in {task['repo']}")
+    if number := claim_review(repo, me, watch=watch):
+        give_review(root, me, number, watch)
+        return True
+    return False
+
+
 def take(root: Path, args: argparse.Namespace) -> None:
     me, repo, wait = args.name, repo_key(root), 0 if args.new else args.wait
     watch = toplevel(root) is None
@@ -416,23 +440,8 @@ def take(root: Path, args: argparse.Namespace) -> None:
     stop, began = time.monotonic() + limit - idle(me), active(repo, watch=watch) or worked(repo, me, watch=watch)
     end = min(stop, time.monotonic() + wait)
     while True:
-        if task := holding(me):
-            if args.task not in (None, task["id"]):
-                print(f"You already hold task {task['id']}. Finish it, or hand it back, before you take another.\n")
-            not_idle(me)
-            return hand_over(task, me, root if watch else None)
-        if (left := low_context(me)) is not None:
-            not_idle(me)
-            print(f"Only {left}% of your context is left. Stop here, and ask the user for a new chat.")
+        if next_work(root, repo, me, args.task, watch):
             return
-        if task := claim(repo, me, args.task, watch=watch):
-            not_idle(me)
-            return hand_over(task, me, root if watch else None)
-        if args.task:
-            task = one_task(args.task)
-            raise ValueError(f"task {args.task} can't be taken. It is {task['state']}, and its goal is {task['goal_state']}, in {task['repo']}")
-        if number := claim_review(repo, me, watch=watch):
-            return give_review(root, me, number, watch)
         live = active(repo, watch=watch)
         if letter := mail.for_name(me):
             print(letter)
