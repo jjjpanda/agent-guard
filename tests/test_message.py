@@ -140,6 +140,11 @@ class MessageTest(RepoCase):
         self.assertNotIn("message", self.hook(codex, allow.guard_command("team", "take", "--as", YOU, "--wait", 90)))
         self.assertIn(f"to {YOU}", self.call("take", "--as", YOU, "--wait", 30, main=team.main))
 
+    def test_wait_zero_still_delivers_mail(self):
+        for verb in ("take", "status"):
+            self.send("--to", YOU)
+            self.assertIn(f"to {YOU}", self.call(verb, "--as", YOU, "--wait", 0, main=team.main))
+
     def test_a_search_for_wait_still_brings_the_news(self):
         self.join(codex, YOU)
         self.send("--to", YOU)

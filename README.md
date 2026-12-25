@@ -127,7 +127,7 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 
 - **Name:** give your app, such as `codex`, and you get a name such as `codex-7f3a`. Use that from then on.
 - **Reviewer:** never the author, or someone who already reviewed that commit.
-- **Workers:** a [team](#shared-work) worker passes each review it takes to a fresh helper, which answers under the worker's name. The guard can't check that it did.
+- **Workers:** a [team](#shared-work) worker doesn't answer a review it takes. It gives you a line to paste in a new chat. Only as a last resort, with your approval, it starts a fresh helper.
 - **Findings:** the agent fixes them and asks again. After three rounds, the user decides.
 - **Files:** the brief and the findings are [drafts](#drafts).
 
@@ -145,18 +145,22 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 | Head | `free <task> [file]` | Opens a task again, with a note |
 | Head | `clear <agent>` | Removes a dead agent, and opens its task again |
 | Head | `stop <goal>`, `finish <goal>` | Ends a goal |
+| Head | `handoff <goal> <file>` | Saves a handoff note and releases the goal to Needs lead |
 | Worker | `take [task] [--wait <seconds>]` | Claims a task or shows the one you hold. If none is open, takes a review of someone else's work |
 | Worker | `folder <task>` | Makes your task's folder and branch. Each run prints the work steps |
 | Worker | `done`, `note`, `back` `<task> <file>` | Hands in the result, saves why it is stuck, or hands the task back |
+| Worker | `leave` | Leaves the queue. Its open task can be taken again. Its open review stays assigned to it |
 | User | `start <goal>`, `head <goal> <name>` | Restarts a stopped goal, or picks a new head. Always asks |
 
 - **Folders:** goal 3 is on branch `goal-3` in `<repo>/.worktrees/goal-3`. After `take 12`, run `folder 12` to make branch `task-12` and its folder beside `goal-3`. Git ignores both folders. If `folder` fails, you keep the task and can try again.
-- **Workers:** pass each task to a fresh helper that sees none of the chat. It runs `folder` and works under your name, then stops. Check its result before you take more work. If you can't start a helper, do one task, then stop and ask for a new chat.
+- **Workers:** a worker does its task itself, then runs `leave` and asks for a new chat. Only as a last resort, with your approval, it starts a fresh helper that sees none of the chat. After checking the helper's result, it can take the next task, unless it has worked on a task itself or has under 50% context left.
 - **Many repos:** a task in `tasks` or `split` can name another git repo with `"repo"`. That repo gets its own `goal-<number>` branch and folder when its first task is added. `team status` shows the whole goal from any of its repos. `take --repo <path>` gives out only tasks for that repo, or for any repo inside `<path>` when it is a plain folder.
 - **Setup:** in trusted repos, `folder` runs `setup_command` once when it makes the task folder. To install packages, for example, set `setup_command = "npm ci"` in the repo's `.agents/guard.toml`.
 - **Idle workers:** a worker that finds no task or review for 1.5 hours stops, and tells you. To change that, set `worker_idle_limit`, in seconds, in `guard.toml`. A head that waits has no limit.
 - **Dead agents:** no claim expires. `status` shows how long each one has been quiet, and the head clears it.
+- **Lead handoff:** the head writes context and next steps to a draft, then runs `handoff <goal> <file>`. The goal shows Needs lead until the user runs `head <goal> <name>`. Its tasks and folders stay in place, and `status` shows the handoff note for the next head.
 - **Old names:** a name unseen for 2 hours goes at the next sign-in, unless it leads a goal, holds a task or has an open review. It comes back when used again.
+- **PR feedback:** `status` asks `gh` about the open PR of each pushed `goal-<number>` branch, unless the goal is stopped. A new comment or review from a person adds a task that runs the `address-findings` skill on that PR, and `status` shows it. A done goal becomes active again, and its open tasks are handed back. Only the PR number and the time of the newest comment are saved. Comments that agents post from your account count as yours.
 - **As the user:** the user can run `clear`, `free`, `stop`, `finish` and `tasks` on any goal with `--as user`. The guard asks if an agent does.
 - **Files:** each `<file>` is a [draft](#drafts).
 - The guard's own live folder can't hold a goal. Use a separate clone.

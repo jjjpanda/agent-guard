@@ -50,6 +50,23 @@ class PrTextTest(RepoCase):
             with self.subTest(command):
                 self.assertEqual(self.scored(command), text)
 
+    def test_reads_past_any_whitespace(self):
+        for command in ("gh\tpr\tcreate --body dense", "gh\\\npr create --body dense"):
+            with self.subTest(command):
+                self.assertEqual(self.scored(command), "dense")
+
+    def test_tells_the_body_file_from_others_with_its_name(self):
+        self.write("body.md", "mine\n")
+        self.write("my dir/body.md", "spaced\n")
+        cases = {
+            "cat other/body.md mybody.md body.md.bak && gh pr create -F body.md": "mine",
+            "cat other/body.md && gh pr create -F 'my dir/body.md'": "spaced",
+            "sed -i s/a/b/ ./body.md && gh pr create -F body.md": "",
+        }
+        for command, text in cases.items():
+            with self.subTest(command):
+                self.assertEqual(self.scored(command), text)
+
     def test_asks_when_the_text_is_unknown(self):
         self.write("body.md", "dense\n")
         for command in ("gh pr create --fill", "gh pr edit 3 --title dense", "gh pr create --body \"$TEXT\"", "gh pr create -F gone.md",

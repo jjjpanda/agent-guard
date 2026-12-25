@@ -167,6 +167,28 @@ class FreezeTest(RepoCase):
             self.assertEqual(con.execute("PRAGMA journal_mode").fetchone(), ("wal",))
             self.assertEqual(con.execute("SELECT count(*) FROM guard_calls").fetchone(), (80,))
 
+    def test_setup_runs_only_when_the_schema_version_changes(self):
+        with db.opened() as con:
+            con.execute("DROP TABLE feedback")
+        with db.opened() as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM sqlite_master WHERE name = 'feedback'").fetchone(), (0,))
+        with mock.patch.object(db, "VERSION", db.VERSION ^ 1), db.opened() as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM feedback").fetchone(), (0,))
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone(), (db.VERSION,))
+
+    def test_a_failed_wal_switch_is_tried_again(self):
+        store_dir().mkdir(parents=True)
+        with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as reader:
+            for table in db.TABLES:
+                reader.execute(table)
+            reader.execute("BEGIN")
+            reader.execute("SELECT * FROM tasks").fetchall()
+            with db.opened(0.1) as con:
+                self.assertEqual(con.execute("PRAGMA user_version").fetchone(), (0,))
+        with db.opened() as con:
+            self.assertEqual(con.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone(), (db.VERSION,))
+
     def test_a_busy_database_counts_toward_the_time_limit(self):
         with db.opened():
             pass
@@ -192,7 +214,7 @@ class FreezeTest(RepoCase):
         store_dir().mkdir(parents=True)
         old_tasks = db.TABLES[6].replace("  task_repo  TEXT,\n", "")
         with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
-            con.execute(db.TABLES[5])
+            con.execute(db.TABLES[5].replace("  handoff   TEXT,\n", ""))
             con.execute(old_tasks)
             con.execute(db.TABLES[4].replace("  idle_since TEXT,\n  caller    TEXT,\n", ""))
             con.execute("INSERT INTO goals (id, title, done_when, repo, head) VALUES (1, 'g', 'd', '/r', 'h')")
@@ -210,6 +232,7 @@ class FreezeTest(RepoCase):
         with db.opened() as con:
             cols = [row[1] for row in con.execute("PRAGMA table_info(tasks)")]
             self.assertIn("task_repo", cols)
+            self.assertEqual(con.execute("SELECT head, handoff FROM goals WHERE id = 1").fetchone(), ("h", None))
             self.assertLessEqual({"idle_since", "caller"}, {row[1] for row in con.execute("PRAGMA table_info(agents)")})
             con.execute("INSERT INTO tasks (id, goal_id, title, done_when) VALUES (2, 1, 'legacy', 'd')")
             rows = con.execute("SELECT id, task_repo FROM tasks ORDER BY id").fetchall()

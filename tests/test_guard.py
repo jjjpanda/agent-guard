@@ -616,6 +616,14 @@ class GuardTest(RepoCase):
                                 ("echo x > a{b}", "pass"), ("echo ${HOME}", "pass")):
             self.assertEqual(decide(Event("bash", command=command, cwd=cwd)).action, wanted, command)
 
+    def test_names_the_board_by_any_loopback_form(self):
+        for host in ("localhost:", "127.0.0.1:", "127.1:", "[::1]:", "::1 "):
+            with self.subTest(host):
+                self.assertIn("board", allow.rule_reason(f"curl {host}47821", str(self.repo)))
+        for host in ("10.127.1:", "fe80::1 "):
+            with self.subTest(host):
+                self.assertEqual(allow.rule_reason(f"curl {host}47821", str(self.repo)), "")
+
     def test_short_flag_globs_keep_case(self):
         self.write(".agents/guard.toml", 'ask = ["vcs * -D* *", "tool -[DF]", "Drop-It * -Recurse *"]\n')
         for command, wanted in (("vcs branch -D x", True), ("vcs branch -Dx", True), ("vcs branch -d x", False),

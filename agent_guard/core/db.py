@@ -1,6 +1,7 @@
 import re
 import sqlite3
 import sys
+import zlib
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
@@ -50,6 +51,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   done_when TEXT NOT NULL,
   repo      TEXT NOT NULL,
   head      TEXT NOT NULL,
+  handoff   TEXT,
   state     TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'stopped', 'done'))
 )""", """CREATE TABLE IF NOT EXISTS tasks (
   id         INTEGER PRIMARY KEY,
@@ -84,8 +86,16 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   text       TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   told_at    TEXT
+)""", """CREATE TABLE IF NOT EXISTS prs (
+  goal_id INTEGER NOT NULL REFERENCES goals (id),
+  repo    TEXT NOT NULL,
+  number  INTEGER NOT NULL,
+  seen    TEXT NOT NULL,
+  task_id INTEGER,
+  PRIMARY KEY (goal_id, repo)
 )""")
-ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"))
+ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"), ("goals", "handoff"))
+VERSION = zlib.crc32(repr((TABLES, ADDED)).encode()) & 0x7FFFFFFF
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
 REVIEW = ("SELECT *, (SELECT count(*) FROM reviews p WHERE p.repo = reviews.repo AND p.remote = reviews.remote "
@@ -121,17 +131,25 @@ def add_column(con, table: str, column: str) -> None:
             raise
 
 
+def set_up(con) -> None:
+    mode = None
+    with suppress(sqlite3.OperationalError):
+        mode = con.execute("PRAGMA journal_mode = WAL").fetchone()
+    for table in TABLES:
+        con.execute(table)
+    for table, column in ADDED:
+        add_column(con, table, column)
+    if mode == ("wal",):
+        con.execute(f"PRAGMA user_version = {VERSION}")
+
+
 @contextmanager
 def opened(wait: float = 5):
     notes_dir().mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(store_dir() / "agent-guard.db", timeout=wait)) as con, con:
-        with suppress(sqlite3.OperationalError):
-            con.execute("PRAGMA journal_mode = WAL")
+        if con.execute("PRAGMA user_version").fetchone() != (VERSION,):
+            set_up(con)
         con.create_function("under", 2, lambda path, root: bool(path and root) and under(path, root))
-        for table in TABLES:
-            con.execute(table)
-        for table, column in ADDED:
-            add_column(con, table, column)
         yield con
 
 
@@ -178,6 +196,13 @@ def rows(sql: str, *values) -> list[dict]:
     with opened() as con:
         con.row_factory = sqlite3.Row
         return [dict(row) for row in con.execute(sql, values).fetchall()]
+
+
+def save_handoff(number: int, head: str, text: str) -> None:
+    with opened() as con:
+        if not con.execute("UPDATE goals SET handoff = ?, head = '' WHERE id = ? AND head = ? AND state <> 'done'",
+                           (text, number, head)).rowcount:
+            raise ValueError(f"goal {number} is done or {head} is no longer its head")
 
 
 def save_check(repo: str, remote: str, commit: str, base: str, result: str) -> None:

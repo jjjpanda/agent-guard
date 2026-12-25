@@ -108,6 +108,7 @@ class GuardedTeamTest(CommandCase):
         guard = guard_command
         note = f'"{draft("codex-0001").as_posix()}"'
         cases = {guard("team", "take", "--as", "codex"): "allow", guard("team", "done", 1, note, "--as", "codex-0001", "--repo", '"C:/a b"'): "allow",
+                 guard("team", "leave", "--as", "codex-0001"): "allow",
                  guard("team", "take", "--as", "codex", "--wait", 90): "allow", guard("team", "goal", "--as", "codex"): "allow", guard("team"): "pass",
                  guard("team", "start", 1): "ask", guard("team", "head", 1, "codex-0001"): "ask",
                  guard("team", "clear", "codex-0001", "--as", "user"): "ask", guard("team", "stop", 1, "--as=user"): "ask"}

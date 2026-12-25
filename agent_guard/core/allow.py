@@ -39,7 +39,7 @@ LAUNCHERS = {"make", "gmake", "nmake", "just", "rake", "pytest", "py.test", "tox
 GIT_CONFIG = ("-c", "--config-env", "--exec-path")
 UNDOES = {"restore", "clean", "reset", "checkout", "switch"}
 LEADS = re.compile(r"\s*(?:cd|set-location)\s", re.I)
-BOARD = re.compile(r"(?:localhost|127\.0\.0\.1)\W+(?:port\W+)?47821\b", re.I)
+BOARD = re.compile(r"(?:localhost|(?<![\d.])127\.(?:0\.0\.)?1|(?<![\w:])::1)\W+(?:port\W+)?47821\b", re.I)
 TEXT = {"git", "grep", "egrep", "rg", "findstr", "select-string", "sls", "sed", "echo", "printf", "cat"}
 SHORT_FLAG = re.compile(r"-(?:[A-Za-z]|\[[^\]]+\])(?:[*?\[].*)?")
 

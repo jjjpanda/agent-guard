@@ -45,6 +45,14 @@ class MergeTest(RepoCase):
                 self.assertEqual((result.action, result.fix), ("deny", True))
                 self.assertIn(reason, result.reason)
 
+    def test_newest_status_context_goes_by_created_at(self):
+        old = {"context": "build", "state": "FAILURE", "createdAt": "1"}
+        new = {"context": "build", "state": "SUCCESS", "createdAt": "2"}
+        self.assertEqual(self.decide(statusCheckRollup=[new, old]).action, "ask")
+
+    def test_checks_a_merge_split_by_tabs(self):
+        self.assertEqual(self.decide("gh pr\tmerge\t5", isDraft=True).action, "deny")
+
     def test_asks_when_github_gives_no_answer(self):
         self.look.return_value = {}
         self.assertEqual(self.decide().action, "ask")

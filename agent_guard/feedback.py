@@ -19,10 +19,10 @@ Then run:
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="guard.py feedback", description="save problems that slow down work, such as flaky tests")
+    parser = argparse.ArgumentParser(prog="guard.py feedback", description="save problems that slow down work, such as flaky tests", allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     for command, run in (("add", add), ("list", show_all), ("show", show), ("close", close)):
-        sub = commands.add_parser(command)
+        sub = commands.add_parser(command, allow_abbrev=False)
         sub.set_defaults(run=run)
         sub.add_argument("--repo", default=".", help="repo path (default: cwd)")
         if command == "add":

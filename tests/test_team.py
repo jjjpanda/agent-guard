@@ -64,13 +64,65 @@ class TeamTest(CommandCase):
         out = self.ok(self.ONE, "take")
         self.assertIn("a shell that sees none of this chat", out)
         self.assertIn(f"Run `{team.command(self.repo, 'folder', 1, '--as', self.ONE)}` and do what it says.", out)
-        self.assertIn("do this one task yourself with that line", out)
+        self.assertIn("Do this task yourself", out)
+        self.assertIn("Only as a last resort, with the user's approval", out)
+        self.assertIn(team.command(self.repo, "leave", "--as", self.ONE), out)
         self.assertIn("stop, and ask the user for a new chat. Don't take another task.", out)
         self.assertIn("check that the task is handed in or handed back", out)
         self.assertIn(team.command(self.repo, "status", "--as", self.ONE), out)
         self.assertIn(f"Only then take the next task: `{team.command(self.repo, 'take', '--as', self.ONE)}`", out)
         self.assertNotIn("one works", out)
         self.assertEqual(self.ok(self.ONE, "take"), out)
+
+    def test_a_lead_waits_for_workers_before_asking_to_spawn(self):
+        goal = self.start()
+        out = self.ok(self.HEAD, "tasks", goal, self.file([{"title": "one", "done_when": "works"}]))
+        self.assertIn("Wait for existing workers", out)
+        self.assertIn("Only as a last resort, with the user's approval, start a sub-agent", out)
+
+    def test_a_worker_leaves_without_affecting_other_workers(self):
+        self.ok(self.ONE, "take")
+        self.ok(self.TWO, "take")
+        out = self.ok(self.ONE, "leave")
+        self.assertIn("has left the worker queue", out)
+        self.assertEqual([r["name"] for r in db.rows("SELECT name FROM agents")], [self.TWO])
+        self.assertNotIn(self.ONE + ": ready", self.ok(self.HEAD, "status"))
+        self.assertIn("has left", self.ok(self.ONE, "leave"))
+
+    def test_leaving_releases_work_and_preserves_the_folder_and_history(self):
+        self.start("one", "two")
+        self.take_and_prepare(self.ONE, 1)
+        self.ok(self.ONE, "note", 1, self.file("unfinished"))
+        self.ok(self.TWO, "take")
+        (self.folder("task-1") / "unsaved.py").write_text("x = 2\n", encoding="utf-8")
+        out = self.ok(self.ONE, "leave")
+        self.assertIn("Task 1 is open again", out)
+        self.assertEqual(self.states(), {1: ("open", None), 2: ("claimed", self.TWO)})
+        self.assertTrue((self.folder("task-1") / "unsaved.py").exists())
+        task = team.one_task(1)
+        self.assertEqual((task["past"], task["note"]), (self.ONE, "unfinished"))
+        self.assertIn("isn't yours", self.refused(self.ONE, "done", 1, self.file("late")))
+
+    def test_leaving_keeps_reviews_owned_until_the_reviewer_answers(self):
+        repo = repo_key(self.repo)
+        open_review = db.add_review(repo, "origin", "main", "b", "c", "brief", self.HEAD)
+        answered = db.add_review(repo, "origin", "side", "b", "d", "brief", self.HEAD)
+        other = db.add_review(repo, "origin", "other", "b", "e", "brief", self.HEAD)
+        for number, name in ((open_review, self.ONE), (answered, self.ONE), (other, self.TWO)):
+            self.assertTrue(db.take_review(number, name))
+        db.answer_review(answered, self.ONE, "pass", None)
+        self.ok(self.ONE, "leave")
+        self.assertEqual(db.review(open_review)["reviewer"], self.ONE)
+        self.assertEqual(db.review(answered)["reviewer"], self.ONE)
+        self.assertEqual(db.review(other)["reviewer"], self.TWO)
+        self.assertFalse(db.take_review(open_review, "codex-0003"))
+        self.assertTrue(db.answer_review(open_review, self.ONE, "pass", None)[0])
+        self.assertEqual(db.review(open_review)["result"], "pass")
+
+    def test_a_worker_can_leave_from_a_watch_folder(self):
+        self.ok(self.ONE, "take", repo=self.repo.parent)
+        self.ok(self.ONE, "leave", repo=self.repo.parent)
+        self.assertEqual(db.rows("SELECT name FROM agents WHERE name = ?", self.ONE), [])
 
     def test_take_leaves_the_folder_and_branch_for_the_worker_to_make(self):
         self.start("one")
@@ -185,11 +237,98 @@ class TeamTest(CommandCase):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 team.parse([name, *inputs, "--as", "user"])
 
+    def test_flag_abbreviations_are_refused(self):
+        from agent_guard import feedback, message, review
+        cases = (
+            (team.parse, ["clear", self.ONE, "--a", "user"]),
+            (team.parse, ["status", "--a", self.ONE]),
+            (review.parse, ["show", "1", "--r", "."]),
+            (message.parse, ["send", "--a", self.ONE]),
+            (feedback.parse, ["add", "--a", self.ONE]),
+        )
+        for parse, argv in cases:
+            with self.assertRaises(SystemExit, msg=str(argv)), contextlib.redirect_stderr(io.StringIO()):
+                parse(argv)
+
+    def test_split_is_atomic_when_task_changes(self):
+        self.start("one")
+        self.take_and_prepare(self.ONE, 1)
+        self.ok(self.ONE, "back", 1, self.file("too big"))
+        real_used = team.used
+
+        def change_first(*args, **kwargs):
+            db.rows("UPDATE tasks SET state = 'open', worker = NULL WHERE id = 1")
+            return real_used(*args, **kwargs)
+
+        from unittest import mock
+        with mock.patch.object(team, "used", side_effect=change_first):
+            self.assertIn("just changed", self.refused(self.HEAD, "split", 1, self.file([{"title": "a", "done_when": "a"}])))
+        self.assertEqual(self.states(), {1: ("open", None)})
+
+    def test_finish_when_goal_folder_is_gone(self):
+        goal = self.start("one")
+        self.take_and_prepare(self.ONE, 1)
+        self.hand_in(self.ONE, 1)
+        self.merge(goal, 1)
+        self.ok(self.HEAD, "merged", 1)
+        shutil.rmtree(self.folder(f"goal-{goal}"))
+        out = self.ok(self.HEAD, "finish", goal)
+        self.assertIn("Its work is on branch goal-1.", out)
+        self.assertNotIn(", in ", out.splitlines()[1])
+        self.assertNotIn("cannot change to", out)
+        self.git("merge", "-q", "goal-1")
+        out = self.ok(self.HEAD, "finish", goal)
+        self.assertEqual(out, "Goal 1 is done.\n")
+        self.assertNotIn("goal-1", self.git("branch"))
+
     def test_a_dead_head_is_replaced(self):
         goal = self.start("one")
         self.ok("", "head", goal, self.TWO)
         self.assertIn("is the head of goal 1", self.refused(self.HEAD, "stop", goal))
         self.ok(self.TWO, "stop", goal)
+
+    def test_a_lead_hands_off_and_the_user_assigns_its_replacement(self):
+        goal = self.start("one", "two")
+        self.take_and_prepare(self.ONE, 1)
+        folder = self.folder("goal-1")
+        file = self.file("Merge task 1 after review.\nThen finish task 2.")
+        out = self.ok(self.HEAD, "handoff", goal, file)
+        self.assertIn("Needs lead", out)
+        self.assertFalse(file.exists())
+        found = team.one_goal(goal, repo_key(self.repo))
+        self.assertEqual((found["head"], found["state"]), ("", "active"))
+        self.assertTrue(folder.exists())
+        self.assertEqual(self.states(), {1: ("claimed", self.ONE), 2: ("open", None)})
+        out = self.ok(self.TWO, "status")
+        self.assertIn("Needs lead", out)
+        self.assertIn("Handoff: Merge task 1 after review.\nThen finish task 2.", out)
+        self.assertIn("head of", self.refused(self.HEAD, "stop", goal))
+        self.hand_in(self.ONE, 1)
+        self.ok("", "head", goal, self.TWO)
+        out = self.ok(self.TWO, "status")
+        self.assertIn(f"head {self.TWO}", out)
+        self.assertNotIn("Needs lead", out)
+        self.assertIn("Merge task 1 after review.", out)
+        self.ok(self.TWO, "stop", goal)
+
+    def test_handoff_requires_the_lead_and_a_valid_note(self):
+        goal = self.start()
+        file = self.file("Next steps")
+        self.assertIn("head of", self.refused(self.ONE, "handoff", goal, file))
+        self.assertTrue(file.exists())
+        self.assertIn("empty", self.refused(self.HEAD, "handoff", goal, self.file("")))
+        self.assertEqual(team.one_goal(goal, repo_key(self.repo))["head"], self.HEAD)
+        self.ok(self.HEAD, "finish", goal)
+        self.assertIn("is done", self.refused(self.HEAD, "handoff", goal, self.file("Too late")))
+
+    def test_handoff_notes_belong_to_each_goal_and_can_be_replaced(self):
+        first = self.start()
+        second = self.start()
+        self.ok(self.HEAD, "handoff", first, self.file("First goal only"))
+        self.assertIsNone(team.one_goal(second, repo_key(self.repo))["handoff"])
+        self.ok("", "head", first, self.TWO)
+        self.ok(self.TWO, "handoff", first, self.file("Updated next steps"))
+        self.assertEqual(team.one_goal(first, repo_key(self.repo))["handoff"], "Updated next steps")
 
     def test_a_stopped_goal_only_takes_results(self):
         goal = self.start("one", "two")
