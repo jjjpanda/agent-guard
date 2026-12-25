@@ -11,7 +11,7 @@ from pathlib import Path
 from . import drafts, review
 from .core import db, mail
 from .core.allow import guard_command
-from .core.config import GUARD_ROOT, draft, load, main_checkout, repo_key, resolve, same, trusted_repo, under
+from .core.config import GUARD_ROOT, draft, load, main_checkout, repo_key, resolve, same, trusted_repo
 from .core.db import IN_GOAL
 from .gate.files import git, toplevel
 from .gate.tools import bounded, test_env
@@ -173,7 +173,7 @@ def goal_repos(goal: int, extra=()) -> list[str]:
 
 def nearby(repo: str, goals: list[dict]) -> tuple[list[str], str]:
     repos = list(dict.fromkeys([repo, *(target for found in goals for target in goal_repos(found["id"]))]))
-    return repos, ", ".join("?" * len(repos))
+    return repos, "(" + " OR ".join(["under(?, repo)"] * len(repos)) + ")"
 
 
 def check_repo(raw: str, root: Path) -> str:
@@ -215,24 +215,12 @@ def reopen(task: dict, note: str | None = None) -> None:
 
 
 def active(repo: str, head: str = "", watch: bool = False) -> bool:
-    if not watch:
-        return bool(db.rows(f"SELECT 1 FROM goals g WHERE {IN_GOAL} AND g.state = 'active' AND ? IN ('', g.head)", repo, repo, head))
-    rows = db.rows("SELECT g.repo AS repo, g.head FROM goals g WHERE g.state = 'active' "
-                   "UNION ALL SELECT gt.task_repo AS repo, g.head FROM tasks gt JOIN goals g ON g.id = gt.goal_id "
-                   "WHERE g.state = 'active' AND gt.task_repo IS NOT NULL")
-    return any(head in ("", row["head"]) and under(row["repo"], repo) for row in rows)
+    return bool(db.rows(f"SELECT 1 FROM goals g WHERE {db.in_goal(watch)} AND g.state = 'active' AND ? IN ('', g.head)", repo, repo, head))
 
 
 def worked(repo: str, me: str, watch: bool = False) -> bool:
-    if not watch:
-        return bool(db.rows(f"SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE {IN_GOAL} "
-                            "AND instr(t.past || ' ' || ifnull(t.worker, ''), ?)", repo, repo, me))
-    rows = db.rows("SELECT g.repo AS repo FROM tasks t JOIN goals g ON g.id = t.goal_id "
-                   "WHERE instr(t.past || ' ' || ifnull(t.worker, ''), ?) "
-                   "UNION ALL SELECT gt.task_repo AS repo FROM tasks t JOIN goals g ON g.id = t.goal_id "
-                   "JOIN tasks gt ON gt.goal_id = g.id AND gt.task_repo IS NOT NULL "
-                   "WHERE instr(t.past || ' ' || ifnull(t.worker, ''), ?)", me, me)
-    return any(under(row["repo"], repo) for row in rows)
+    return bool(db.rows(f"SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE {db.in_goal(watch)} "
+                        "AND instr(t.past || ' ' || ifnull(t.worker, ''), ?)", repo, repo, me))
 
 
 def holding(me: str) -> dict | None:
@@ -241,37 +229,21 @@ def holding(me: str) -> dict | None:
 
 def claim(repo: str, me: str, number: int | None = None, watch: bool = False) -> dict | None:
     try:
-        if watch:
-            rows = db.rows("SELECT t.id, coalesce(t.task_repo, g.repo) AS repo FROM tasks t JOIN goals g ON g.id = t.goal_id "
-                           "WHERE t.state = 'open' AND g.state = 'active' AND ifnull(?, t.id) = t.id ORDER BY t.id", number)
-            for row in rows:
-                if under(row["repo"], repo) and db.rows(
-                    "UPDATE tasks SET state = 'claimed', worker = ?, changed_at = CURRENT_TIMESTAMP, last_seen = CURRENT_TIMESTAMP "
-                    "WHERE id = ? AND state = 'open' RETURNING id", me, row["id"]):
-                    break
-        else:
-            db.rows("UPDATE tasks SET state = 'claimed', worker = ?, changed_at = CURRENT_TIMESTAMP, last_seen = CURRENT_TIMESTAMP "
-                    "WHERE id = (SELECT t.id FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE t.state = 'open' AND g.state = 'active' "
-                    "AND coalesce(t.task_repo, g.repo) = ? AND ifnull(?, t.id) = t.id ORDER BY t.id LIMIT 1) RETURNING id", me, repo, number)
+        db.rows("UPDATE tasks SET state = 'claimed', worker = ?, changed_at = CURRENT_TIMESTAMP, last_seen = CURRENT_TIMESTAMP "
+                "WHERE id = (SELECT t.id FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE t.state = 'open' AND g.state = 'active' "
+                f"AND {db.at('coalesce(t.task_repo, g.repo)', watch)} AND ifnull(?, t.id) = t.id ORDER BY t.id LIMIT 1) RETURNING id",
+                me, repo, number)
     except sqlite3.IntegrityError:
         pass
     return holding(me)
 
 
 def claim_review(repo: str, me: str, watch: bool = False) -> int | None:
-    if watch:
-        begun = db.rows(f"SELECT id, repo FROM reviews WHERE reviewer = ? AND result IS NULL AND {db.NEWEST} "
-                        f"AND {LATEST.format('reviews')} ORDER BY id", me)
-        if found := next((row["id"] for row in begun if under(row["repo"], repo)), None):
-            return found
-        candidates = db.rows("SELECT id, repo FROM reviews AS r WHERE r.reviewer IS NULL AND r.author <> ? "
-                             f"AND NOT {WORKED.format(me='?')} AND {LATEST.format('r')} ORDER BY id", me, me)
-        return next((row["id"] for row in candidates if under(row["repo"], repo) and db.take_review(row["id"], me)), None)
-    begun = db.rows(f"SELECT id FROM reviews WHERE repo = ? AND reviewer = ? AND result IS NULL AND {db.NEWEST} "
+    begun = db.rows(f"SELECT id FROM reviews WHERE {db.at('repo', watch)} AND reviewer = ? AND result IS NULL AND {db.NEWEST} "
                     f"AND {LATEST.format('reviews')} ORDER BY id", repo, me)
     if begun:
         return begun[0]["id"]
-    found = db.rows("SELECT id FROM reviews AS r WHERE r.repo = ? AND r.reviewer IS NULL AND r.author <> ? "
+    found = db.rows(f"SELECT id FROM reviews AS r WHERE {db.at('r.repo', watch)} AND r.reviewer IS NULL AND r.author <> ? "
                     f"AND NOT {WORKED.format(me='?')} AND {LATEST.format('r')} ORDER BY id", repo, me, me)
     return next((row["id"] for row in found if db.take_review(row["id"], me)), None)
 
@@ -569,8 +541,8 @@ def clear(root: Path, args: argparse.Namespace) -> None:
     if task := holding(args.agent):
         reopen(head_task(task["id"], task["repo"] if args.name == USER else repo, args.name, "claimed"))
         print(f"Task {task['id']} is open again.")
-    repos, marks = nearby(repo, goals)
-    if not db.rows(f"DELETE FROM agents WHERE name = ? AND repo IN ({marks}) RETURNING name", args.agent, *repos) and not task:
+    repos, here = nearby(repo, goals)
+    if not db.rows(f"DELETE FROM agents WHERE name = ? AND {here} RETURNING name", args.agent, *repos) and not task:
         raise ValueError(f"there is no agent {args.agent} in {repo}")
     print(f"{args.agent} is cleared.")
     tell_head(repo, args.name)
@@ -660,9 +632,9 @@ def show(repo: str, me: str) -> None:
                                free=command(repo, "free", "<number>", quoted(draft(me)), "--as", me), file=quoted(draft(me))))
     if not goals:
         print("No goal is open here.")
-    repos, marks = nearby(repo, goals)
+    repos, here = nearby(repo, goals)
     held = "(SELECT id FROM tasks WHERE state = 'claimed' AND worker = agents.name)"
-    for agent in db.rows(f"SELECT name, {held} AS task, {QUIET.format('last_seen, last_seen')} AS quiet FROM agents WHERE repo IN ({marks}) "
+    for agent in db.rows(f"SELECT name, {held} AS task, {QUIET.format('last_seen, last_seen')} AS quiet FROM agents WHERE {here} "
                          f"AND (last_seen > datetime('now', '{NAME_AGE}') OR {held}) ORDER BY name", *repos):
         print(f"{agent['name']}: {'working on task ' + str(agent['task']) if agent['task'] else 'ready'}, last command {ago(agent['quiet'])} ago")
 

@@ -259,5 +259,15 @@ class TeamReposTest(CommandCase):
         self.assertIn("No goal is active here yet", out)
         self.assertIn(team.command(repo_key(empty), "take", "--as", self.TWO, "--wait", 1500), out)
 
-
-
+    def test_status_and_clear_reach_a_parent_folder_worker(self):
+        self.start()
+        parent, near = self.repo.parent, self.repo.parent / (self.repo.name + "-near")
+        near.mkdir()
+        self.ok(self.ONE, "take", repo=parent)
+        self.ok(self.TWO, "take", repo=near)
+        out = self.ok(self.HEAD, "status")
+        self.assertIn(f"{self.ONE}: ready", out)
+        self.assertNotIn(self.TWO, out)
+        self.assertIn("is cleared", self.ok(self.HEAD, "clear", self.ONE))
+        self.assertIn("there is no agent", self.refused(self.HEAD, "clear", self.TWO))
+        self.assertEqual(self.names(), {self.HEAD, self.TWO})

@@ -28,10 +28,10 @@ WAITING = """
 Waiting for work now, in another app: {names}. One of them may take this review by itself.
 Give it a minute, and look with the `review show` line below. If nobody took it, go on.
 """
-READY = ("SELECT name FROM agents WHERE repo = ? AND app <> ? AND last_seen > datetime('now', '-30 seconds') "
+READY = ("SELECT name FROM agents WHERE under(?1, repo) AND app <> ?2 AND last_seen > datetime('now', '-30 seconds') "
          "AND NOT EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE (t.state = 'claimed' AND t.worker = agents.name) "
-         "OR ((g.repo = agents.repo OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND gt.task_repo = agents.repo)) "
-        "AND (g.head = ? OR 'goal-' || g.id = ?) AND instr(t.past || ' ' || ifnull(t.worker, ''), agents.name))) "
+         "OR ((g.repo = ?1 OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND gt.task_repo = ?1)) "
+        "AND (g.head = ?3 OR 'goal-' || g.id = ?4) AND instr(t.past || ' ' || ifnull(t.worker, ''), agents.name))) "
          "ORDER BY name")
 
 PASS_ON = """You hold review {id}. Don't review it yourself: you may know too much from earlier work.

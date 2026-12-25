@@ -5,7 +5,7 @@ from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 from .allow import guard_command
-from .config import notes_dir, resolve, store_dir
+from .config import notes_dir, resolve, store_dir, under
 from .event import Event
 
 TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
@@ -86,7 +86,6 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   told_at    TEXT
 )""")
 ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"))
-IN_GOAL = "(g.repo = ? OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND gt.task_repo = ?))"
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
 REVIEW = ("SELECT *, (SELECT count(*) FROM reviews p WHERE p.repo = reviews.repo AND p.remote = reviews.remote "
@@ -99,6 +98,17 @@ FIRST_WORD = re.compile(r"\s*([a-z]{1,12}[0-9]{0,2}|[A-Z][a-z]+-[A-Z][A-Za-z]+)(
 NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}). That command may have run unchecked. '
         "This must be fixed. Finish the user's task first. Then check what the command did and find the cause. "
         "Write the cause and a suggested fix to a file in {notes}, run `{command}`, and ask the user to approve the fix.")
+
+
+def at(column: str, watch: bool = False) -> str:
+    return f"under({column}, ?)" if watch else f"{column} = ?"
+
+
+def in_goal(watch: bool = False) -> str:
+    return f"({at('g.repo', watch)} OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND {at('gt.task_repo', watch)}))"
+
+
+IN_GOAL = in_goal()
 
 
 def add_column(con, table: str, column: str) -> None:
@@ -117,6 +127,7 @@ def opened(wait: float = 5):
     with closing(sqlite3.connect(store_dir() / "agent-guard.db", timeout=wait)) as con, con:
         with suppress(sqlite3.OperationalError):
             con.execute("PRAGMA journal_mode = WAL")
+        con.create_function("under", 2, lambda path, root: bool(path and root) and under(path, root))
         for table in TABLES:
             con.execute(table)
         for table, column in ADDED:
