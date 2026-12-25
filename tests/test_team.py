@@ -103,7 +103,7 @@ class TeamTest(CommandCase):
         self.assertEqual((task["past"], task["note"]), (self.ONE, "unfinished"))
         self.assertIn("isn't yours", self.refused(self.ONE, "done", 1, self.file("late")))
 
-    def test_leaving_releases_only_unanswered_reviews(self):
+    def test_leaving_keeps_reviews_owned_until_the_reviewer_answers(self):
         repo = repo_key(self.repo)
         open_review = db.add_review(repo, "origin", "main", "b", "c", "brief", self.HEAD)
         answered = db.add_review(repo, "origin", "side", "b", "d", "brief", self.HEAD)
@@ -112,10 +112,12 @@ class TeamTest(CommandCase):
             self.assertTrue(db.take_review(number, name))
         db.answer_review(answered, self.ONE, "pass", None)
         self.ok(self.ONE, "leave")
-        self.assertIsNone(db.review(open_review)["reviewer"])
+        self.assertEqual(db.review(open_review)["reviewer"], self.ONE)
         self.assertEqual(db.review(answered)["reviewer"], self.ONE)
         self.assertEqual(db.review(other)["reviewer"], self.TWO)
-        self.assertTrue(db.take_review(open_review, "codex-0003"))
+        self.assertFalse(db.take_review(open_review, "codex-0003"))
+        self.assertTrue(db.answer_review(open_review, self.ONE, "pass", None)[0])
+        self.assertEqual(db.review(open_review)["result"], "pass")
 
     def test_a_worker_can_leave_from_a_watch_folder(self):
         self.ok(self.ONE, "take", repo=self.repo.parent)

@@ -77,3 +77,21 @@ class PrFeedbackTest(CommandCase):
         self.times["issues"] = ["2026-01-01T00:00:00Z"]
         self.ok(self.HEAD, "status")
         self.assertEqual(self.tasks(), [])
+
+    def test_feedback_restores_a_deleted_done_goal_folder_for_merging(self):
+        goal = self.pushed()
+        folder = self.folder(f"goal-{goal}")
+        self.git("-C", str(folder), "commit", "-q", "--allow-empty", "--no-verify", "-m", "work")
+        head = self.git("rev-parse", f"goal-{goal}")
+        self.ok(self.HEAD, "finish", goal)
+        self.git("worktree", "remove", str(folder))
+        self.assertFalse(folder.exists())
+        self.times["issues"] = ["2026-01-01T00:00:00Z"]
+        self.ok(self.HEAD, "status")
+        self.assertTrue(folder.is_dir())
+        self.assertEqual(self.git("-C", str(folder), "rev-parse", "HEAD"), head)
+        self.take_and_prepare(self.ONE, 1)
+        self.hand_in(self.ONE, 1)
+        self.merge(goal, 1)
+        self.ok(self.HEAD, "merged", 1)
+        self.assertEqual(self.states(), {1: ("merged", self.ONE)})
