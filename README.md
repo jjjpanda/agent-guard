@@ -160,6 +160,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 - **Dead agents:** no claim expires. `status` shows how long each one has been quiet, and the head clears it.
 - **Lead handoff:** the head writes context and next steps to a draft, then runs `handoff <goal> <file>`. The goal shows Needs lead until the user runs `head <goal> <name>`. Its tasks and folders stay in place, and `status` shows the handoff note for the next head.
 - **Old names:** a name unseen for 2 hours goes at the next sign-in, unless it leads a goal, holds a task or has an open review. It comes back when used again.
+- **PR feedback:** `status` asks `gh` about the open PR of each pushed `goal-<number>` branch, unless the goal is stopped. A new comment or review from a person adds a task that runs the `address-findings` skill on that PR, and `status` shows it. A done goal becomes active again, and its open tasks are handed back. Only the PR number and the time of the newest comment are saved. Comments that agents post from your account count as yours.
 - **As the user:** the user can run `clear`, `free`, `stop`, `finish` and `tasks` on any goal with `--as user`. The guard asks if an agent does.
 - **Files:** each `<file>` is a [draft](#drafts).
 - The guard's own live folder can't hold a goal. Use a separate clone.

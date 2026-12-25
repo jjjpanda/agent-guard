@@ -23,6 +23,8 @@ LONGEST = 3600
 USER = "user"
 WAKES = {"claude": 1500, "opencode": 1500, "antigravity": 1500}
 SETUP_LIMIT = 900
+GH_LIMIT = 10
+HUMAN = '.[] | select(.user.type == "User" and (.state != "APPROVED" or .body != "")) | .submitted_at // .created_at // empty'
 TASK = ("SELECT t.*, g.title AS goal, g.done_when AS goal_done, g.repo AS goal_repo, coalesce(t.task_repo, g.repo) AS repo, "
         "g.head, g.state AS goal_state "
         "FROM tasks t JOIN goals g ON g.id = t.goal_id ")
@@ -663,6 +665,73 @@ def ago(seconds: int) -> str:
     return f"{seconds} s" if seconds < 120 else f"{seconds // 60} min" if seconds < 7200 else f"{seconds // 3600} h"
 
 
+def gh(repo: str, *args: str) -> list[str] | None:
+    try:
+        out = subprocess.run(["gh", *args], check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             cwd=repo, timeout=GH_LIMIT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return None if out.returncode else out.stdout.split()
+
+
+def human_feedback(repo: str, branch: str) -> tuple[int, str] | None:
+    numbers = gh(repo, "pr", "list", "--head", branch, "--state", "open", "--json", "number", "--jq", ".[].number")
+    if not numbers:
+        return None
+    number, times = int(numbers[0]), []
+    for path in (f"issues/{number}/comments", f"pulls/{number}/comments", f"pulls/{number}/reviews"):
+        found = gh(repo, "api", f"repos/{{owner}}/{{repo}}/{path}", "--paginate", "--jq", HUMAN)
+        if found is None:
+            return None
+        times += found
+    return (number, max(times)) if times else None
+
+
+def route_feedback(goal: dict, target: str, number: int, newest: str) -> None:
+    key = (goal["id"], target)
+    if db.rows("SELECT 1 FROM prs p JOIN tasks t ON t.id = p.task_id WHERE p.goal_id = ? AND p.repo = ? "
+               "AND t.state IN ('open', 'claimed', 'done', 'back')", *key):
+        return
+    if not db.rows("INSERT INTO prs (goal_id, repo, number, seen) VALUES (?, ?, ?, ?) ON CONFLICT (goal_id, repo) DO UPDATE "
+                   "SET number = excluded.number, seen = excluded.seen, task_id = NULL "
+                   "WHERE number <> excluded.number OR seen < excluded.seen RETURNING number", *key, number, newest):
+        return
+    done_when = (f"Run the address-findings skill on PR #{number}. It needs HEAD at the PR's head, so if goal-{goal['id']} "
+                 "has commits that the PR lacks, hand the task back. Commit the accepted fixes. Don't push.")
+    item = (f"Address feedback on PR #{number}", done_when, None if target == goal["repo"] else target)
+    try:
+        task = add_tasks(goal["id"], [item])[0]
+    except (sqlite3.Error, ValueError, OSError):
+        db.rows("DELETE FROM prs WHERE goal_id = ? AND repo = ?", *key)
+        raise
+    db.rows("UPDATE prs SET task_id = ? WHERE goal_id = ? AND repo = ?", task, *key)
+    if goal["state"] == "done":
+        db.rows("UPDATE tasks SET state = 'back', worker = ?, note = 'Never finished before the goal ended' "
+                "WHERE goal_id = ? AND state = 'open' AND id <> ?", USER, goal["id"], task)
+        db.rows("UPDATE goals SET state = 'active' WHERE id = ? AND state = 'done'", goal["id"])
+
+
+def check_prs(repo: str) -> None:
+    for goal in db.rows(f"SELECT g.* FROM goals g WHERE {IN_GOAL} AND g.state <> 'stopped' ORDER BY g.id", repo, repo):
+        branch = f"goal-{goal['id']}"
+        for target in goal_repos(goal["id"]):
+            if not Path(target).is_dir() or not has_branch(target, branch):
+                continue
+            if not (git(target, "for-each-ref", f"refs/remotes/*/{branch}") or "").strip():
+                continue
+            if found := human_feedback(target, branch):
+                try:
+                    route_feedback(goal, target, *found)
+                except (sqlite3.Error, ValueError, OSError) as error:
+                    print(f"PR #{found[0]} has human feedback, but no task was made: {error}")
+
+
+def show_prs(goal: dict) -> None:
+    for pr in db.rows("SELECT p.*, t.state FROM prs p JOIN tasks t ON t.id = p.task_id WHERE p.goal_id = ? ORDER BY p.repo", goal["id"]):
+        where = f" (in {pr['repo']})" if pr["repo"] != goal["repo"] else ""
+        print(f"  PR #{pr['number']}{where}: human feedback up to {pr['seen']} went to task {pr['task_id']}, {pr['state']}")
+
+
 def show_task(task: dict) -> None:
     who = f" by {task['worker']}" if task["worker"] else ""
     where = f" (in {task['repo']})" if task["repo"] != task["goal_repo"] else ""
@@ -683,6 +752,7 @@ def show(repo: str, me: str) -> None:
         print(f"Goal {found['id']}, {found['state']}, {lead}: {found['title']}\n  Folder: {folder.as_posix()}")
         if found["handoff"]:
             print(f"  Handoff: {found['handoff']}")
+        show_prs(found)
         times = "ifnull(t.last_seen, t.changed_at), t.changed_at, ifnull((SELECT last_seen FROM agents WHERE name = t.worker), t.changed_at)"
         for task in db.rows(TASK.replace("SELECT t.*", f"SELECT t.*, {QUIET.format(times)} AS quiet") + "WHERE g.id = ? ORDER BY t.id", found["id"]):
             show_task(task)
@@ -711,6 +781,7 @@ def told(before: dict, now: dict) -> bool:
 
 def status(root: Path, args: argparse.Namespace) -> None:
     me, repo = args.name, repo_key(root)
+    check_prs(repo)
     end, before = time.monotonic() + args.wait, news(repo, me)
     if letter := mail.for_name(me):
         print(letter)

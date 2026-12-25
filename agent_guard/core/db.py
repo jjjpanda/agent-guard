@@ -86,6 +86,13 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   text       TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   told_at    TEXT
+)""", """CREATE TABLE IF NOT EXISTS prs (
+  goal_id INTEGER NOT NULL REFERENCES goals (id),
+  repo    TEXT NOT NULL,
+  number  INTEGER NOT NULL,
+  seen    TEXT NOT NULL,
+  task_id INTEGER,
+  PRIMARY KEY (goal_id, repo)
 )""")
 ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"), ("goals", "handoff"))
 VERSION = zlib.crc32(repr((TABLES, ADDED)).encode()) & 0x7FFFFFFF
