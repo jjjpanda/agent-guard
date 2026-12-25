@@ -11,7 +11,7 @@ from pathlib import Path
 from . import drafts, review
 from .core import db, mail
 from .core.allow import guard_command
-from .core.config import GUARD_ROOT, draft, load, main_checkout, repo_key, resolve, same, trusted_repo
+from .core.config import GUARD_ROOT, draft, load, main_checkout, repo_key, resolve, same, trusted_repo, under
 from .core.db import IN_GOAL
 from .gate.files import git, toplevel
 from .gate.tools import bounded, test_env
@@ -214,30 +214,59 @@ def reopen(task: dict, note: str | None = None) -> None:
     change(task, state="open", worker=None, past=f"{task['past']} {task['worker'] or ''}".strip(), note=note or task["note"])
 
 
-def active(repo: str, head: str = "") -> bool:
-    return bool(db.rows(f"SELECT 1 FROM goals g WHERE {IN_GOAL} AND g.state = 'active' AND ? IN ('', g.head)", repo, repo, head))
+def active(repo: str, head: str = "", watch: bool = False) -> bool:
+    if not watch:
+        return bool(db.rows(f"SELECT 1 FROM goals g WHERE {IN_GOAL} AND g.state = 'active' AND ? IN ('', g.head)", repo, repo, head))
+    rows = db.rows("SELECT g.repo AS repo, g.head FROM goals g WHERE g.state = 'active' "
+                   "UNION ALL SELECT gt.task_repo AS repo, g.head FROM tasks gt JOIN goals g ON g.id = gt.goal_id "
+                   "WHERE g.state = 'active' AND gt.task_repo IS NOT NULL")
+    return any(head in ("", row["head"]) and under(row["repo"], repo) for row in rows)
 
 
-def worked(repo: str, me: str) -> bool:
-    return bool(db.rows(f"SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE {IN_GOAL} "
-                        "AND instr(t.past || ' ' || ifnull(t.worker, ''), ?)", repo, repo, me))
+def worked(repo: str, me: str, watch: bool = False) -> bool:
+    if not watch:
+        return bool(db.rows(f"SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE {IN_GOAL} "
+                            "AND instr(t.past || ' ' || ifnull(t.worker, ''), ?)", repo, repo, me))
+    rows = db.rows("SELECT g.repo AS repo FROM tasks t JOIN goals g ON g.id = t.goal_id "
+                   "WHERE instr(t.past || ' ' || ifnull(t.worker, ''), ?) "
+                   "UNION ALL SELECT gt.task_repo AS repo FROM tasks t JOIN goals g ON g.id = t.goal_id "
+                   "JOIN tasks gt ON gt.goal_id = g.id AND gt.task_repo IS NOT NULL "
+                   "WHERE instr(t.past || ' ' || ifnull(t.worker, ''), ?)", me, me)
+    return any(under(row["repo"], repo) for row in rows)
 
 
 def holding(me: str) -> dict | None:
     return next(iter(db.rows(TASK + "WHERE t.state = 'claimed' AND t.worker = ?", me)), None)
 
 
-def claim(repo: str, me: str, number: int | None = None) -> dict | None:
+def claim(repo: str, me: str, number: int | None = None, watch: bool = False) -> dict | None:
     try:
-        db.rows("UPDATE tasks SET state = 'claimed', worker = ?, changed_at = CURRENT_TIMESTAMP, last_seen = CURRENT_TIMESTAMP "
-                "WHERE id = (SELECT t.id FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE t.state = 'open' AND g.state = 'active' "
-                "AND coalesce(t.task_repo, g.repo) = ? AND ifnull(?, t.id) = t.id ORDER BY t.id LIMIT 1) RETURNING id", me, repo, number)
+        if watch:
+            rows = db.rows("SELECT t.id, coalesce(t.task_repo, g.repo) AS repo FROM tasks t JOIN goals g ON g.id = t.goal_id "
+                           "WHERE t.state = 'open' AND g.state = 'active' AND ifnull(?, t.id) = t.id ORDER BY t.id", number)
+            for row in rows:
+                if under(row["repo"], repo) and db.rows(
+                    "UPDATE tasks SET state = 'claimed', worker = ?, changed_at = CURRENT_TIMESTAMP, last_seen = CURRENT_TIMESTAMP "
+                    "WHERE id = ? AND state = 'open' RETURNING id", me, row["id"]):
+                    break
+        else:
+            db.rows("UPDATE tasks SET state = 'claimed', worker = ?, changed_at = CURRENT_TIMESTAMP, last_seen = CURRENT_TIMESTAMP "
+                    "WHERE id = (SELECT t.id FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE t.state = 'open' AND g.state = 'active' "
+                    "AND coalesce(t.task_repo, g.repo) = ? AND ifnull(?, t.id) = t.id ORDER BY t.id LIMIT 1) RETURNING id", me, repo, number)
     except sqlite3.IntegrityError:
         pass
     return holding(me)
 
 
-def claim_review(repo: str, me: str) -> int | None:
+def claim_review(repo: str, me: str, watch: bool = False) -> int | None:
+    if watch:
+        begun = db.rows(f"SELECT id, repo FROM reviews WHERE reviewer = ? AND result IS NULL AND {db.NEWEST} "
+                        f"AND {LATEST.format('reviews')} ORDER BY id", me)
+        if found := next((row["id"] for row in begun if under(row["repo"], repo)), None):
+            return found
+        candidates = db.rows("SELECT id, repo FROM reviews AS r WHERE r.reviewer IS NULL AND r.author <> ? "
+                             f"AND NOT {WORKED.format(me='?')} AND {LATEST.format('r')} ORDER BY id", me, me)
+        return next((row["id"] for row in candidates if under(row["repo"], repo) and db.take_review(row["id"], me)), None)
     begun = db.rows(f"SELECT id FROM reviews WHERE repo = ? AND reviewer = ? AND result IS NULL AND {db.NEWEST} "
                     f"AND {LATEST.format('reviews')} ORDER BY id", repo, me)
     if begun:
@@ -366,10 +395,10 @@ def set_up(folder: Path, root: Path, new: bool) -> None:
               "The task is still yours. Fix it, or set up what you need by hand.")
 
 
-def hand_over(task: dict, me: str) -> None:
+def hand_over(task: dict, me: str, take_repo: Path | str | None = None) -> None:
     print(PASS_ON.format(**task | {"name": me, "folder": command(task["repo"], "folder", task["id"], "--as", me),
                                   "status": command(task["repo"], "status", "--as", me),
-                                  "take": command(task["repo"], "take", "--as", me)}))
+                                  "take": command(take_repo or task["repo"], "take", "--as", me)}))
 
 
 def folder(root: Path, args: argparse.Namespace) -> None:
@@ -394,24 +423,25 @@ def folder(root: Path, args: argparse.Namespace) -> None:
 
 def take(root: Path, args: argparse.Namespace) -> None:
     me, repo, wait = args.name, repo_key(root), 0 if args.new else args.wait
+    watch = toplevel(root) is None
     limit = load(root)["worker_idle_limit"]
-    stop, began = time.monotonic() + limit - idle(me), active(repo) or worked(repo, me)
+    stop, began = time.monotonic() + limit - idle(me), active(repo, watch=watch) or worked(repo, me, watch=watch)
     end = min(stop, time.monotonic() + wait)
     while True:
-        if task := holding(me) or claim(repo, me, args.task):
+        if task := holding(me) or claim(repo, me, args.task, watch=watch):
             if args.task not in (None, task["id"]):
                 print(f"You already hold task {task['id']}. Finish it, or hand it back, before you take another.\n")
             not_idle(me)
-            return hand_over(task, me)
+            return hand_over(task, me, root if watch else None)
         if args.task:
             task = one_task(args.task)
             raise ValueError(f"task {args.task} can't be taken. It is {task['state']}, and its goal is {task['goal_state']}, in {task['repo']}")
-        if number := claim_review(repo, me):
+        if number := claim_review(repo, me, watch=watch):
             not_idle(me)
-            review.pass_on(root, me, number)
+            review.pass_on(Path(db.review(number)["repo"]) if watch else root, me, number)
             print(f"\nThen take the next task: `{command(root, 'take', '--as', me)}`")
             return
-        live = active(repo)
+        live = active(repo, watch=watch)
         if letter := mail.for_name(me):
             print(letter)
             break
@@ -712,9 +742,12 @@ def main(argv: list[str]) -> int:
     args = parse(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     try:
-        root = toplevel(resolve(args.repo, ""))
+        path = Path(resolve(args.repo, ""))
+        root = toplevel(path)
         if root is None:
-            raise ValueError(f"{args.repo} is not inside a git repo")
+            if args.command != "take" or not path.is_dir():
+                raise ValueError(f"{args.repo} is not {'a folder or ' if args.command == 'take' else ''}inside a git repo")
+            root = path
         args.new = args.name in APPS
         args.name = sign_in(args.name, repo_key(root)) if args.name else ""
         args.run(root, args)
