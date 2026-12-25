@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
-from agent_guard import team
+from agent_guard import team, worktrees
 from agent_guard.core import db
 from agent_guard.core.config import repo_key, state_dir, user
 
@@ -45,7 +45,7 @@ class TeamWaitsTest(CommandCase):
         out = self.ok(self.TWO, "folder", 2)
         self.assertIn("Work only in that folder", out)
         self.assertNotIn("Setup is done", out)
-        with mock.patch.object(team, "bounded", return_value=3):
+        with mock.patch.object(worktrees, "bounded", return_value=3):
             self.assertIn("failed with exit code 3", self.take_and_prepare("codex-0003", 3))
         self.assertEqual(self.states()[3], ("claimed", "codex-0003"))
 
