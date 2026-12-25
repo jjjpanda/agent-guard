@@ -156,7 +156,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 - **Setup:** in trusted repos, `folder` runs `setup_command` once when it makes the task folder. To install packages, for example, set `setup_command = "npm ci"` in the repo's `.agents/guard.toml`.
 - **Idle workers:** a worker that finds no task or review for 1.5 hours stops, and tells you. To change that, set `worker_idle_limit`, in seconds, in `guard.toml`. A head that waits has no limit.
 - **Dead agents:** no claim expires. `status` shows how long each one has been quiet, and the head clears it.
-- **Old names:** a name unseen for 24 hours goes at the next sign-in, unless it leads a goal, holds a task or has an open review. It comes back when used again.
+- **Old names:** a name unseen for 2 hours goes at the next sign-in, unless it leads a goal, holds a task or has an open review. It comes back when used again.
 - **As the user:** the user can run `clear`, `free`, `stop`, `finish` and `tasks` on any goal with `--as user`. The guard asks if an agent does.
 - **Files:** each `<file>` is a [draft](#drafts).
 - The guard's own live folder can't hold a goal. Use a separate clone.

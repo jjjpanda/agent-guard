@@ -153,10 +153,14 @@ class TeamTest(CommandCase):
         db.add_review(repo, "origin", "old", "b", "c2", "x", gone)
         db.rows("UPDATE reviews SET reviewer = ?, result = 'pass' WHERE author = ?", self.TWO, gone)
         everyone = {self.HEAD, self.ONE, self.TWO, reviewer, author, gone, replaced}
-        db.rows("UPDATE agents SET last_seen = datetime('now', '-23 hours')")
-        self.ok(self.TWO, "status")
+        db.rows("UPDATE agents SET last_seen = datetime('now', '-119 minutes')")
+        self.assertIn(f"{gone}: ready", self.ok(self.TWO, "status"))
         self.assertEqual(self.names(), everyone)
-        db.rows("UPDATE agents SET last_seen = datetime('now', '-25 hours')")
+        db.rows("UPDATE agents SET last_seen = datetime('now', '-121 minutes')")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            team.show(repo, self.TWO)
+        self.assertNotIn(f"{gone}: ready", out.getvalue())
+        self.assertEqual(self.names(), everyone)
         self.ok(self.TWO, "status")
         self.assertEqual(self.names(), everyone - {gone, replaced})
         db.rows("UPDATE goals SET state = 'done' WHERE id = ?", goal)
