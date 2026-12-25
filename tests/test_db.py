@@ -167,6 +167,28 @@ class FreezeTest(RepoCase):
             self.assertEqual(con.execute("PRAGMA journal_mode").fetchone(), ("wal",))
             self.assertEqual(con.execute("SELECT count(*) FROM guard_calls").fetchone(), (80,))
 
+    def test_setup_runs_only_when_the_schema_version_changes(self):
+        with db.opened() as con:
+            con.execute("DROP TABLE feedback")
+        with db.opened() as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM sqlite_master WHERE name = 'feedback'").fetchone(), (0,))
+        with mock.patch.object(db, "VERSION", db.VERSION ^ 1), db.opened() as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM feedback").fetchone(), (0,))
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone(), (db.VERSION,))
+
+    def test_a_failed_wal_switch_is_tried_again(self):
+        store_dir().mkdir(parents=True)
+        with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as reader:
+            for table in db.TABLES:
+                reader.execute(table)
+            reader.execute("BEGIN")
+            reader.execute("SELECT * FROM tasks").fetchall()
+            with db.opened(0.1) as con:
+                self.assertEqual(con.execute("PRAGMA user_version").fetchone(), (0,))
+        with db.opened() as con:
+            self.assertEqual(con.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+            self.assertEqual(con.execute("PRAGMA user_version").fetchone(), (db.VERSION,))
+
     def test_a_busy_database_counts_toward_the_time_limit(self):
         with db.opened():
             pass
