@@ -17,11 +17,11 @@ NAME = re.compile(rf"(?:{'|'.join(APPS)})-[0-9a-f]{{4}}")
 
 ASKED = """You are {author}. Review {id} is saved.
 {waiting}
-Start a fresh helper, a new agent with a shell, and tell it only this:
+Give the user this line to paste in a fresh chat, with that app's name after --as:
   Run `{take}` and do what it says.
-Don't add your reasoning, so it can judge for itself.
 
-If the user prefers another app, or you can't start a helper, give the user that line to paste there, with that app's name after --as.
+Only as a last resort, with the user's approval, start a fresh helper with a shell and give it only that line.
+Don't add your reasoning, so it can judge for itself.
 When it is done, run `{show}`, tell the user the result, and push."""
 
 WAITING = """
@@ -35,9 +35,9 @@ READY = ("SELECT name FROM agents WHERE under(?1, repo) AND app <> ?2 AND last_s
          "ORDER BY name")
 
 PASS_ON = """You hold review {id}. Don't review it yourself: you may know too much from earlier work.
-Start a fresh helper, a new agent with a shell that sees none of this chat, and tell it only this:
+Give the user this line to paste in a new chat that sees none of this chat:
   Run `{take}` and do what it says.
-If you can't start one, give the user that line to paste in a new chat.
+Only as a last resort, with the user's approval, start a fresh helper with a shell and give it only that line.
 
 When it is done, look at the result: `{show}`"""
 
@@ -170,8 +170,9 @@ def answer(root: Path, args: argparse.Namespace) -> None:
     print(f"Saved: review {args.number} is {args.result}.")
     if following:
         print(f"Review {following} is open for another reviewer. Tell whoever started you:\n"
-              f"  Start another fresh helper, and tell it only this: Run `"
-              f"{command(root, 'take', following, '--as', app)}` and do what it says.")
+              f"  Give the user this line to paste in a new chat: Run `"
+              f"{command(root, 'take', following, '--as', app)}` and do what it says.\n"
+              "Only as a last resort, with the user's approval, start another fresh helper.")
 
 
 def show(root: Path, args: argparse.Namespace) -> None:

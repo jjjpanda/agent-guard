@@ -18,7 +18,7 @@ from .gate.tools import bounded, test_env
 from .review import APPS, NAME
 
 POLL = 3
-STEPS = (90, 180, 300, 600)
+WAIT = 1500
 LONGEST = 3600
 USER = "user"
 WAKES = {"claude": 1500, "opencode": 1500, "antigravity": 1500}
@@ -41,13 +41,14 @@ QUIET = "CAST(strftime('%s', 'now') - strftime('%s', max({})) AS INTEGER)"
 
 PASS_ON = """You are {name}. Task {id} of goal {goal_id}: {title}
 
-Start a fresh helper, a new agent with a shell that sees none of this chat, and tell it only this:
+Do this task yourself by running the folder command below.
+Only as a last resort, with the user's approval, start a fresh helper,
+a new agent with a shell that sees none of this chat, and tell it only this:
   Run `{folder}` and do what it says.
-If you can't start one, do this one task yourself with that line.
-Then stop, and ask the user for a new chat. Don't take another task.
+If you do it yourself, then run `{leave}` and stop, and ask the user for a new chat. Don't take another task.
 
 When the helper ends, check that the task is handed in or handed back: `{status}`
-Stop if you have worked directly on a task, or under 50% context is left; only subagent-only workers keep going.
+Run `{leave}` and stop if you have worked directly on a task, or under 50% context is left; only subagent-only workers keep going.
 Only then take the next task: `{take}`"""
 
 WORK = """You are {name}. Task {id} of goal {goal_id}: {title}
@@ -323,12 +324,12 @@ def tell_head(repo: str, me: str) -> None:
 def next_wait(app: str, last: int) -> str:
     if app in WAKES:
         return "Run this in the background. You are told when it ends:"
-    return f"Run this next, and give it {next((s for s in STEPS if s > last), STEPS[-1])} seconds or more to end:"
+    return f"Run this next, and give it {WAIT} seconds or more to end:"
 
 
 def wait_command(repo: str, me: str, verb: str, last: int) -> str:
     app = me.split("-")[0]
-    seconds = WAKES.get(app) or next((s for s in STEPS if s > last), STEPS[-1])
+    seconds = WAKES.get(app, WAIT)
     return f"{next_wait(app, last)}\n  `{command(repo, verb, '--as', me, '--wait', seconds)}`"
 
 
@@ -348,7 +349,7 @@ def not_idle(me: str) -> None:
 
 def stop_or_wait(root: Path, me: str, wait: int, live, ended: bool, limit: int, late: bool) -> None:
     if ended or late:
-        not_idle(me)
+        leave(root, argparse.Namespace(name=me))
     if ended:
         print("The goal has ended. Stop here, and tell the user.")
     elif late:
@@ -379,6 +380,7 @@ def set_up(folder: Path, root: Path, new: bool) -> None:
 def hand_over(task: dict, me: str, take_repo: Path | str | None = None) -> None:
     print(PASS_ON.format(**task | {"name": me, "folder": command(task["repo"], "folder", task["id"], "--as", me),
                                   "status": command(task["repo"], "status", "--as", me),
+                                  "leave": command(take_repo or task["repo"], "leave", "--as", me),
                                   "take": command(take_repo or task["repo"], "take", "--as", me)}))
 
 
@@ -414,6 +416,7 @@ def give_review(root: Path, me: str, number: int, watch: bool) -> None:
     not_idle(me)
     review.pass_on(Path(db.review(number)["repo"]) if watch else root, me, number)
     print("\nStop after this review if you have worked directly on a task, or under 50% context is left.")
+    print(f"Before stopping, run `{command(root, 'leave', '--as', me)}`.")
     print(f"Only subagent-only workers take the next task: `{command(root, 'take', '--as', me)}`")
 
 
@@ -425,7 +428,7 @@ def next_work(root: Path, repo: str, me: str, want: int | None, watch: bool) -> 
         hand_over(task, me, root if watch else None)
         return True
     if (left := low_context(me)) is not None:
-        not_idle(me)
+        leave(root, argparse.Namespace(name=me))
         print(f"Only {left}% of your context is left. Stop here, and ask the user for a new chat.")
         return True
     if task := claim(repo, me, want, watch=watch):
@@ -530,6 +533,7 @@ def tasks(root: Path, args: argparse.Namespace) -> None:
     drafts.drop(args.file)
     takes = "\n".join(f"  `{command(target, 'take', '--as', '<app>')}`" for target in dict.fromkeys(item[2] or found["repo"] for item in items))
     print(f"Added task {', '.join(map(str, added))}. Agents in any app can take them:\n{takes}")
+    print("Wait for existing workers. Only as a last resort, with the user's approval, start a sub-agent.")
     if args.name != USER:
         print(f"You can take one too. To wait for results instead:\n{wait_command(repo, args.name, 'status', 0)}")
 
@@ -564,6 +568,17 @@ def free(root: Path, args: argparse.Namespace) -> None:
         drafts.drop(args.file)
     print(f"Task {args.task} is open again. The next worker gets its folder as it is.")
     tell_head(repo_key(root), args.name)
+
+
+def leave(root: Path, args: argparse.Namespace) -> None:
+    with db.opened() as con:
+        tasks = con.execute("UPDATE tasks SET state = 'open', past = trim(past || ' ' || worker), worker = NULL, "
+                            "changed_at = CURRENT_TIMESTAMP WHERE state = 'claimed' AND worker = ? RETURNING id", (args.name,)).fetchall()
+        con.execute("UPDATE reviews SET reviewer = NULL, changed_at = CURRENT_TIMESTAMP WHERE reviewer = ? AND result IS NULL", (args.name,))
+        con.execute("DELETE FROM agents WHERE name = ?", (args.name,))
+    for task in tasks:
+        print(f"Task {task[0]} is open again. Its folder is kept.")
+    print(f"{args.name} has left the worker queue.")
 
 
 def clear(root: Path, args: argparse.Namespace) -> None:
@@ -730,7 +745,7 @@ COMMANDS = {
     "merged": (merged, "task"), "free": (free, "task", "file?"), "clear": (clear, "agent"), "stop": (stop, "goal"),
     "finish": (finish, "goal"), "take": (take, "task?", "wait"), "folder": (folder, "task"),
     "done": (done, "task", "file"), "note": (note, "task", "file"), "back": (back, "task", "file"),
-    "start": (start, "goal"), "head": (head, "goal", "agent"),
+    "start": (start, "goal"), "head": (head, "goal", "agent"), "leave": (leave,),
 }
 AS_USER = {"clear", "free", "stop", "finish", "tasks"}
 TYPES = {"goal": int, "task": int, "agent": full_name, "file": str}
@@ -760,7 +775,7 @@ def main(argv: list[str]) -> int:
         path = Path(resolve(args.repo, ""))
         root = toplevel(path)
         if root is None:
-            if args.command != "take" or not path.is_dir():
+            if args.command not in ("take", "leave") or not path.is_dir():
                 raise ValueError(f"{args.repo} is not {'a folder or ' if args.command == 'take' else ''}inside a git repo")
             root = path
         args.new = args.name in APPS
