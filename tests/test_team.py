@@ -185,6 +185,50 @@ class TeamTest(CommandCase):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 team.parse([name, *inputs, "--as", "user"])
 
+    def test_flag_abbreviations_are_refused(self):
+        from agent_guard import feedback, message, review
+        cases = (
+            (team.parse, ["clear", self.ONE, "--a", "user"]),
+            (team.parse, ["status", "--a", self.ONE]),
+            (review.parse, ["show", "1", "--r", "."]),
+            (message.parse, ["send", "--a", self.ONE]),
+            (feedback.parse, ["add", "--a", self.ONE]),
+        )
+        for parse, argv in cases:
+            with self.assertRaises(SystemExit, msg=str(argv)), contextlib.redirect_stderr(io.StringIO()):
+                parse(argv)
+
+    def test_split_is_atomic_when_task_changes(self):
+        self.start("one")
+        self.take_and_prepare(self.ONE, 1)
+        self.ok(self.ONE, "back", 1, self.file("too big"))
+        real_used = team.used
+
+        def change_first(*args, **kwargs):
+            db.rows("UPDATE tasks SET state = 'open', worker = NULL WHERE id = 1")
+            return real_used(*args, **kwargs)
+
+        from unittest import mock
+        with mock.patch.object(team, "used", side_effect=change_first):
+            self.assertIn("just changed", self.refused(self.HEAD, "split", 1, self.file([{"title": "a", "done_when": "a"}])))
+        self.assertEqual(self.states(), {1: ("open", None)})
+
+    def test_finish_when_goal_folder_is_gone(self):
+        goal = self.start("one")
+        self.take_and_prepare(self.ONE, 1)
+        self.hand_in(self.ONE, 1)
+        self.merge(goal, 1)
+        self.ok(self.HEAD, "merged", 1)
+        shutil.rmtree(self.folder(f"goal-{goal}"))
+        out = self.ok(self.HEAD, "finish", goal)
+        self.assertIn("Its work is on branch goal-1.", out)
+        self.assertNotIn(", in ", out.splitlines()[1])
+        self.assertNotIn("cannot change to", out)
+        self.git("merge", "-q", "goal-1")
+        out = self.ok(self.HEAD, "finish", goal)
+        self.assertEqual(out, "Goal 1 is done.\n")
+        self.assertNotIn("goal-1", self.git("branch"))
+
     def test_a_dead_head_is_replaced(self):
         goal = self.start("one")
         self.ok("", "head", goal, self.TWO)

@@ -1,6 +1,7 @@
 import re
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
@@ -56,8 +57,19 @@ class TeamWaitsTest(CommandCase):
         self.assertIn("background", self.ok("antigravity-0001", "take"))
         self.assertIn("--wait 1500", team.wait_command("r", "antigravity-0001", "status", 0))
         goal = self.start()
-        with ThreadPoolExecutor(1) as pool:
-            timer = pool.submit(lambda: (time.sleep(0.4), db.rows("UPDATE goals SET state = 'stopped' WHERE id = ?", goal)))
+        waiting = threading.Event()
+        real_pause = team.pause
+
+        def signal_pause(end, me, repo):
+            waiting.set()
+            real_pause(end, me, repo)
+
+        def stop_goal():
+            waiting.wait(5)
+            db.rows("UPDATE goals SET state = 'stopped' WHERE id = ?", goal)
+
+        with mock.patch.object(team, "pause", side_effect=signal_pause), ThreadPoolExecutor(1) as pool:
+            timer = pool.submit(stop_goal)
             began = time.monotonic()
             out = self.ok(self.ONE, "take", "--wait", 30)
             self.assertIn("The goal has ended. Stop here", out)
