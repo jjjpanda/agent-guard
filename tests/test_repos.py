@@ -40,6 +40,21 @@ class RepoFoldersTest(RepoCase):
             self.assertFalse(self.denied(command), command)
         self.assertFalse(self.denied("git clone https://example.com/a.git", self.top / "code"))
 
+    def test_substitutions_elsewhere_do_not_skip_the_check(self):
+        for command in ("echo $(date) && git init ../x", "git init ../x; echo `date`", 'git commit -m "$(date)" && git init ../x',
+                        "git clone $(cat url) ../x", "git clone `cat url` ../x", 'git clone "$(cat url)" ../x',
+                        "git -C $(pwd) status && git worktree add ../topic", "echo $(git init ../x)", "echo `git init ../x`",
+                        'X="$(git init ../x)"', "cd .. && echo $(git init new)", "echo $(echo $(git init ../x))",
+                        "git init `\n ../x; echo `\n done"):
+            self.assertTrue(self.denied(command), command)
+
+    def test_skips_only_a_substituted_target(self):
+        for command in ("git init `mktemp -d`", "git init $(mktemp -d)", "cd `mktemp -d` && git init",
+                        "D=$(mktemp -d); git init $D", 'git clone url "$(pwd)/a"', "git worktree add `mktemp -d`",
+                        "git commit -m 'run `git init ../x` or $(git init ../x)'", "cd ~/code && echo $(git init new)",
+                        "echo $(date) # `git init ../x`"):
+            self.assertFalse(self.denied(command), command)
+
     def test_temp_folders(self):
         self.assertEqual(TEMP_FOLDERS(str(self.repo)), [str(self.top / "temp"), resolve("/tmp", str(self.repo))])
 

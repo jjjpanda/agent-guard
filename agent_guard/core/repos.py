@@ -1,3 +1,5 @@
+import re
+
 from . import allow, shell
 from .config import for_path, resolve, state_dir, under
 from .event import Decision
@@ -7,6 +9,23 @@ VALUE_FLAGS = {
     "--object-format", "--origin", "--reason", "--ref-format", "--reference", "--separate-git-dir", "--template",
     "--upload-pack", "--upstream-remote-name",
 }
+# Quoted text, escapes and comments are matched first, so they stay as they are. A backtick at a line end is PowerShell's, not a pair.
+SUBSTITUTION = re.compile(r"""'[^']*'|"(?:\\.|[^"\\$`])*"|\\.|(?<![^\s;&|(])#[^\n]*|\$\(([^()]*)\)|`(?![\r\n])([^`]*)`""")
+PLACEHOLDER = re.compile("\\$\0([0-9]+)")
+
+
+def collapsed(command: str) -> tuple[str, list[str]]:
+    inner: list[str] = []
+
+    def hold(found: re.Match) -> str:
+        if found.lastindex is None:
+            return found[0]
+        inner.append(found[found.lastindex])
+        return f"$\0{len(inner) - 1}"
+
+    while (replaced := SUBSTITUTION.sub(hold, command)) != command:
+        command = replaced
+    return command, inner
 
 
 def positional(args: list[str]) -> list[str]:
@@ -32,8 +51,14 @@ def temp_folders(cwd: str) -> list[str]:
 
 
 def check(command: str, cwd: str) -> list[Decision]:
-    if "$(" in command or "`" in command:
-        return []
+    return check_outer(*collapsed(command), cwd)
+
+
+def check_outer(command: str, inner: list[str], cwd: str) -> list[Decision]:
+    for segment, here in shell.segments(command, cwd):
+        for number in PLACEHOLDER.findall(segment):
+            if decisions := check_outer(inner[int(number)], inner, here):
+                return decisions
     for words, here in allow.placed(shell.expanded(command), cwd):
         folders = for_path(resolve(".", here))["repo_folders"]
         if not folders or not (path := new_repo(words, here)) or "$" in path:
