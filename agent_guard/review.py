@@ -161,7 +161,7 @@ def ask(root: Path, args: argparse.Namespace) -> None:
     goal = db.goal_state(int(goal_match[1]), key) if goal_match else None
     check_reask(root, args, key, branch, base, goal, loop)
     number = db.add_review(key, args.remote, branch, base, commit, drafts.text(root, args.brief), args.name)
-    if loop and goal and goal["needs_review"]:
+    if goal and goal["needs_review"]:
         db.clear_needs_review(goal["id"])
     drafts.drop(args.brief)
     waiting = db.rows(READY, repo_key(root), args.name.split("-")[0], args.name, branch)

@@ -251,7 +251,7 @@ class ReviewLoopTest(ReviewCase):
         self.assertNotIn("Problems are left", shown)
 
         self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("again"))
-        self.assertEqual(db.goal_state(goal_id, repo_key(self.repo))["needs_review"], "pr comment")
+        self.assertIsNone(db.goal_state(goal_id, repo_key(self.repo))["needs_review"])
 
         number = db.newest_review(repo_key(self.repo), "origin", self.head())["id"]
         self.ok("take", number, "--as", "codex-0002")
