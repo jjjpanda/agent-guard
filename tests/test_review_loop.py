@@ -159,7 +159,6 @@ class ReviewLoopTest(ReviewCase):
         out = self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("again"), "--approved")
         self.assertIn("is saved", out)
 
-        # With needs_review set, --approved is not needed and needs_review is cleared.
         number = db.newest_review(repo_key(self.repo), "origin", self.head())["id"]
         self.ok("take", number, "--as", "codex-0002")
         f = self.note(json.dumps(FOUND), "draft-codex-0002.json")
@@ -185,7 +184,6 @@ class ReviewLoopTest(ReviewCase):
         self.git("checkout", "-q", "-b", f"goal-{goal_id}")
         self.change(2)
 
-        # Pass before first push: squash, run checks again, then ask the user.
         number = self.ask()
         self.ok("take", number, "--as", "codex-7f3a")
         self.ok("round", number, "--as", "codex-7f3a")
@@ -197,7 +195,6 @@ class ReviewLoopTest(ReviewCase):
             self.assertIn("gate --push origin", text)
             self.assertIn("ask the user", text)
 
-        # If the remote already has the branch, a pass must say no squash.
         self.change(3)
         number = self.ask()
         self.ok("take", number, "--as", "codex-7f3a")
@@ -209,7 +206,6 @@ class ReviewLoopTest(ReviewCase):
             self.assertIn("no squash", text)
             self.assertIn("already on the remote", text)
 
-        # Findings left on a goal branch: tell the user what they are.
         self.change(4)
         number, ans = self._loop_findings(rounds=1)
         shown = self.ok("show", number)
@@ -254,18 +250,15 @@ class ReviewLoopTest(ReviewCase):
         self.assertNotIn("Problems are left", ans)
         self.assertNotIn("Problems are left", shown)
 
-        # No --approved needed, and needs_review is untouched.
         self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("again"))
         self.assertEqual(db.goal_state(goal_id, repo_key(self.repo))["needs_review"], "pr comment")
 
-        # Pass on goal branch prints no squash advice.
         number = db.newest_review(repo_key(self.repo), "origin", self.head())["id"]
         self.ok("take", number, "--as", "codex-0002")
         ans = self.ok("answer", number, "--as", "codex-0002", "pass")
         self.assertNotIn("squash", ans)
         self.assertNotIn("squash", self.ok("show", number))
 
-        # Push with fewer than 3 saved rounds uses old message.
         self.change(3)
         self._loop_findings(rounds=1)
         with mock.patch.object(squash, "remote_branch", return_value=True):

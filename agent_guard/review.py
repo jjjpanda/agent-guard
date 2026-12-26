@@ -138,23 +138,28 @@ def loaded(root: Path, number: int) -> dict:
     return row
 
 
+def check_reask(root: Path, args: argparse.Namespace, key: str, branch: str, base: str, goal: dict | None, loop: bool) -> None:
+    if not loop or args.approved or (goal and goal["needs_review"]):
+        return
+    last = db.last_branch_review(key, args.remote, branch, base)
+    if last and last["result"] == "findings" and db.rounds(last["id"]):
+        approved = command(root, "ask", args.remote, "--as", args.name, "--brief", args.brief, "--approved")
+        raise ValueError(f"review {last['id']} ended with findings on {branch}. Ask the user before starting another reviewer. "
+                         f"If the user approves, run `{approved}`.")
+
+
 def ask(root: Path, args: argparse.Namespace) -> None:
     branch, commit = (git(root, "branch", "--show-current") or "").strip(), (git(root, "rev-parse", "HEAD") or "").strip()
     if not branch or not commit:
         raise ValueError("check out the branch you want to push first")
-    result, base = db.saved_check(repo_key(root), args.remote, commit)
+    key = repo_key(root)
+    result, base = db.saved_check(key, args.remote, commit)
     if result not in ("pass", "no_tests") or not push.on_remote(root, base, args.remote):
         raise ValueError(push.unchecked(root, args.remote, branch, commit))
-    key = repo_key(root)
     loop = for_path(str(root)).get("review_loop", True)
     goal_match = GOAL.fullmatch(branch)
     goal = db.goal_state(int(goal_match[1]), key) if goal_match else None
-    if loop and not args.approved and not (goal and goal["needs_review"]):
-        last = db.last_branch_review(key, args.remote, branch, base)
-        if last and last["result"] == "findings" and db.rounds(last["id"]):
-            approved = command(root, "ask", args.remote, "--as", args.name, "--brief", args.brief, "--approved")
-            raise ValueError(f"review {last['id']} ended with findings on {branch}. Ask the user before starting another reviewer. "
-                             f"If the user approves, run `{approved}`.")
+    check_reask(root, args, key, branch, base, goal, loop)
     number = db.add_review(key, args.remote, branch, base, commit, drafts.text(root, args.brief), args.name)
     if loop and goal and goal["needs_review"]:
         db.clear_needs_review(goal["id"])
