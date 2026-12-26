@@ -122,18 +122,18 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 |---|---|
 | `ask <remote> --as <name> --brief <file>` | Opens a review of the current commit, and says what to tell the reviewer |
 | `take <number> --as <name>` | Claims it, and prints the commits, the goal and what to do |
-| `round <number> --as <name> [--findings <file>]` | Saves one round; omit the file when clean |
+| `round <number> --as <name> [--findings <file>]` | Saves one round |
 | `answer <number> --as <name> <answer>` | Saves `pass`, `skip`, `second`, or `findings --findings <file>` |
 | `show <number>` | Prints everything about it |
 
 - **Name:** give your app, such as `codex`, and you get a name such as `codex-7f3a`. Use that from then on.
-- **Reviewer:** never the author, or someone who already reviewed that commit. For the first review, prefer another app; the same app is allowed.
-- **Loop:** the reviewer starts a fresh helper to find all problems, then a new helper to fix them in local commits. A new helper looks again, up to three rounds. Nobody checks their own fix. The reviewer runs the final checks and tells the lead once, at the end.
-- **Setting:** `review_loop` is on by default in `guard.toml`. It is the user's standing yes for helpers in this loop. Set `review_loop = false` to turn it off. A repo's own `guard.toml` can turn it off, but never on.
-- **Workers:** a [team](#shared-work) worker runs the loop on each review it takes. With the loop off, it passes the review to a fresh helper, which answers under the worker's name. If it can't start one, it gives you a line to paste in a new chat.
-- **Findings left:** the lead tells the user and asks before each extra reviewer. This holds while the newest answer on the branch is `findings`, even after a rebase or a new PR comment. Once the user says yes, use `ask <remote> --as <name> --brief <file> --approved` to start the next loop.
-- **Rounds:** `round` saves the commit and any findings. `show` and `team status` show each round. A round and a `pass` need the reviewed branch checked out in the folder you name.
-- **Files:** the brief and the findings are [drafts](#drafts). A round keeps the findings file, and the final answer deletes it.
+- **Reviewer:** never the author, or an earlier reviewer of that commit. Another app is preferred for the first review.
+- **Loop:** the reviewer runs the `pr-review-loop` skill from [jjjpanda/skills](https://github.com/jjjpanda/skills), for up to three rounds. Then it runs the checks and tells the lead once.
+- **Setting:** `review_loop` in `guard.toml` is on by default, as your standing yes to these helpers. A repo can turn it off, but never on.
+- **Workers:** a [team](#shared-work) worker runs the loop itself. With the loop off, a fresh helper reviews. If none can start, you get a line to paste in a new chat.
+- **Findings left:** the lead asks you before each extra reviewer, even after a rebase or PR comment. Once you agree, it adds `--approved` to `ask`.
+- **Rounds:** `show` and `team status` list them. A round and a `pass` need the reviewed branch checked out.
+- **Files:** the brief and findings are [drafts](#drafts).
 
 ## Shared work
 
@@ -164,8 +164,8 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 - **Idle workers:** a worker that finds no task or review for 1.5 hours stops, and tells you. To change that, set `worker_idle_limit`, in seconds, in `guard.toml`. A head that waits has no limit.
 - **Dead agents:** no claim expires. `status` shows how long each one has been quiet, and the head clears it.
 - **Lead handoff:** the head writes context and next steps to a draft, then runs `handoff <goal> <file>`. The goal shows Needs lead until the user runs `head <goal> <name>`. Its tasks and folders stay in place, and `status` shows the handoff note for the next head.
-- **First push:** after merging the tasks and passing review, run `python -I -S guard.py squash <remote> --as <name> --repo <path>` on the goal branch. It makes one commit from where the goal left the remote's history. Local drafts, including private details removed by fixes, stay out of the push. Run the checks again; the review carries over only if the files match exactly. The user approves the push.
-- **Later fixes:** once the goal branch is pushed, add commits on top, with no squash or force push. After the user reports PR problems, the head uses `team review <goal> <file>` to mark it for a new review.
+- **First push:** after the review passes, `python -I -S guard.py squash <remote> --as <name> --repo <path>` makes the goal one commit. Local drafts are never sent. Run the checks again. The review carries over only if the files match.
+- **Later fixes:** add commits on top, with no squash or force push. For PR problems you report, the head runs `team review`.
 - **Old names:** a name unseen for 2 hours goes at the next sign-in, unless it leads a goal, holds a task or has an open review. It comes back when used again.
 - **PR feedback:** `status` asks `gh` about the open PR of each pushed `goal-<number>` branch, unless the goal is stopped. A new comment or review from a person adds a task that runs the `address-findings` skill on that PR, and `status` shows it. A done goal becomes active again, and its open tasks are handed back. Only the PR number and the time of the newest comment are saved. Comments that agents post from your account count as yours.
 - **As the user:** the user can run `clear`, `free`, `stop`, `finish` and `tasks` on any goal with `--as user`. The guard asks if an agent does.

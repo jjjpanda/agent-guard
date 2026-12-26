@@ -28,7 +28,7 @@ class ReviewMoreTest(ReviewCase):
         self.assertEqual(self.gate("--push", "origin")[0], 0)
         out = self.ok("take", self.ask(), "--as", "codex")
         self.assertNotIn("no tests", out)
-        self.assertIn(f"`{files.EMPTY}..{self.head()}`", out)
+        self.assertIn(f"`{files.EMPTY}..HEAD`", out)
 
     def test_a_finding_may_have_no_line(self):
         self.reviewed("findings", found=[FOUND[0] | {"line": None}])

@@ -42,8 +42,8 @@ class ReviewLoopTest(ReviewCase):
     def test_loop_on_prints_steps_and_standing_yes(self):
         number = self.ask()
         out = self.ok("take", number, "--as", "codex-7f3a")
-        for text in ("standing yes", "every problem at once", "up to 3 rounds", "local commits on `main`",
-                     "Nobody checks their own fix", "review round", "pass` needs passing checks"):
+        for text in ("standing yes", "every problem at once", "round cap 3", "local branch `main`",
+                     "review round", "pass` needs passing checks"):
             self.assertIn(text, out)
 
     def test_round_permissions_and_fourth_round_refused(self):
@@ -267,7 +267,7 @@ class ReviewLoopTest(ReviewCase):
 
     def test_loop_steps_stop_on_clean_and_end_with_a_report(self):
         out = self.ok("take", self.ask(), "--as", "codex-7f3a")
-        self.assertIn("If the round is clean, stop the loop", out)
+        self.assertIn("run the pr-review-loop skill", out)
         self.assertIn("Tell whoever started you the result, once", out)
 
     def test_approved_command_quotes_the_brief_and_a_new_base_still_asks(self):
