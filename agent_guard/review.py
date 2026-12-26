@@ -9,13 +9,15 @@ from pathlib import Path
 from . import drafts
 from .core import db, push
 from .core.allow import guard_command
-from .core.config import draft, repo_key, resolve
+from .core.config import draft, for_path, repo_key, resolve
 from .gate.files import EMPTY, git, joined, starts, toplevel
 
 APPS = ("claude", "antigravity", "codex", "opencode")
 NAME = re.compile(rf"(?:{'|'.join(APPS)})-[0-9a-f]{{4}}")
+MAX_ROUNDS = 3
 
 ASKED = """You are {author}. Review {id} is saved.
+For the first review, prefer a reviewer from a different app.
 {waiting}
 Give the user this line to paste in a fresh chat, with that app's name after --as:
   Run `{take}` and do what it says.
@@ -27,6 +29,9 @@ When it is done, run `{show}`, tell the user the result, and push."""
 WAITING = """
 Waiting for work now, in another app: {names}. One of them may take this review by itself.
 Give it a minute, and look with the `review show` line below. If nobody took it, go on.
+"""
+NO_WAITING = """
+No other app is waiting. Suggest that the user opens one. You may still use the same app.
 """
 READY = ("SELECT name FROM agents WHERE under(?1, repo) AND app <> ?2 AND last_seen > datetime('now', '-30 seconds') "
          "AND NOT EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE (t.state = 'claimed' AND t.worker = agents.name) "
@@ -48,9 +53,31 @@ Goal:
 {earlier}
 1. Look at the size of the change: `git -C "{folder}" diff --stat {base_sha} {commit_sha}`
 2. If it is only docs, or small and safe, answer `skip`. Agent rules, hooks and CI are never small.{second}
-3. Otherwise run the review-full skill in that folder, on the scope `{base_sha}..{commit_sha}`. Nobody is there to answer questions.{tests}
+3. Otherwise run the review-full skill in that folder, on the scope `{base_sha}..{commit_sha}`. Report every problem at once, not only the first. Nobody is there to answer questions.{tests}
    Write any findings to {file}, in short, plain lines.
 4. Don't change the repo. Save your answer with one of these:
+{answers}
+If the review failed, save no answer, and say so to whoever started you."""
+
+LOOP_TAKEN = """You are {name}. Review {id}: {commits} for {remote}/{branch}, in {folder}
+
+Goal:
+{brief}
+{earlier}
+`review_loop` is on. That setting is the user's standing yes to start fresh helpers for this loop.
+
+1. Look at the size of the change: `git -C "{folder}" diff --stat {base_sha} {commit_sha}`
+2. If it is only docs, or small and safe, answer `skip`. Agent rules, hooks and CI are never small.{second}
+3. Run the fix loop, up to 3 rounds:
+   - Start a new helper to run the review-full skill in `{folder}` on `{base_sha}..{commit_sha}` (use `HEAD` after fix commits). Report every problem at once, not only the first. Nobody is there to answer questions.{tests}
+   - Write any findings to {file}, in short, plain lines.
+   - Save the round:
+     clean: `{round_clean}`
+     with findings: `{round_findings}`
+   - If the round has findings and fewer than 3 rounds are saved, start a new helper to fix them in local commits on `{branch}`.
+   - Start a new helper to look again. Nobody checks their own fix.
+4. Run the checks on the last commit: `{gate}`
+5. Save your final answer. `pass` needs passing checks and a clean last round. `findings` lists what is still open:
 {answers}
 If the review failed, save no answer, and say so to whoever started you."""
 
@@ -61,7 +88,7 @@ NO_TESTS = " This project has no tests. Report that only if this change is compl
 def parse(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="guard.py review", description="ask for a review of the commits you want to push", allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
-    for command, run in (("ask", ask), ("take", take), ("answer", answer), ("show", show)):
+    for command, run in (("ask", ask), ("take", take), ("round", save_round), ("answer", answer), ("show", show)):
         sub = commands.add_parser(command, allow_abbrev=False)
         sub.set_defaults(run=run)
         sub.add_argument("--repo", default=".", help="repo path (default: cwd)")
@@ -72,6 +99,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
             sub.add_argument("number", type=int)
         if command != "show":
             sub.add_argument("--as", dest="name", type=named, required=True, help="your app, or the name you were given")
+        if command == "round":
+            sub.add_argument("--findings", help="the JSON file from review-full (omit when clean)")
         if command == "answer":
             sub.add_argument("result", choices=("pass", "skip", "findings", "second"))
             sub.add_argument("--findings", help="the JSON file from review-full")
@@ -118,7 +147,8 @@ def ask(root: Path, args: argparse.Namespace) -> None:
     drafts.drop(args.brief)
     waiting = db.rows(READY, repo_key(root), args.name.split("-")[0], args.name, branch)
     names = [row["name"] for row in waiting]
-    print(ASKED.format(author=args.name, id=number, waiting=WAITING.format(names=", ".join(names)) if names else "", show=command(root, "show", number),
+    notice = WAITING.format(names=", ".join(names)) if names else NO_WAITING
+    print(ASKED.format(author=args.name, id=number, waiting=notice, show=command(root, "show", number),
                        take=command(root, "take", number, "--as", args.name.split("-")[0])))
 
 
@@ -141,25 +171,74 @@ def hand_over(root: Path, name: str, number: int) -> None:
     again = bool(db.answers(row, "second"))
     file = f'"{draft(name, "json").as_posix()}"'
     forms = [("pass",), ("findings", "--findings", file), ("skip",), *([] if again else [("second",)])]
-    print(TAKEN.format(**row | {
+    template = LOOP_TAKEN if for_path(str(root)).get("review_loop", True) else TAKEN
+    print(template.format(**row | {
         "base_sha": joined(root, starts(root, row["remote"], row["commit_sha"])) or row["base_sha"],
         "name": name, "file": file, "folder": root.as_posix(), "commits": push.counted(root, row["commit_sha"], row["remote"]),
         "earlier": "".join(f"\nAn earlier reviewer of these commits found:\n{push.listed(found)}\n" for found in before),
         "second": "" if again else SECOND,
         "tests": NO_TESTS if db.saved_check(row["repo"], row["remote"], row["commit_sha"])[0] == "no_tests" else "",
+        "round_clean": command(root, "round", number, "--as", name),
+        "round_findings": command(root, "round", number, "--as", name, "--findings", file),
+        "gate": guard_command("gate", "--push", row["remote"], "--repo", f'"{root.as_posix()}"'),
         "answers": "\n".join(f"   `{command(root, 'answer', number, '--as', name, *form)}`" for form in forms),
     }))
     if row["base_sha"] == EMPTY:
         print("The base is Git's empty tree, since the remote has nothing yet.")
 
 
+def save_round(root: Path, args: argparse.Namespace) -> None:
+    row = loaded(root, args.number)
+    if row["reviewer"] != args.name or row["result"] is not None:
+        raise ValueError(f"{args.name} can't save a round for review {args.number}. Only its reviewer can, before answering.")
+    next_num = len(db.rounds(args.number)) + 1
+    if next_num > MAX_ROUNDS:
+        raise ValueError(f"review {args.number} already has {MAX_ROUNDS} rounds; run the checks and answer now")
+    commit = (git(root, "rev-parse", "HEAD") or "").strip()
+    if not commit:
+        raise ValueError("check out the branch you are reviewing first")
+    found = findings(root, args.findings) if args.findings else None
+    if not db.save_round(args.number, args.name, next_num, commit, found):
+        raise ValueError(f"{args.name} can't save a round for review {args.number}. Only its reviewer can, before answering.")
+    if found:
+        drafts.drop(args.findings)
+    kind = "findings" if found else "clean"
+    print(f"Saved: review {args.number} round {next_num} at {commit[:7]} ({kind}).")
+
+
+def check_loop_pass(root: Path, row: dict, saved_rounds: list[dict], commit: str) -> None:
+    if not saved_rounds:
+        raise ValueError("save at least one round before answering `pass`")
+    last = saved_rounds[-1]
+    if last["findings"] is not None:
+        raise ValueError("the last round had findings; `pass` needs a clean last round")
+    if last["commit_sha"] != commit:
+        raise ValueError(f"the last round was on {last['commit_sha'][:7]}, not {commit[:7]}; save a round on {commit[:7]} before answering `pass`")
+    result, base = db.saved_check(row["repo"], row["remote"], commit)
+    if result not in ("pass", "no_tests") or not push.on_remote(root, base, row["remote"]):
+        raise ValueError(push.unchecked(root, row["remote"], row["branch"], commit))
+
+
 def answer(root: Path, args: argparse.Namespace) -> None:
-    app = loaded(root, args.number)["author"].split("-")[0]
+    row = loaded(root, args.number)
+    app = row["author"].split("-")[0]
     if (args.result == "findings") != bool(args.findings):
         raise ValueError("give --findings <file> with the answer `findings`, and only then")
+    loop = for_path(str(root)).get("review_loop", True)
+    saved_rounds = db.rounds(args.number)
+    target = None
+    if loop or saved_rounds:
+        target = (git(root, "rev-parse", "HEAD") or "").strip()
+        if not target:
+            raise ValueError("check out the branch you are reviewing first")
+        if args.result == "pass":
+            if row["reviewer"] != args.name or row["result"] is not None:
+                raise ValueError(f"{args.name} can't answer review {args.number}. Only its reviewer can, once, with the name "
+                                 "`review take` printed, and only if no newer review replaced it")
+            check_loop_pass(root, row, saved_rounds, target)
     found = findings(root, args.findings) if args.findings else None
     try:
-        saved, following = db.answer_review(args.number, args.name, args.result, found)
+        saved, following = db.answer_review(args.number, args.name, args.result, found, target)
     except sqlite3.IntegrityError as error:
         raise ValueError("this commit already had a second reviewer; give a real answer") from error
     if not saved:
@@ -181,6 +260,11 @@ def show(root: Path, args: argparse.Namespace) -> None:
     print(f"Review {row['id']}: {state}, round {row['round']}\nCommits: {row['base_sha'][:7]}..{row['commit_sha'][:7]} "
           f"for {row['remote']}/{row['branch']}\nAuthor: {row['author']}\nReviewer: {row['reviewer'] or 'nobody yet'}\n"
           f"Changed: {row['changed_at']} UTC\n\nGoal:\n{row['brief']}")
+    for saved in db.rounds(row["id"]):
+        kind = "clean" if saved["findings"] is None else "findings"
+        print(f"\nRound {saved['number']} ({saved['commit_sha'][:7]}): {kind}")
+        if saved["findings"]:
+            print(push.listed(saved["findings"], True))
     if row["findings"]:
         print(f"\nFindings:\n{push.listed(row['findings'], True)}")
 

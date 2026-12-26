@@ -61,6 +61,8 @@ class ReviewCase(PushCase):
     def reviewed(self, result, name="codex-7f3a", found=FOUND):
         number = self.ask()
         self.ok("take", number, "--as", name)
+        if result == "pass":
+            self.ok("round", number, "--as", name)
         extra = ["--findings", self.note(json.dumps(found), "draft-codex-7f3a.json")] if result == "findings" else []
         self.ok("answer", number, "--as", name, result, *extra)
         return number
