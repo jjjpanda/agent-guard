@@ -29,10 +29,11 @@ IN_PLACE = {"sed": re.compile(r"^(?:-[A-Za-z]*i|--in-place)"), "perl": re.compil
 FD_REDIRECT = r"[<>]&\s*(?:\d+|-)(?=[\s;|&<>()`]|$)"
 FILE_REDIRECT = r"(?:<>|(?<!<)>[>|&]?)"
 INPUT_REDIRECT = r"(?<![-<])<(?![<&(])\s*(?:\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)"
-REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:(?<!\S)\d+)?"
-                      rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+))")
-ANY_REDIRECT = re.compile(r"\"[^\"]*\"|'[^']*'|(?:(?<!\S)\d+)?"
-                          rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(?:\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)|{INPUT_REDIRECT})")
+QUOTED = r"\"(?:\\.|[^\"\\])*\"|'[^']*'|\\[\"'\\]"
+REDIRECT = re.compile(rf"{QUOTED}|(?:(?<!\S)\d+)?"
+                      rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+))", re.S)
+ANY_REDIRECT = re.compile(rf"{QUOTED}|(?:(?<!\S)\d+)?"
+                          rf"(?:{FD_REDIRECT}|{FILE_REDIRECT}\s*(?:\"[^\"]+\"|'[^']+'|[^\s;|&<>()]+)|{INPUT_REDIRECT})", re.S)
 PS_ARROW = re.compile(r"(?<!\S)([\w.:\\/]*[-=])>(?![>&|])")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
 NO_ATTACHED = {"rm", "rmdir", "del", "erase", "copy", "copy-item", "cpi", "move", "move-item", "mi"}
@@ -87,14 +88,18 @@ def operand_paths(token: str, here: str) -> list[str]:
     return [path for name, base in pairs for path in spellings(name, base)]
 
 
-def quote_end(command: str, start: int) -> int | None:
-    if start > 0 and (command[start - 1] == "\\" or command[start - 1 : start + 1] == "$'"):
+def quote_end(command: str, start: int, split: bool = False) -> int | None:
+    slashed = escaped(command, start) if split else command[start - 1 : start] == "\\"
+    if slashed or command[max(start - 1, 0) : start + 1] == "$'":
         return None
     end = command.find(command[start], start + 1)
+    while split and command[start] == '"' and end >= 0 and escaped(command, end):
+        end = command.find('"', end + 1)
     if end < 0:
         return None
     inner = command[start + 1 : end]
-    if command[start] == '"' and (inner.endswith("\\") or any(ch in DQUOTE_BAD for ch in inner)):
+    if command[start] == '"' and (any(ch in DQUOTE_BAD - set("\r\n" * split) for ch in inner)
+                                or not split and inner.endswith("\\")):
         return None
     return end
 
@@ -111,7 +116,7 @@ def comment_end(command: str, start: int) -> int:
     return min([e + 2 * (command[e] == "#") for e in ends if e >= 0] or [len(command)])
 
 
-def masked(command: str) -> str | None:
+def masked(command: str, split: bool = False) -> str | None:
     if HEREDOC.search(command):
         return None
     out, i, depth = [], 0, 0
@@ -130,7 +135,7 @@ def masked(command: str) -> str | None:
             out.append("x" * (end - i))
             i = end
         elif command[i] in "'\"":
-            end = quote_end(command, i)
+            end = quote_end(command, i, split)
             if end is None:
                 return None
             out.append(command[i] + "x" * (end - i - 1) + command[end])
@@ -146,13 +151,15 @@ def wildcard(command: str) -> bool:
 
 
 def without_arrows(text: str) -> str:
+    """Ready a PowerShell command: drop arrow marks, and keep a backslash from escaping a quote."""
+    text = re.sub(r'(\\+)(?=")', r"\1\1", text)
     mask = masked(text) or ""
     arrows = {m.end() - 1 for m in PS_ARROW.finditer(mask)}
     return "".join(ch for i, ch in enumerate(text) if i not in arrows)
 
 
 def split_outside(pattern: re.Pattern, text: str) -> list[str]:
-    mask = masked(text)
+    mask = masked(text, split=True)
     if mask is None:
         return pattern.split(text)
     cuts = [0] + [p for m in pattern.finditer(mask) for p in (m.start(), m.end())] + [len(text)]
@@ -383,11 +390,11 @@ def without_heredocs(command: str) -> str:
 
 
 def without_redirects(segment: str) -> str:
-    return REDIRECT.sub(lambda m: m[0] if m[0][0] in "\"'" else " ", segment)
+    return REDIRECT.sub(lambda m: m[0] if m[0][0] in "\"'\\" else " ", segment)
 
 
 def strip_redirects(segment: str) -> str:
-    return ANY_REDIRECT.sub(lambda m: m[0] if m[0][0] in "\"'" else " ", segment)
+    return ANY_REDIRECT.sub(lambda m: m[0] if m[0][0] in "\"'\\" else " ", segment)
 
 
 def write_set(segment: str, cwd: str) -> set[str]:
@@ -420,7 +427,7 @@ def based_tokens(segment: str, cwd: str):
         if name != "git" or args[:1] != ["-C"]:
             yield from ((token, cwd) for token in tokens(stage))
             continue
-        yield from ((token, cwd) for m in ANY_REDIRECT.finditer(stage) if m[0][0] not in "\"'" for token in tokens(m[0]))
+        yield from ((token, cwd) for m in ANY_REDIRECT.finditer(stage) if m[0][0] not in "\"'\\" for token in tokens(m[0]))
         args, here = command(strip_redirects(stage))[1], cwd
         while args[:1] == ["-C"] and len(args) > 1:
             yield args[1], here

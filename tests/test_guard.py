@@ -121,6 +121,20 @@ class GuardTest(RepoCase):
         for command in ('echo ">>" CLAUDE.md', 'echo "<>" CLAUDE.md'):
             self.assertEqual(screen(Event("bash", command=command, cwd=str(self.repo))).action, "pass", command)
 
+    def test_quoted_arrows_are_not_writes(self):
+        cwd = str(self.repo)
+        quoted = (r'python -c "a=\"b\"; c>=int(3)"', r'python -c "print(\"a\"); print(t>start+90)"',
+                  "python -c \"\nprint('a')\nprint(1 > 0)\n\"", "python -c 'print(\"a\")\nprint(1 > 0)'")
+        for text in quoted:
+            for command in (text, shell.without_arrows(text)):
+                for segment, here in shell.segments(command, cwd):
+                    self.assertEqual(shell.write_set(segment, here), set(), command)
+        bash = (r'echo "a\"b" > CLAUDE.md', r'echo \" > CLAUDE.md', r"echo 'a\' > CLAUDE.md",
+                'echo "a\nb" > CLAUDE.md')
+        powershell = (r'echo "C:\dir\" > CLAUDE.md', r'echo "C:\dir\"; echo x > CLAUDE.md; echo "y"')
+        for command in (*bash, *map(shell.without_arrows, powershell)):
+            self.assertEqual(screen(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
+
     def test_git_help_denied(self):
         cwd = str(self.repo)
         for command in ("git config --help", "git help config", "cd x && git log --help | cat"):
