@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
+from unittest import mock
 
+from agent_guard import squash
 from agent_guard.core import config, db
 from agent_guard.core.config import repo_key
 
@@ -128,3 +130,139 @@ class ReviewLoopTest(ReviewCase):
                 self.ok("answer", number, "--as", "codex-7f3a", answer_kind)
                 self.assertEqual(db.review(number)["commit_sha"], own_sha)
                 self.assertEqual(self.gate("--push", "origin")[0], 0)
+
+    def _add_goal(self, needs_review=None):
+        with db.opened() as con:
+            return con.execute("INSERT INTO goals (title, done_when, repo, head, needs_review) VALUES ('g', 'd', ?, 'claude-0001', ?)",
+                               (repo_key(self.repo), needs_review)).lastrowid
+
+    def _loop_findings(self, rounds=1):
+        number = self.ask()
+        self.ok("take", number, "--as", "codex-7f3a")
+        for _ in range(rounds):
+            f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+            self.ok("round", number, "--as", "codex-7f3a", "--findings", f)
+        f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+        out = self.ok("answer", number, "--as", "codex-7f3a", "findings", "--findings", f)
+        return number, out
+
+    def test_ask_after_loop_findings_requires_approval_or_needs_review(self):
+        goal_id = self._add_goal()
+        self.git("checkout", "-q", "-b", f"goal-{goal_id}")
+        self.change(2)
+        self._loop_findings(rounds=1)
+
+        out = self.refused("ask", "origin", "--as", "claude-0001", "--brief", self.note("again"))
+        self.assertIn("Ask the user", out)
+        self.assertIn("--approved", out)
+
+        out = self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("again"), "--approved")
+        self.assertIn("is saved", out)
+
+        number = db.newest_review(repo_key(self.repo), "origin", self.head())["id"]
+        self.ok("take", number, "--as", "codex-0002")
+        f = self.note(json.dumps(FOUND), "draft-codex-0002.json")
+        self.ok("round", number, "--as", "codex-0002", "--findings", f)
+        f = self.note(json.dumps(FOUND), "draft-codex-0002.json")
+        self.ok("answer", number, "--as", "codex-0002", "findings", "--findings", f)
+
+        with db.opened() as con:
+            con.execute("UPDATE goals SET needs_review = '2026-01-01T00:00:00Z' WHERE id = ?", (goal_id,))
+        out = self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("user asked"))
+        self.assertIn("is saved", out)
+        self.assertIsNone(db.goal_state(goal_id, repo_key(self.repo))["needs_review"])
+
+    def test_ask_clears_needs_review_on_goal_branch_without_findings(self):
+        goal_id = self._add_goal(needs_review="pr comment")
+        self.git("checkout", "-q", "-b", f"goal-{goal_id}")
+        self.change(2)
+        self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("pr fix"))
+        self.assertIsNone(db.goal_state(goal_id, repo_key(self.repo))["needs_review"])
+
+    def test_goal_branch_end_messages_pass_before_and_after_push_and_findings(self):
+        goal_id = self._add_goal()
+        self.git("checkout", "-q", "-b", f"goal-{goal_id}")
+        self.change(2)
+
+        number = self.ask()
+        self.ok("take", number, "--as", "codex-7f3a")
+        self.ok("round", number, "--as", "codex-7f3a")
+        with mock.patch.object(squash, "remote_branch", return_value=False):
+            ans = self.ok("answer", number, "--as", "codex-7f3a", "pass")
+            shown = self.ok("show", number)
+        for text in (ans, shown):
+            self.assertIn("squash", text)
+            self.assertIn("gate --push origin", text)
+            self.assertIn("ask the user", text)
+
+        self.change(3)
+        number = self.ask()
+        self.ok("take", number, "--as", "codex-7f3a")
+        self.ok("round", number, "--as", "codex-7f3a")
+        with mock.patch.object(squash, "remote_branch", return_value=True):
+            ans = self.ok("answer", number, "--as", "codex-7f3a", "pass")
+            shown = self.ok("show", number)
+        for text in (ans, shown):
+            self.assertIn("no squash", text)
+            self.assertIn("already on the remote", text)
+
+        self.change(4)
+        number, ans = self._loop_findings(rounds=1)
+        shown = self.ok("show", number)
+        for text in (ans, shown):
+            self.assertIn("Problems are left", text)
+            self.assertIn("x is wrong", text)
+
+    def test_push_loop_rounds_used_up_at_three_and_blocks_under_three(self):
+        goal_id = self._add_goal()
+        self.git("checkout", "-q", "-b", f"goal-{goal_id}")
+        self.change(2)
+
+        with mock.patch.object(squash, "remote_branch", return_value=True):
+            self._loop_findings(rounds=2)
+            found = self.push("git push origin " + f"goal-{goal_id}")
+            self.assertEqual((found.action, found.fix), ("deny", True))
+            self.assertIn("2 of 3 rounds", found.reason)
+            self.assertIn("Ask the user before starting another reviewer", found.reason)
+            self.assertIn("--approved", found.reason)
+
+            self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("approved"), "--approved")
+            number = db.newest_review(repo_key(self.repo), "origin", self.head())["id"]
+            self.ok("take", number, "--as", "codex-0002")
+            for _ in range(3):
+                f = self.note(json.dumps(FOUND), "draft-codex-0002.json")
+                self.ok("round", number, "--as", "codex-0002", "--findings", f)
+            f = self.note(json.dumps(FOUND), "draft-codex-0002.json")
+            self.ok("answer", number, "--as", "codex-0002", "findings", "--findings", f)
+
+            found = self.push("git push origin " + f"goal-{goal_id}")
+            self.assertEqual(found.action, "ask")
+            self.assertIn("x is wrong", found.reason)
+
+    def test_loop_off_keeps_old_ask_and_end_messages(self):
+        goal_id = self._add_goal(needs_review="pr comment")
+        self.git("checkout", "-q", "-b", f"goal-{goal_id}")
+        self.save(".agents/guard.toml", "review_loop = false\n")
+        self.assertEqual(self.gate("--push", "origin")[0], 0)
+
+        number, ans = self._loop_findings(rounds=1)
+        shown = self.ok("show", number)
+        self.assertNotIn("Problems are left", ans)
+        self.assertNotIn("Problems are left", shown)
+
+        self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("again"))
+        self.assertEqual(db.goal_state(goal_id, repo_key(self.repo))["needs_review"], "pr comment")
+
+        number = db.newest_review(repo_key(self.repo), "origin", self.head())["id"]
+        self.ok("take", number, "--as", "codex-0002")
+        ans = self.ok("answer", number, "--as", "codex-0002", "pass")
+        self.assertNotIn("squash", ans)
+        self.assertNotIn("squash", self.ok("show", number))
+
+        self.change(3)
+        self._loop_findings(rounds=1)
+        with mock.patch.object(squash, "remote_branch", return_value=True):
+            found = self.push("git push origin " + f"goal-{goal_id}")
+        self.assertEqual((found.action, found.fix), ("deny", True))
+        self.assertNotIn("rounds with findings open", found.reason)
+        self.assertIn("Fix them in a new commit", found.reason)
