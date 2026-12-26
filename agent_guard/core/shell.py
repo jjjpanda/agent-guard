@@ -151,7 +151,6 @@ def wildcard(command: str) -> bool:
 
 
 def without_arrows(text: str) -> str:
-    """Ready a PowerShell command: drop arrow marks, and keep a backslash from escaping a quote."""
     text = re.sub(r'(\\+)(?=")', r"\1\1", text)
     mask = masked(text) or ""
     arrows = {m.end() - 1 for m in PS_ARROW.finditer(mask)}
