@@ -43,6 +43,7 @@ class SquashTest(PushCase):
     def hook(self, text):
         require_git_sh()
         self.write(".git/squash-hooks/pre-commit", "#!/bin/sh\n" + text)
+        (self.repo / ".git/squash-hooks/pre-commit").chmod(0o755)
         self.git("config", "core.hooksPath", str(self.repo / ".git/squash-hooks"))
 
     def test_one_commit_keeps_tree_and_review_but_needs_new_checks(self):
