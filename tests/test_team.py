@@ -4,7 +4,7 @@ import re
 import shutil
 import subprocess
 
-from agent_guard import team
+from agent_guard import review, team
 from agent_guard.core import db
 from agent_guard.core.config import repo_key
 
@@ -238,7 +238,7 @@ class TeamTest(CommandCase):
                 team.parse([name, *inputs, "--as", "user"])
 
     def test_flag_abbreviations_are_refused(self):
-        from agent_guard import feedback, message, review
+        from agent_guard import feedback, message
         cases = (
             (team.parse, ["clear", self.ONE, "--a", "user"]),
             (team.parse, ["status", "--a", self.ONE]),
@@ -391,3 +391,72 @@ class TeamTest(CommandCase):
         self.ok(self.HEAD, "free", 2, self.file("clashes with task 1"))
         self.assertIn("clashes with task 1", self.take_and_prepare(self.TWO, 2))
 
+
+    def test_done_keeps_the_task_when_added_lines_fail_the_file_checks(self):
+        self.start("one")
+        self.take_and_prepare(self.ONE, 1)
+        self.work(self.ONE, 1, "home = '/home/zed-tester'\n")
+        file = self.file("Did it")
+        out = self.refused(self.ONE, "done", 1, file)
+        self.assertIn("t1.py:1: leaks", out)
+        self.assertIn("Task 1 is still yours", out)
+        self.assertTrue(file.exists())
+        self.assertEqual(self.states(), {1: ("claimed", self.ONE)})
+        self.work(self.ONE, 1, "home = None\n")
+        self.ok(self.ONE, "done", 1, file)
+        self.assertEqual(self.states(), {1: ("done", self.ONE)})
+
+    def test_done_checks_only_the_lines_the_task_added(self):
+        goal = self.start("one")
+        folder = self.folder(f"goal-{goal}")
+        self.commit_in(folder, "old.py", "a = '/home/zed-tester'\nb = 1\n")
+        self.take_and_prepare(self.ONE, 1)
+        self.commit_in(folder, "old.py", "a = 1\nb = 1\n")
+        self.work(self.ONE, 1)
+        self.commit_in(self.folder("task-1"), "old.py", "a = '/home/zed-tester'\nb = 2\n")
+        self.ok(self.ONE, "done", 1, self.file("Did it"))
+
+    def test_done_leaves_the_tests_to_the_push_gate(self):
+        self.write(".agents/guard.toml", 'test_command = "exit 1"\n')
+        self.commit()
+        self.start("one")
+        self.take_and_prepare(self.ONE, 1)
+        self.assertIn("handed in", self.hand_in(self.ONE, 1))
+
+    def commit_in(self, folder, name, text):
+        (folder / name).write_text(text, encoding="utf-8", newline="\n")
+        self.git("-C", str(folder), "add", "-A")
+        self.git("-C", str(folder), "commit", "-q", "--no-verify", "-m", "work")
+
+    def other_repo(self):
+        other = self.repo.parent / "other"
+        shutil.copytree(self.repo, other, ignore=shutil.ignore_patterns(".worktrees"))
+        return other
+
+    def test_tasks_added_from_a_linked_worktree_use_the_main_folders(self):
+        other, goal = self.other_repo(), self.start()
+        linked, far = self.repo.parent / "linked", self.repo.parent / "far"
+        self.git("worktree", "add", "-q", str(linked))
+        self.git("-C", str(other), "worktree", "add", "-q", str(far))
+        items = [{"title": t, "done_when": "works", **where}
+                 for t, where in (("a", {}), ("b", {"repo": "."}), ("c", {"repo": str(far)}))]
+        self.ok(self.HEAD, "tasks", goal, self.file(items), repo=linked)
+        self.assertEqual([row["task_repo"] for row in db.rows("SELECT task_repo FROM tasks ORDER BY id")],
+                         [None, None, repo_key(other)])
+        self.assertTrue((other / ".worktrees" / f"goal-{goal}").exists())
+        self.assertFalse((linked / ".worktrees").exists())
+        self.assertFalse((far / ".worktrees").exists())
+
+    def test_a_goal_reaches_its_task_repo_when_picking_reviewers(self):
+        other, goal = self.other_repo(), self.start()
+        self.ok(self.HEAD, "tasks", goal, self.file([{"title": "a", "done_when": "works", "repo": str(other)}]))
+        self.ok(self.ONE, "take", repo=other)
+        self.ok(self.ONE, "back", 1, self.file("too big"), repo=other)
+        self.ok(self.ONE, "status", repo=other)
+        self.ok(self.TWO, "status", repo=other)
+        repo, branch = repo_key(other), f"goal-{goal}"
+        ready = [row["name"] for row in db.rows(review.READY, repo, "claude", self.HEAD, branch)]
+        self.assertEqual(ready, [self.TWO])
+        number = db.add_review(repo, "origin", branch, "b", "c", "brief", self.HEAD)
+        self.assertIsNone(team.claim_review(repo, self.ONE))
+        self.assertEqual(team.claim_review(repo, self.TWO), number)
