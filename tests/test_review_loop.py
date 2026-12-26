@@ -75,14 +75,12 @@ class ReviewLoopTest(ReviewCase):
         self.ok("round", number, "--as", "codex-7f3a", "--findings", f)
         self.assertIn("clean last round", self.refused("answer", number, "--as", "codex-7f3a", "pass"))
 
-        # Make a local fix commit and save round 2 as clean (NULL findings)
         self.save("a.py", "x = 2\n")
         fix_sha = self.head()
         self.ok("round", number, "--as", "codex-7f3a")
         self.assertIsNone(db.rounds(number)[-1]["findings"])
         self.assertIn("no passing checks", self.refused("answer", number, "--as", "codex-7f3a", "pass"))
 
-        # Run checks on the last commit, then answer pass
         self.assertEqual(self.gate("--push", "origin")[0], 0)
         self.ok("answer", number, "--as", "codex-7f3a", "pass")
         self.assertEqual(db.review(number)["commit_sha"], fix_sha)
