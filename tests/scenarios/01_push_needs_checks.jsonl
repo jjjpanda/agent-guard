@@ -15,7 +15,7 @@
 {"step":"gate","args":["review","ask","origin","--as","claude-0001","--brief","~/.agents/state/notes/goal.md"],"expect_exit":0,"expect_output":[]}
 {"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}
 {"step":"gate","args":["review","take","1","--as","claude-0001"],"expect_exit":1,"expect_output":[]}
-{"step":"gate","args":["review","take","1","--as","codex-7f3a"],"expect_exit":0,"expect_output":["Set x to 2","review-full"]}
+{"step":"gate","args":["review","take","1","--as","codex-7f3a"],"expect_exit":0,"expect_output":["Set x to 2","pr-review-loop"]}
 {"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}
 {"step":"gate","args":["review","answer","1","--as","codex-7f3a","findings","--findings","~/.agents/state/notes/found.json"],"expect_exit":0,"expect_output":[]}
 {"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}

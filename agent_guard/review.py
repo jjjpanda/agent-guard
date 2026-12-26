@@ -64,21 +64,18 @@ LOOP_TAKEN = """You are {name}. Review {id}: {commits} for {remote}/{branch}, in
 Goal:
 {brief}
 {earlier}
-`review_loop` is on. That setting is the user's standing yes to start fresh helpers for this loop.
+`review_loop` is on. That is the user's standing yes to start fresh helpers for this loop.
 
 1. Look at the size of the change: `git -C "{folder}" diff --stat {base_sha} {commit_sha}`
 2. If it is only docs, or small and safe, answer `skip`. Agent rules, hooks and CI are never small.{second}
-3. Run the fix loop, up to 3 rounds:
-   - Start a new helper to run the review-full skill in `{folder}` on `{base_sha}..{commit_sha}` (use `HEAD` after fix commits). Report every problem at once, not only the first. Nobody is there to answer questions.{tests}
-   - Write any findings to {file}, in short, plain lines.
-   - Save the round:
-     clean: `{round_clean}`
-     with findings: `{round_findings}`
-   - If the round is clean, stop the loop and go to step 4.
-   - If the round has findings and fewer than 3 rounds are saved, start a new helper to fix them in local commits on `{branch}`.
-   - Start a new helper to look again. Nobody checks their own fix.
+3. In `{folder}`, run the pr-review-loop skill as its caller, with:
+   - scope `{base_sha}..HEAD`, on local branch `{branch}`
+   - round cap {max_rounds}
+   - this command after each review: `{round_clean}`
+     Add `--findings <file>` when there are findings. If it rejects their wording, shorten them and rerun it.
+   Also tell each reviewer to report every problem at once.{tests}
 4. Run the checks on the last commit: `{gate}`
-5. Save your final answer. `pass` needs passing checks and a clean last round. `findings` lists what is still open:
+5. Save your final answer. `pass` needs passing checks and a clean last round. For `findings`, first write what is still open to {file}, in short, plain lines.
 {answers}
 6. Tell whoever started you the result, once, and what is still open. Then stop. The next steps are the lead's.
 If the review failed, save no answer, and say so to whoever started you."""
@@ -210,12 +207,11 @@ def hand_over(root: Path, name: str, number: int) -> None:
     template = LOOP_TAKEN if for_path(str(root)).get("review_loop", True) else TAKEN
     print(template.format(**row | {
         "base_sha": joined(root, starts(root, row["remote"], row["commit_sha"])) or row["base_sha"],
-        "name": name, "file": file, "folder": root.as_posix(), "commits": push.counted(root, row["commit_sha"], row["remote"]),
+        "name": name, "file": file, "max_rounds": MAX_ROUNDS, "folder": root.as_posix(), "commits": push.counted(root, row["commit_sha"], row["remote"]),
         "earlier": "".join(f"\nAn earlier reviewer of these commits found:\n{push.listed(found)}\n" for found in before),
         "second": "" if again else SECOND,
         "tests": NO_TESTS if db.saved_check(row["repo"], row["remote"], row["commit_sha"])[0] == "no_tests" else "",
         "round_clean": command(root, "round", number, "--as", name),
-        "round_findings": command(root, "round", number, "--as", name, "--findings", file),
         "gate": guard_command("gate", "--push", row["remote"], "--repo", f'"{root.as_posix()}"'),
         "answers": "\n".join(f"   `{command(root, 'answer', number, '--as', name, *form)}`" for form in forms),
     }))
