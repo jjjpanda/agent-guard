@@ -103,7 +103,11 @@ def denied(command: str, cwd: str) -> list[Decision]:
 
 def screen(event: Event) -> Decision:
     with remembered():
-        return strongest(check_shell(event.command, event.cwd) + denied(event.command, event.cwd))
+        commands = [event.command]
+        if os.name == "nt" and event.app != "claude":
+            commands.append(shell.without_arrows(event.command))
+        found = [d for command in dict.fromkeys(commands) for d in check_shell(command, event.cwd)]
+        return strongest(found + denied(event.command, event.cwd))
 
 
 def decide(*events: Event) -> Decision:

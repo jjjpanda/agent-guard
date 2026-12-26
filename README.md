@@ -148,7 +148,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 | Head | `handoff <goal> <file>` | Saves a handoff note and releases the goal to Needs lead |
 | Worker | `take [task] [--wait <seconds>]` | Claims a task or shows the one you hold. If none is open, takes a review of someone else's work |
 | Worker | `folder <task>` | Makes your task's folder and branch. Each run prints the work steps |
-| Worker | `done`, `note`, `back` `<task> <file>` | Hands in the result, saves why it is stuck, or hands the task back |
+| Worker | `done`, `note`, `back` `<task> <file>` | Hands in the result, saves why it is stuck, or hands the task back. `done` first runs file checks on added lines |
 | Worker | `leave` | Leaves the queue. Its open task can be taken again. Its open review stays assigned to it |
 | User | `start <goal>`, `head <goal> <name>` | Restarts a stopped goal, or picks a new head. Always asks |
 

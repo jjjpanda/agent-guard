@@ -135,6 +135,19 @@ class GuardTest(RepoCase):
         for command in (*bash, *map(shell.without_arrows, powershell)):
             self.assertEqual(screen(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
 
+    def test_windows_adapters_read_trailing_backslash_redirect(self):
+        cwd = str(self.repo)
+        write = r'Get-ChildItem "C:\dir\" > "CLAUDE.md"'
+        python = (r'python -c "a=\"b\"; c>=int(3)"', r'python -c "print(\"a\"); print(t>start+90)"')
+        with mock.patch.object(shell.os, "name", "nt"):
+            for app in ("codex", "antigravity", "opencode"):
+                for command, action in ((write, "force_ask"), (r'echo "a\"b" > CLAUDE.md', "force_ask"),
+                                        *((text, "pass") for text in python)):
+                    event = Event("bash", command=command, cwd=cwd, app=app)
+                    self.assertEqual(screen(event).action, action, (app, command))
+            command = shell.without_arrows(write)
+            self.assertEqual(screen(Event("bash", command=command, cwd=cwd)).action, "force_ask")
+
     def test_git_help_denied(self):
         cwd = str(self.repo)
         for command in ("git config --help", "git help config", "cd x && git log --help | cat"):
