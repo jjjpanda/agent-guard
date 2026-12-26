@@ -5,7 +5,7 @@ from unittest import mock
 
 from agent_guard import drafts, team
 from agent_guard.core import brevity, db, prose
-from agent_guard.core.config import DEFAULTS, draft
+from agent_guard.core.config import DEFAULTS, GUARD_ROOT, draft
 from agent_guard.core.event import Event
 from agent_guard.core.guard import decide
 
@@ -21,7 +21,7 @@ class SessionDraftTest(RepoCase):
         with mock.patch.object(prose.subprocess, "Popen") as spawn:
             brevity.session_prompt(str(self.repo))
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
-        spawn.assert_called_once_with(["strata path", "coref"], cwd=str(self.repo), stdin=subprocess.DEVNULL,
+        spawn.assert_called_once_with(["strata path", "coref"], cwd=GUARD_ROOT, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
         spawn.return_value.wait.assert_not_called()
         spawn.return_value.communicate.assert_not_called()
@@ -43,9 +43,8 @@ class SessionDraftTest(RepoCase):
 
     def test_warmup_keeps_the_command_prefix(self):
         with mock.patch.object(prose.subprocess, "Popen") as spawn:
-            prose.warm(dict(DEFAULTS, prose_command="python -m strata score - --ask"), "")
+            prose.warm(dict(DEFAULTS, prose_command="python -m strata score - --ask"))
         self.assertEqual(spawn.call_args.args[0], ["python", "-m", "strata", "coref"])
-        self.assertIsNone(spawn.call_args.kwargs["cwd"])
 
     def test_temp_folder_blocks_state_writes_but_allows_drafts(self):
         for rel, action in (("draft.md", "pass"), ("draft-codex-0001.json", "pass"),

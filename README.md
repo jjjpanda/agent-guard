@@ -78,7 +78,7 @@ On Windows, use a full Python path in hook commands, since `cmd` runs a `python.
 
 - **Claude Code:** merge [hooks.sample.json](hooks.sample.json) into `~/.claude/settings.json`.
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
-  - If its sandbox is on, allow writes to both folders: `write_file(<full path of ~/.agents/state>)` and `write_file(<full path of the temp folder>/agent-guard)`.
+  - If its sandbox is on, allow writes to both folders: `write_file(<full path of ~/.agents/state>)` and `write_file(<full path of the temp folder>/agent-guard)`. On Linux and macOS with `TMPDIR`, `TEMP` and `TMP` unset, the second is `write_file(/tmp/agent-guard-<user>)`.
 - **Codex:** merge [hooks.codex.sample.json](hooks.codex.sample.json) into `~/.codex/hooks.json`. Asks become denies. Allowed calls keep Codex's native approval behavior.
   - Let the sandbox write both state folders: `'~/AppData/Local/Temp/agent-guard' = "write"` (Windows) and `'~/.agents/state' = "write"` in the permission profile's `filesystem` table.
 - **opencode (v2):** add a plugin in `~/.config/opencode/plugins/` that wraps [opencode.js](opencode.js):
