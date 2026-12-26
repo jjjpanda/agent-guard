@@ -126,6 +126,7 @@ class TeamWaitsTest(CommandCase):
         self.assertLess(time.monotonic() - began, 10)
 
     def test_work_starts_the_idle_time_again(self):
+        self.write("../.agents/guard.toml", "review_loop = false\n")
         self.ok(self.ONE, "take")
         self.assertTrue(self.idle_since())
         goal = self.start("one")
@@ -210,6 +211,7 @@ class TeamWaitsTest(CommandCase):
         self.assertIn("Don't chain merge or `team finish`", out)
 
     def test_direct_worker_stops_and_low_context_stops_looping(self):
+        self.write("../.agents/guard.toml", "review_loop = false\n")
         goal = self.start("one")
         out = self.ok(self.ONE, "take")
         self.assertIn("if you have worked directly on a task", out)
