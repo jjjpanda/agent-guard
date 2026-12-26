@@ -18,7 +18,8 @@ class ReviewTest(ReviewCase):
         out = self.ok("answer", number, "--as", "codex-7f3a", "second")
         self.assertIn("Give the user this line to paste in a new chat", out)
         self.assertIn("Only as a last resort, with the user's approval", out)
-        self.assertIn("Only as a last resort, with the user's approval", review.PASS_ON)
+        self.assertIn("Start a fresh helper", review.PASS_ON)
+        self.assertIn("If you can't start one", review.PASS_ON)
 
     def test_push_follows_the_newest_review(self):
         self.assertIn("review ask origin --as claude --brief", self.push("git push").reason)

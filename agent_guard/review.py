@@ -35,9 +35,9 @@ READY = ("SELECT name FROM agents WHERE under(?1, repo) AND app <> ?2 AND last_s
          "ORDER BY name")
 
 PASS_ON = """You hold review {id}. Don't review it yourself: you may know too much from earlier work.
-Give the user this line to paste in a new chat that sees none of this chat:
+Start a fresh helper, a new agent with a shell that sees none of this chat, and tell it only this:
   Run `{take}` and do what it says.
-Only as a last resort, with the user's approval, start a fresh helper with a shell and give it only that line.
+If you can't start one, give the user that line to paste in a new chat.
 
 When it is done, look at the result: `{show}`"""
 

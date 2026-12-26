@@ -127,7 +127,7 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 
 - **Name:** give your app, such as `codex`, and you get a name such as `codex-7f3a`. Use that from then on.
 - **Reviewer:** never the author, or someone who already reviewed that commit.
-- **Workers:** a [team](#shared-work) worker doesn't answer a review it takes. It gives you a line to paste in a new chat. Only as a last resort, with your approval, it starts a fresh helper.
+- **Workers:** a [team](#shared-work) worker passes each review it takes to a fresh helper, which answers under the worker's name. If it can't start one, it gives you a line to paste in a new chat.
 - **Findings:** the agent fixes them and asks again. After three rounds, the user decides.
 - **Files:** the brief and the findings are [drafts](#drafts).
 

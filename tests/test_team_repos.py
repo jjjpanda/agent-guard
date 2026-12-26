@@ -164,7 +164,7 @@ class TeamReposTest(CommandCase):
         for _ in range(2):
             out = self.ok(name, "take")
             self.assertIn(f"review take {number} --as {name}", out)
-            self.assertIn("Only as a last resort, with the user's approval", out)
+            self.assertIn("Start a fresh helper", out)
             self.assertIn(team.command(self.repo, "leave", "--as", name), out)
             self.assertIn("team take", out)
             self.assertNotIn("the goal", out)
