@@ -7,6 +7,7 @@ from agent_guard.core.event import Event
 from agent_guard.core.guard import decide
 from agent_guard.gate import files
 
+from .helpers import require_git_sh
 from .push_cases import PASSING, PushCase
 
 
@@ -119,17 +120,20 @@ class PushCheckTest(PushCase):
         self.assertEqual(self.kind("git push"), "fix")
 
     def test_commit_already_on_the_remote_needs_no_checks(self):
+        require_git_sh()
         self.send()
         self.assertIn("Tests: already on the remote", self.push("git push").reason)
         self.assertIn("Nothing new to check.", self.push("git push", app="codex").reason)
 
     def test_tag_does_not_match_branch_name(self):
+        require_git_sh()
         self.send()
         self.save("b.py", "y = 1\n")
         self.git("tag", "-a", "main", "HEAD~1", "-m", "tag main")
         self.assertEqual(self.kind("git push origin main"), "fix")
 
     def test_tag_asks_once_its_commit_is_on_the_remote(self):
+        require_git_sh()
         self.send()
         self.git("tag", "-a", "v1", "-m", "v1")
         for command in ("git push origin v1", "git push origin refs/tags/v1"):

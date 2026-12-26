@@ -12,12 +12,19 @@ from .team_cases import CommandCase, TeamCase
 class FullPathTest(TeamCase):
     def test_allow_rules_see_past_a_named_folder(self):
         self.write("../.agents/guard.toml", 'allow = ["git status *", "git add *"]\ndeny = ["git -C * fetch"]\n')
-        folder = self.repo.as_posix()
-        cases = {f"git -C {folder} status": "allow", f'git -C "{folder}" status -s && git -C sub add a.py': "allow",
+        folder = f'"{self.repo.as_posix()}"'
+        cases = {f"git -C {folder} status": "allow", f'git -C {folder} status -s && git -C sub add a.py': "allow",
                  "git -C a -C b status": "allow", f"git -C {folder} -c core.fsmonitor=x status": "pass",
                  f"git -C {folder} log": "pass", f"git -C {folder} push": "ask", f"git -C {folder} clean -fd": "ask",
                  "git -C a fetch": "deny", "git -C": "pass", "git -C a": "pass"}
         self.assertEqual({c: self.verdicts(c) for c in cases}, {c: self.every(action) for c, action in cases.items()})
+
+    def test_quoted_braces_in_temp_path(self):
+        self.repo = self.repo.rename(self.repo.with_name("repo{branch}"))
+        self.write("../.agents/guard.toml", 'allow = ["git status *"]\n')
+        for rest, action in (("status", "allow"), ("reset --hard", "ask")):
+            command = f'git -C "{self.repo.as_posix()}" {rest}'
+            self.assertEqual(self.verdicts(command), self.every(action), command)
 
     def test_a_trusted_repo_can_allow_it_too(self):
         self.write(".agents/guard.toml", 'allow = ["git status *"]\n')
@@ -38,13 +45,13 @@ class FullPathTest(TeamCase):
             self.assertEqual(self.verdicts(f"git {rest}"), self.every(action), rest)
             if "|" not in rest:
                 for cwd in (away, self.repo / "sub"):
-                    self.assertEqual(self.verdicts(f"git -C {self.repo.as_posix()} {rest}", cwd), self.every(action), (rest, cwd))
+                    self.assertEqual(self.verdicts(f'git -C "{self.repo.as_posix()}" {rest}', cwd), self.every(action), (rest, cwd))
         self.assertEqual(self.verdicts("git -C ../repo -C deep diff -- sealed", away), self.every("deny"))
         self.assertEqual(self.verdicts("git -C ../repo/sub diff -- ../data", away), self.every("deny"))
-        self.assertEqual(self.verdicts(f"git -C {self.repo.as_posix()}/data status", away), self.every("deny"))
-        self.assertEqual(self.verdicts(f"git -C {away.as_posix()} diff -- data"), self.every("allow"))
+        self.assertEqual(self.verdicts(f'git -C "{self.repo.as_posix()}/data" status', away), self.every("deny"))
+        self.assertEqual(self.verdicts(f'git -C "{away.as_posix()}" diff -- data'), self.every("allow"))
         for command in ("log > data/x", "log | head data", "apply < data/x.csv"):
-            self.assertEqual(self.verdicts(f"git -C {away.as_posix()} {command}"), self.every("deny"), command)
+            self.assertEqual(self.verdicts(f'git -C "{away.as_posix()}" {command}'), self.every("deny"), command)
 
 
 
@@ -65,11 +72,11 @@ class UndoTest(TeamCase):
         self.assertEqual({c: self.verdicts(c, cwd) for c in commands}, dict.fromkeys(commands, self.every(action)))
 
     def test_undoing_work_in_a_task_folder_does_not_ask(self):
-        there = f"-C {self.task.as_posix()} "
+        there = f'-C "{self.task.as_posix()}" '
         self.check([c.format(there) for c in self.UNDO], "pass")
         self.check([c.format("") for c in self.UNDO[:2]], "pass", self.task)
         (self.task / "sub").mkdir()
-        self.check([f"cd {self.task.as_posix()} && git reset --hard", f'cd "{self.task / "sub"}"; git clean -fd',
+        self.check([f'cd "{self.task.as_posix()}" && git reset --hard', f'cd "{self.task / "sub"}"; git clean -fd',
                     "git -C .worktrees/task-1 restore a.py && git -C .worktrees/task-1 status"], "pass")
 
     def test_undoing_work_elsewhere_still_asks(self):
@@ -91,7 +98,7 @@ class UndoTest(TeamCase):
         nested = self.task / "nested"
         self.git("init", "-q", str(nested))
         for folder in (self.repo / ".worktrees" / "other", self.repo.parent / "task-2", plain, forged, nested):
-            self.check([f"git -C {folder.as_posix()} reset --hard"], "ask")
+            self.check([f'git -C "{folder.as_posix()}" reset --hard'], "ask")
 
     def test_other_rules_still_hold_in_a_task_folder(self):
         self.check(["rm a.py", "git push", "git branch -D x", "git clean -fd && rm a.py", "git checkout -- .env",
@@ -145,7 +152,7 @@ class GuardedTeamTest(CommandCase):
         fresh()
         self.verdicts("git status")
         self.assertEqual(fresh(), [0, 0])
-        for command, cwd in ((f"git -C {folder.as_posix()} status", ""), (f'type "{folder}\\a.py"', ""), ("git status", folder)):
+        for command, cwd in ((f'git -C "{folder.as_posix()}" status', ""), (f'type "{folder}\\a.py"', ""), ("git status", folder)):
             self.verdicts(command, cwd)
             self.assertEqual(fresh(), [1, 0], command)
         decide(Event("edit", path=str(folder / "a.py"), cwd=str(self.repo)))
