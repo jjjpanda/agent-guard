@@ -130,7 +130,7 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 - **Reviewer:** never the author, or someone who already reviewed that commit. For the first review, prefer another app; the same app is allowed.
 - **Loop:** the reviewer starts a fresh helper to find all problems, then a new helper to fix them in local commits. A new helper looks again, up to three rounds. Nobody checks their own fix. The reviewer runs the final checks and tells the lead once, at the end.
 - **Setting:** `review_loop` is on by default in `guard.toml`. It is the user's standing yes for helpers in this loop. Set `review_loop = false` to turn it off.
-- **Workers:** a [team](#shared-work) worker passes each review it takes to a fresh helper, which answers under the worker's name. If it can't start one, it gives you a line to paste in a new chat.
+- **Workers:** a [team](#shared-work) worker runs the loop on each review it takes. With the loop off, it passes the review to a fresh helper, which answers under the worker's name. If it can't start one, it gives you a line to paste in a new chat.
 - **Findings left:** the lead tells the user and asks before each extra reviewer. Once the user says yes, use `ask <remote> --as <name> --brief <file> --approved` to start the next loop.
 - **Rounds:** `round` saves the commit and any findings. `show` and `team status` show each round.
 - **Files:** the brief and the findings are [drafts](#drafts).
