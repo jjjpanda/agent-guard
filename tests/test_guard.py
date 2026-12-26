@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agent_guard.core import allow, db, leak, prose, shell
+from agent_guard.core import allow, db, guard, leak, prose, shell
 from agent_guard.core.config import DEFAULTS, ENTRY, GUARD_ROOT, draft, host_temp, load, state_dir
 from agent_guard.core.event import Event
 from agent_guard.core.rules import HOME_FILES
@@ -139,7 +139,7 @@ class GuardTest(RepoCase):
         cwd = str(self.repo)
         write = r'Get-ChildItem "C:\dir\" > "CLAUDE.md"'
         python = (r'python -c "a=\"b\"; c>=int(3)"', r'python -c "print(\"a\"); print(t>start+90)"')
-        with mock.patch.object(shell.os, "name", "nt"):
+        with mock.patch.object(guard, "WINDOWS", True):
             for app in ("codex", "antigravity", "opencode"):
                 for command, action in ((write, "force_ask"), (r'echo "a\"b" > CLAUDE.md', "force_ask"),
                                         *((text, "pass") for text in python)):
