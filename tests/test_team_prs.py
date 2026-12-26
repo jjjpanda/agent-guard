@@ -1,6 +1,6 @@
 from unittest import mock
 
-from agent_guard import team
+from agent_guard import team_prs
 from agent_guard.core import db
 
 from .team_cases import CommandCase
@@ -11,7 +11,7 @@ class PrFeedbackTest(CommandCase):
         super().setUp()
         self.times = {"issues": [], "pulls": []}
         self.numbers = ["7"]
-        self.gh = self.enterContext(mock.patch.object(team, "gh", side_effect=self.answer))
+        self.gh = self.enterContext(mock.patch.object(team_prs, "gh", side_effect=self.answer))
 
     def answer(self, repo, *args):
         if args[0] == "pr":
@@ -60,6 +60,12 @@ class PrFeedbackTest(CommandCase):
         db.rows("UPDATE tasks SET state = 'merged', worker = 'codex-0001'")
         self.ok(self.HEAD, "status")
         self.assertEqual(len(self.tasks()), 2)
+
+    def test_a_new_comment_marks_the_goal_as_needing_review(self):
+        self.pushed()
+        self.times["issues"] = ["2026-01-01T00:00:00Z"]
+        out = self.ok(self.HEAD, "status")
+        self.assertIn("Needs review: New comment on PR #7, up to 2026-01-01T00:00:00Z", out)
 
     def test_feedback_reopens_a_done_goal_without_its_old_open_tasks(self):
         goal = self.pushed("old")

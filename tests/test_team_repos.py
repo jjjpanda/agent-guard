@@ -160,6 +160,7 @@ class TeamReposTest(CommandCase):
         self.assertIn("Added task 1", self.ok(self.HEAD, "tasks", goal, self.file(items)))
 
     def test_a_worker_passes_its_review_to_a_helper(self):
+        self.write("../.agents/guard.toml", "review_loop = false\n")
         from agent_guard import review as rev
         repo, name = repo_key(self.repo), "codex-0009"
         number = db.add_review(repo, "origin", "main", "0" * 40, "1" * 40, "the goal", self.HEAD)
@@ -219,6 +220,7 @@ class TeamReposTest(CommandCase):
         self.assertIn("not inside a git repo", self.refused(self.HEAD, "status", repo=parent))
 
     def test_take_watches_parent_folder_for_tasks_and_reviews(self):
+        self.write("../.agents/guard.toml", "review_loop = false\n")
         parent = self.repo.parent / "code"
         sibling = self.repo.parent / "code-other"
         first = self.make_repo_at(parent / "alpha")

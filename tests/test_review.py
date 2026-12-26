@@ -29,6 +29,7 @@ class ReviewTest(ReviewCase):
         self.assertIn("goal", self.ok("take", number, "--as", "codex-7f3a").lower())
         self.assertIn("codex-7f3a has not answered", self.push("git push").reason)
         self.assertEqual(self.kind("git push"), "fix")
+        self.ok("round", number, "--as", "codex-7f3a")
         self.ok("answer", number, "--as", "codex-7f3a", "pass")
         found = self.push("git push")
         self.assertEqual(found.action, "ask")
@@ -64,6 +65,7 @@ class ReviewTest(ReviewCase):
         self.refused("take", number, "--as", "codex-7f3a")
         out = self.ok("take", number, "--as", "codex-0002")
         self.assertIn("An earlier reviewer of these commits found:\n- a.py:1 [bug] x is wrong", out)
+        self.ok("round", number, "--as", "codex-0002")
         self.ok("answer", number, "--as", "codex-0002", "pass")
         self.assertIn("pass, round 2.", self.push("git push").reason)
 
@@ -95,6 +97,7 @@ class ReviewTest(ReviewCase):
         self.assertNotIn("answer `second`", self.ok("take", number + 1, "--as", "codex-0002"))
         self.assertIn("already had a second", self.refused("answer", number + 1, "--as", "codex-0002", "second"))
         self.assertEqual(self.kind("git push"), "fix")
+        self.ok("round", number + 1, "--as", "codex-0002")
         self.ok("answer", number + 1, "--as", "codex-0002", "pass")
         self.assertEqual(self.kind("git push"), "ask")
 
@@ -122,6 +125,7 @@ class ReviewTest(ReviewCase):
         for text in ("not json", "[]", "{}", '["x"]', ""):
             self.refused("answer", number, "--as", "codex-7f3a", "findings", "--findings", self.note(text, "bad.json"))
         self.refused("answer", number, "--as", "codex-7f3a", "findings")
+        self.ok("round", number, "--as", "codex-7f3a")
         self.ok("answer", number, "--as", "codex-7f3a", "pass")
         self.refused("answer", number, "--as", "codex-7f3a", "skip")
 
