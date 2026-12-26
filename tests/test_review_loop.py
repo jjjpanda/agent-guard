@@ -1,0 +1,130 @@
+import json
+from pathlib import Path
+
+from agent_guard.core import config, db
+from agent_guard.core.config import repo_key
+
+from .review_cases import FOUND, ReviewCase
+
+
+class ReviewLoopTest(ReviewCase):
+    def test_review_loop_defaults_on_and_sample_matches(self):
+        self.assertTrue(config.DEFAULTS["review_loop"])
+        sample = (Path(__file__).resolve().parents[1] / "guard.sample.toml").read_text(encoding="utf-8")
+        self.assertIn("review_loop = true", sample)
+
+    def test_ask_prefers_different_app_both_cases(self):
+        out = self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("goal"))
+        self.assertIn("prefer a reviewer from a different app", out)
+        self.assertIn("Suggest that the user opens one", out)
+        self.assertIn("still use the same app", out)
+        number = db.newest_review(repo_key(self.repo), "origin", self.head())["id"]
+        self.assertIn("You are claude-", self.ok("take", number, "--as", "claude-0002"))
+
+        db.rows("INSERT INTO agents (name, app, repo) VALUES ('codex-0005', 'codex', ?)", repo_key(self.repo))
+        out = self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("goal"))
+        self.assertIn("prefer a reviewer from a different app", out)
+        self.assertIn("in another app: codex-0005", out)
+        self.assertNotIn("Suggest that the user opens one", out)
+
+    def test_loop_off_works_as_before(self):
+        self.save(".agents/guard.toml", "review_loop = false\n")
+        self.assertEqual(self.gate("--push", "origin")[0], 0)
+        number = self.ask()
+        out = self.ok("take", number, "--as", "codex-7f3a")
+        self.assertNotIn("standing yes", out)
+        self.assertIn("every problem at once", out)
+        self.ok("answer", number, "--as", "codex-7f3a", "pass")
+        self.assertEqual(db.rounds(number), [])
+
+    def test_loop_on_prints_steps_and_standing_yes(self):
+        number = self.ask()
+        out = self.ok("take", number, "--as", "codex-7f3a")
+        for text in ("standing yes", "every problem at once", "up to 3 rounds", "local commits on `main`",
+                     "Nobody checks their own fix", "review round", "pass` needs passing checks"):
+            self.assertIn(text, out)
+
+    def test_round_permissions_and_fourth_round_refused(self):
+        number = self.ask()
+        self.refused("round", number, "--as", "codex-7f3a")
+        self.ok("take", number, "--as", "codex-7f3a")
+        self.refused("round", number, "--as", "codex-0002")
+
+        for i in range(1, 4):
+            f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+            out = self.ok("round", number, "--as", "codex-7f3a", "--findings", f)
+            self.assertIn(f"round {i}", out)
+        self.assertIn("already has 3 rounds", self.refused("round", number, "--as", "codex-7f3a"))
+
+        saved = db.rounds(number)
+        self.assertEqual([r["number"] for r in saved], [1, 2, 3])
+        shown = self.ok("show", number)
+        self.assertIn("Round 1", shown)
+        self.assertIn("Round 3", shown)
+
+        f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+        self.ok("answer", number, "--as", "codex-7f3a", "findings", "--findings", f)
+        self.refused("round", number, "--as", "codex-7f3a")
+
+    def test_pass_needs_clean_last_round_and_passing_checks_and_moves_commit(self):
+        number = self.ask()
+        self.ok("take", number, "--as", "codex-7f3a")
+        self.assertIn("save at least one round", self.refused("answer", number, "--as", "codex-7f3a", "pass"))
+
+        f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+        self.ok("round", number, "--as", "codex-7f3a", "--findings", f)
+        self.assertIn("clean last round", self.refused("answer", number, "--as", "codex-7f3a", "pass"))
+
+        self.save("a.py", "x = 2\n")
+        fix_sha = self.head()
+        self.ok("round", number, "--as", "codex-7f3a")
+        self.assertIsNone(db.rounds(number)[-1]["findings"])
+        self.assertIn("no passing checks", self.refused("answer", number, "--as", "codex-7f3a", "pass"))
+
+        self.assertEqual(self.gate("--push", "origin")[0], 0)
+        self.ok("answer", number, "--as", "codex-7f3a", "pass")
+        self.assertEqual(db.review(number)["commit_sha"], fix_sha)
+        self.assertEqual(self.kind("git push"), "ask")
+
+    def test_pass_refuses_round_on_older_commit(self):
+        number = self.ask()
+        self.ok("take", number, "--as", "codex-7f3a")
+        self.ok("round", number, "--as", "codex-7f3a")
+        self.change(2)
+        self.assertIn("not", self.refused("answer", number, "--as", "codex-7f3a", "pass"))
+
+    def test_findings_moves_commit_to_last_round(self):
+        number = self.ask()
+        self.ok("take", number, "--as", "codex-7f3a")
+        self.save("a.py", "x = 2\n")
+        round_sha = self.head()
+        f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+        self.ok("round", number, "--as", "codex-7f3a", "--findings", f)
+        self.save("a.py", "x = 3\n")
+        f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+        self.ok("answer", number, "--as", "codex-7f3a", "findings", "--findings", f)
+        row = db.review(number)
+        self.assertEqual(row["commit_sha"], round_sha)
+        self.assertEqual(json.loads(row["findings"]), FOUND)
+
+    def test_findings_without_rounds_keeps_own_commit(self):
+        number = self.ask()
+        own_sha = db.review(number)["commit_sha"]
+        self.ok("take", number, "--as", "codex-7f3a")
+        self.save("a.py", "x = 2\n")
+        f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+        self.ok("answer", number, "--as", "codex-7f3a", "findings", "--findings", f)
+        row = db.review(number)
+        self.assertEqual(row["commit_sha"], own_sha)
+        self.assertEqual(json.loads(row["findings"]), FOUND)
+
+    def test_skip_and_second_keep_own_commit(self):
+        for answer_kind in ("skip", "second"):
+            with self.subTest(answer_kind):
+                number = self.ask()
+                own_sha = db.review(number)["commit_sha"]
+                self.ok("take", number, "--as", "codex-7f3a")
+                self.save("a.py", f"x = '{answer_kind}'\n")
+                self.ok("answer", number, "--as", "codex-7f3a", answer_kind)
+                self.assertEqual(db.review(number)["commit_sha"], own_sha)
+                self.assertEqual(self.gate("--push", "origin")[0], 0)
