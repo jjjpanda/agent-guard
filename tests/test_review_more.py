@@ -6,6 +6,7 @@ from agent_guard.core import allow, db
 from agent_guard.core.config import draft, repo_key
 from agent_guard.gate import files
 
+from .helpers import require_git_sh
 from .push_cases import PASSING
 from .review_cases import FOUND, ReviewCase
 
@@ -34,6 +35,7 @@ class ReviewMoreTest(ReviewCase):
         self.assertIn("- a.py [bug] x is wrong", self.push("git push").reason)
 
     def test_reviewer_gets_only_new_work_after_a_merge(self):
+        require_git_sh()
         for theirs in ("other.py", "a.py"):
             with self.subTest(theirs):
                 self.git("checkout", "-q", "main")

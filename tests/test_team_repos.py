@@ -6,6 +6,7 @@ from agent_guard import team
 from agent_guard.core import db
 from agent_guard.core.config import repo_key
 
+from .helpers import require_git_sh
 from .team_cases import CommandCase, RACE, ROOT
 
 
@@ -146,6 +147,7 @@ class TeamReposTest(CommandCase):
         self.assertEqual(self.states(), {})
 
     def test_a_failed_checkout_leaves_no_branch_behind(self):
+        require_git_sh()
         other, goal = self.make_other_repo(), self.start()
         (other / ".gitattributes").write_text("*.py filter=bad\n", encoding="utf-8")
         self.git("-C", str(other), "add", ".gitattributes")

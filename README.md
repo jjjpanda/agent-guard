@@ -78,7 +78,7 @@ On Windows, use a full Python path in hook commands, since `cmd` runs a `python.
 
 - **Claude Code:** merge [hooks.sample.json](hooks.sample.json) into `~/.claude/settings.json`.
 - **Antigravity:** copy [hooks.antigravity.sample.json](hooks.antigravity.sample.json) into a plugin `hooks.json`.
-  - If its sandbox is on, add `write_file(<full path of ~/.agents/state>)` to the allowed permissions.
+  - If its sandbox is on, allow writes to both folders: `write_file(<full path of ~/.agents/state>)` and `write_file(<full path of the temp folder>/agent-guard)`. On Linux and macOS with `TMPDIR`, `TEMP` and `TMP` unset, the second is `write_file(/tmp/agent-guard-<user>)`.
 - **Codex:** merge [hooks.codex.sample.json](hooks.codex.sample.json) into `~/.codex/hooks.json`. Asks become denies. Allowed calls keep Codex's native approval behavior.
   - Let the sandbox write both state folders: `'~/AppData/Local/Temp/agent-guard' = "write"` (Windows) and `'~/.agents/state' = "write"` in the permission profile's `filesystem` table.
 - **opencode (v2):** add a plugin in `~/.config/opencode/plugins/` that wraps [opencode.js](opencode.js):
@@ -140,7 +140,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 | Anyone | `status [--wait <seconds>]` | Lists goals, tasks and agents. The head can wait for news |
 | Head | `goal [file]` | Adds a goal: its title on the first line, and what done means below. Without a file, it names the draft to write |
 | Head | `tasks <goal> <file>` | Adds tasks from a JSON list with `title`, `done_when` and optional `repo` |
-| Head | `split <task> <file>` | Replaces a task that was handed back with smaller ones |
+| Head | `split <task> <file>` | Replaces a task that was handed back with smaller ones; keeps its repo unless `repo` is set |
 | Head | `merged <task>` | Checks that the branch is merged, then drops the task's folder |
 | Head | `free <task> [file]` | Opens a task again, with a note |
 | Head | `clear <agent>` | Removes a dead agent, and opens its task again |
@@ -148,7 +148,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 | Head | `handoff <goal> <file>` | Saves a handoff note and releases the goal to Needs lead |
 | Worker | `take [task] [--wait <seconds>]` | Claims a task or shows the one you hold. If none is open, takes a review of someone else's work |
 | Worker | `folder <task>` | Makes your task's folder and branch. Each run prints the work steps |
-| Worker | `done`, `note`, `back` `<task> <file>` | Hands in the result, saves why it is stuck, or hands the task back |
+| Worker | `done`, `note`, `back` `<task> <file>` | Hands in the result, saves why it is stuck, or hands the task back. `done` first runs file checks on added lines |
 | Worker | `leave` | Leaves the queue. Its open task can be taken again. Its open review stays assigned to it |
 | User | `start <goal>`, `head <goal> <name>` | Restarts a stopped goal, or picks a new head. Always asks |
 
@@ -296,6 +296,7 @@ uv run strata coref --idle 1
 ```
 
 The last step downloads the `fastcoref` model (about 340 MB). Run it once during setup, before the first reply is scored.
+Each session starts `strata coref` in the background when prose checks and `prose_coref` are on. A failed warm-up does not hold up the session.
 
 The Stop hook scores each reply. A miss never blocks; the agent gets a note on the next turn.
 `fastcoref` links pronouns to nouns. Set `prose_coref = false` in `guard.toml` to score without it.

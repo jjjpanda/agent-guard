@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agent_guard.core import allow, db, leak, prose, shell
+from agent_guard.core import allow, db, guard, leak, prose, shell
 from agent_guard.core.config import DEFAULTS, ENTRY, GUARD_ROOT, draft, host_temp, load, state_dir
 from agent_guard.core.event import Event
 from agent_guard.core.rules import HOME_FILES
@@ -120,6 +120,33 @@ class GuardTest(RepoCase):
             self.assertEqual(screen(Event("bash", command=command, cwd=str(self.repo))).action, "force_ask", command)
         for command in ('echo ">>" CLAUDE.md', 'echo "<>" CLAUDE.md'):
             self.assertEqual(screen(Event("bash", command=command, cwd=str(self.repo))).action, "pass", command)
+
+    def test_quoted_arrows_are_not_writes(self):
+        cwd = str(self.repo)
+        quoted = (r'python -c "a=\"b\"; c>=int(3)"', r'python -c "print(\"a\"); print(t>start+90)"',
+                  "python -c \"\nprint('a')\nprint(1 > 0)\n\"", "python -c 'print(\"a\")\nprint(1 > 0)'")
+        for text in quoted:
+            for command in (text, shell.without_arrows(text)):
+                for segment, here in shell.segments(command, cwd):
+                    self.assertEqual(shell.write_set(segment, here), set(), command)
+        bash = (r'echo "a\"b" > CLAUDE.md', r'echo \" > CLAUDE.md', r"echo 'a\' > CLAUDE.md",
+                'echo "a\nb" > CLAUDE.md')
+        powershell = (r'echo "C:\dir\" > CLAUDE.md', r'echo "C:\dir\"; echo x > CLAUDE.md; echo "y"')
+        for command in (*bash, *map(shell.without_arrows, powershell)):
+            self.assertEqual(screen(Event("bash", command=command, cwd=cwd)).action, "force_ask", command)
+
+    def test_windows_adapters_read_trailing_backslash_redirect(self):
+        cwd = str(self.repo)
+        write = r'Get-ChildItem "C:\dir\" > "CLAUDE.md"'
+        python = (r'python -c "a=\"b\"; c>=int(3)"', r'python -c "print(\"a\"); print(t>start+90)"')
+        with mock.patch.object(guard, "WINDOWS", True):
+            for app in ("codex", "antigravity", "opencode"):
+                for command, action in ((write, "force_ask"), (r'echo "a\"b" > CLAUDE.md', "force_ask"),
+                                        *((text, "pass") for text in python)):
+                    event = Event("bash", command=command, cwd=cwd, app=app)
+                    self.assertEqual(screen(event).action, action, (app, command))
+            command = shell.without_arrows(write)
+            self.assertEqual(screen(Event("bash", command=command, cwd=cwd)).action, "force_ask")
 
     def test_git_help_denied(self):
         cwd = str(self.repo)

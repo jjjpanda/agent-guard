@@ -196,7 +196,7 @@ class AdapterTest(RepoCase):
             self.assertEqual(claude.handle(stop), {})
             text = claude.handle(prompt)["hookSpecificOutput"]["additionalContext"]
             self.assertIn(f"{prose.NEXT_TURN}\ntoo long\nFor detail", text)
-            self.assertIn("draft.md --detail", text)
+            self.assertRegex(text, r"draft\.md[\"']? --detail")
         claude.handle(stop)
         self.write("check.py", "import json\nprint(json.dumps({'passed': True}))\n")
         claude.handle(stop)

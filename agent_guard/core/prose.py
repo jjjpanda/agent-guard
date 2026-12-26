@@ -4,7 +4,7 @@ import re
 import shlex
 import subprocess
 
-from .config import draft
+from .config import GUARD_ROOT, draft, enabled
 from .state import session_file
 
 NEXT_TURN = "agent-guard: your previous reply missed strata. Keep your next reply short and clear for a human reader."
@@ -24,6 +24,20 @@ def split(command: str) -> list[str]:
     if os.name == "nt":
         return [arg.strip('"') for arg in shlex.split(command, posix=False)]
     return shlex.split(command)
+
+
+def warm(cfg: dict) -> None:
+    if not enabled(cfg, "prose") or not cfg["prose_coref"]:
+        return
+    try:
+        args = split(cfg["prose_command"])
+        if "score" not in args:
+            return
+        flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
+        subprocess.Popen([*args[:args.index("score")], "coref"], cwd=GUARD_ROOT,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+    except (OSError, ValueError):
+        pass
 
 
 def limits_file(root):

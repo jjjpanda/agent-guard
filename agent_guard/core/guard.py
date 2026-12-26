@@ -11,6 +11,7 @@ from .rules import private, protected
 BACK = re.compile(r"\b(?:cd|chdir|sl|set-location)\s+(?:-(?=[\s;|&)]|$)|[\"']?[$`])", re.I)
 FIRST_CD = re.compile(r"(?:(?:[^()|]|\|(?!\|))*?(?:;|&&|\n))??\s*(?:cd|set-location)\s", re.I)
 TIMEOUT = 10
+WINDOWS = os.name == "nt"
 TIMED_OUT = "I couldn't check this in time. Try it once more. If it happens again, split it up, or write files with the edit tool."
 
 
@@ -103,7 +104,11 @@ def denied(command: str, cwd: str) -> list[Decision]:
 
 def screen(event: Event) -> Decision:
     with remembered():
-        return strongest(check_shell(event.command, event.cwd) + denied(event.command, event.cwd))
+        commands = [event.command]
+        if WINDOWS and event.app != "claude":
+            commands.append(shell.without_arrows(event.command))
+        found = [d for command in dict.fromkeys(commands) for d in check_shell(command, event.cwd)]
+        return strongest(found + denied(event.command, event.cwd))
 
 
 def decide(*events: Event) -> Decision:
