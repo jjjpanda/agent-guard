@@ -173,6 +173,11 @@ class ReviewLoopTest(ReviewCase):
         self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("user asked"), "--approved")
         self.assertIsNone(db.goal_state(goal_id, repo_key(self.repo))["needs_review"])
 
+    def test_findings_with_no_saved_round_still_need_the_users_yes(self):
+        self.reviewed("findings")
+        self.assertIn("--approved", self.push("git push origin main").reason)
+        self.assertIn("Ask the user", self.refused("ask", "origin", "--as", "claude-0001", "--brief", self.note("again")))
+
     def test_ask_clears_needs_review_on_goal_branch_without_findings(self):
         goal_id = self._add_goal(needs_review="pr comment")
         self.git("checkout", "-q", "-b", f"goal-{goal_id}")

@@ -161,7 +161,7 @@ def check_reask(root: Path, args: argparse.Namespace, key: str, branch: str) -> 
     if args.approved or not for_path(str(root)).get("review_loop", True):
         return
     last = db.last_branch_review(key, args.remote, branch)
-    if last and last["result"] == "findings" and db.rounds(last["id"]):
+    if last and last["result"] == "findings":
         approved = command(root, "ask", args.remote, "--as", args.name, "--brief", f'"{Path(args.brief).as_posix()}"', "--approved")
         raise ValueError(f"review {last['id']} ended with findings on {branch}. Ask the user before starting another reviewer. "
                          f"If the user approves, run `{approved}`.")

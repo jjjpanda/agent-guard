@@ -218,18 +218,18 @@ def unreviewed(root: Path, remote: str, branch: str, commit: str, row: dict | No
     if row["result"] is None:
         return f"{row['reviewer']} has not answered review {row['id']} yet. Wait for it. If it is gone, ask again. {again}"
     if row["result"] == "findings":
-        loop = for_path(str(root)).get("review_loop", True)
-        saved_rounds = db.rounds(row["id"]) if loop else []
-        if saved_rounds:
+        if row["round"] >= ROUNDS:
+            return ""
+        if for_path(str(root)).get("review_loop", True):
+            saved_rounds = db.rounds(row["id"])
             if len(saved_rounds) >= ROUNDS:
                 return ""
             ask_approved = allow.guard_command("review", "ask", remote, "--as", app, "--brief", file, "--approved", "--repo", folder)
             return (f"{reviewed(row)} The loop stopped after {len(saved_rounds)} of {ROUNDS} rounds with findings open. "
                     f"Ask the user before starting another reviewer. "
                     f"If the user approves, {checkout(root, branch, commit)}write the brief to {file} and run `{ask_approved}`.")
-        if row["round"] < ROUNDS:
-            return (f"{reviewed(row)} Fix them in a new commit, then run the checks and ask for a review again. "
-                    f"If one is wrong, ask again for this commit. {again} In that file, do say why the finding is wrong.")
+        return (f"{reviewed(row)} Fix them in a new commit, then run the checks and ask for a review again. "
+                f"If one is wrong, ask again for this commit. {again} In that file, do say why the finding is wrong.")
     return ""
 
 

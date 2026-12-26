@@ -55,7 +55,9 @@ class ReviewCase(PushCase):
         return out
 
     def ask(self, brief="Make x right → done"):
-        self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note(brief))
+        last = db.last_branch_review(repo_key(self.repo), "origin", self.git("branch", "--show-current").strip())
+        approved = ["--approved"] if last and last["result"] == "findings" else []
+        self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note(brief), *approved)
         return db.newest_review(repo_key(self.repo), "origin", self.head())["id"]
 
     def reviewed(self, result, name="codex-7f3a", found=FOUND):
