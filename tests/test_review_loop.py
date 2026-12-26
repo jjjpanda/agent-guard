@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from unittest import mock
 
-from agent_guard import squash
+from agent_guard import cli, squash
 from agent_guard.core import config, db
 from agent_guard.core.config import repo_key
 
@@ -146,7 +146,7 @@ class ReviewLoopTest(ReviewCase):
         out = self.ok("answer", number, "--as", "codex-7f3a", "findings", "--findings", f)
         return number, out
 
-    def test_ask_after_loop_findings_requires_approval_or_needs_review(self):
+    def test_ask_after_loop_findings_requires_approval(self):
         goal_id = self._add_goal()
         self.git("checkout", "-q", "-b", f"goal-{goal_id}")
         self.change(2)
@@ -168,8 +168,9 @@ class ReviewLoopTest(ReviewCase):
 
         with db.opened() as con:
             con.execute("UPDATE goals SET needs_review = '2026-01-01T00:00:00Z' WHERE id = ?", (goal_id,))
-        out = self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("user asked"))
-        self.assertIn("is saved", out)
+        out = self.refused("ask", "origin", "--as", "claude-0001", "--brief", self.note("user asked"))
+        self.assertIn("Ask the user", out)
+        self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("user asked"), "--approved")
         self.assertIsNone(db.goal_state(goal_id, repo_key(self.repo))["needs_review"])
 
     def test_ask_clears_needs_review_on_goal_branch_without_findings(self):
@@ -190,10 +191,10 @@ class ReviewLoopTest(ReviewCase):
         with mock.patch.object(squash, "remote_branch", return_value=False):
             ans = self.ok("answer", number, "--as", "codex-7f3a", "pass")
             shown = self.ok("show", number)
-        for text in (ans, shown):
-            self.assertIn("squash", text)
-            self.assertIn("gate --push origin", text)
-            self.assertIn("ask the user", text)
+        self.assertIn("Tell whoever started you", ans)
+        self.assertNotIn("squash", ans)
+        for text in ("squash", "gate --push origin", "ask the user"):
+            self.assertIn(text, shown)
 
         self.change(3)
         number = self.ask()
@@ -202,15 +203,14 @@ class ReviewLoopTest(ReviewCase):
         with mock.patch.object(squash, "remote_branch", return_value=True):
             ans = self.ok("answer", number, "--as", "codex-7f3a", "pass")
             shown = self.ok("show", number)
-        for text in (ans, shown):
-            self.assertIn("no squash", text)
-            self.assertIn("already on the remote", text)
+        self.assertIn("no squash", shown)
+        self.assertIn("already on the remote", shown)
 
         self.change(4)
         number, ans = self._loop_findings(rounds=1)
         shown = self.ok("show", number)
+        self.assertIn("Problems are left", shown)
         for text in (ans, shown):
-            self.assertIn("Problems are left", text)
             self.assertIn("x is wrong", text)
 
     def test_push_loop_rounds_used_up_at_three_and_blocks_under_three(self):
@@ -238,6 +238,61 @@ class ReviewLoopTest(ReviewCase):
             found = self.push("git push origin " + f"goal-{goal_id}")
             self.assertEqual(found.action, "ask")
             self.assertIn("x is wrong", found.reason)
+
+    def test_round_keeps_the_findings_file_and_the_answer_deletes_it(self):
+        number = self.ask()
+        self.ok("take", number, "--as", "codex-7f3a")
+        f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+        self.ok("round", number, "--as", "codex-7f3a", "--findings", f)
+        self.assertTrue(Path(f).exists())
+        self.ok("answer", number, "--as", "codex-7f3a", "findings", "--findings", f)
+        self.assertFalse(Path(f).exists())
+
+    def test_round_and_pass_need_the_reviewed_branch(self):
+        number = self.ask()
+        self.ok("take", number, "--as", "codex-7f3a")
+        self.ok("round", number, "--as", "codex-7f3a")
+        self.git("checkout", "-q", "-b", "side")
+        for args in (("round", number, "--as", "codex-7f3a"), ("answer", number, "--as", "codex-7f3a", "pass")):
+            self.assertIn("Check out main", self.refused(*args))
+        other = self.repo.parent / "main-folder"
+        self.git("worktree", "add", "-q", str(other), "main")
+        self.assertIn("main-folder", self.refused("round", number, "--as", "codex-7f3a"))
+        self.assertEqual(len(db.rounds(number)), 1)
+
+    def test_loop_steps_stop_on_clean_and_end_with_a_report(self):
+        out = self.ok("take", self.ask(), "--as", "codex-7f3a")
+        self.assertIn("If the round is clean, stop the loop", out)
+        self.assertIn("Tell whoever started you the result, once", out)
+
+    def test_approved_command_quotes_the_brief_and_a_new_base_still_asks(self):
+        self._loop_findings()
+        self.git("push", "-q", "origin", "main")
+        self.change(2)
+        brief = self.note("again", "a brief.md")
+        out = self.refused("ask", "origin", "--as", "claude-0001", "--brief", brief)
+        self.assertIn(f'--brief "{Path(brief).as_posix()}"', out)
+
+    def test_repo_config_can_turn_the_loop_off_but_not_on(self):
+        self.save(".agents/guard.toml", "review_loop = true\n")
+        home = config.home() / ".agents" / "guard.toml"
+        home.parent.mkdir(parents=True, exist_ok=True)
+        before = home.read_text(encoding="utf-8") if home.exists() else None
+        self.addCleanup(lambda: home.unlink() if before is None else home.write_text(before, encoding="utf-8"))
+        home.write_text("review_loop = false\n", encoding="utf-8")
+        self.assertFalse(config.for_path(str(self.repo))["review_loop"])
+        home.write_text(f'trusted_repos = ["{self.repo.as_posix()}"]\nreview_loop = false\n', encoding="utf-8")
+        self.assertFalse(config.for_path(str(self.repo))["review_loop"])
+
+    def test_goal_branch_without_a_goal_pushes_as_other_branches_do(self):
+        self.git("checkout", "-q", "-b", "goal-5")
+        self.change(2)
+        self.change(3)
+        self.reviewed("pass")
+        self.assertEqual(self.kind("git push origin goal-5"), "ask")
+
+    def test_usage_names_review_round(self):
+        self.assertIn("review ask|take|round|answer|show", cli.USAGE)
 
     def test_loop_off_keeps_old_ask_and_end_messages(self):
         goal_id = self._add_goal(needs_review="pr comment")

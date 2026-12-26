@@ -336,23 +336,18 @@ def low_context(me: str) -> int | None:
     return left if left is not None and left < 50 else None
 
 
-def checked_out(repo: Path, branch: str) -> Path:
-    for block in (git(repo, "worktree", "list", "--porcelain") or "").split("\n\n"):
-        lines = block.splitlines()
-        if f"branch refs/heads/{branch}" in lines:
-            return Path(lines[0].removeprefix("worktree "))
-    return repo
-
-
 def give_review(root: Path, me: str, number: int, watch: bool) -> None:
     not_idle(me)
     row = db.review(number)
     repo = Path(row["repo"]) if watch else root
-    folder = checked_out(repo, row["branch"])
-    if for_path(str(folder)).get("review_loop", True):
+    folder = review.branch_folder(repo, row["branch"])
+    if not for_path(str(folder or repo)).get("review_loop", True):
+        review.pass_on(repo, me, number)
+    elif folder:
         review.hand_over(folder, me, number)
     else:
-        review.pass_on(repo, me, number)
+        raise ValueError(f"you hold review {number}, but no folder has {row['branch']} checked out. "
+                         f"Check it out in a folder of {repo.as_posix()}, then take again.")
     print("\nStop after this review if you have worked directly on a task, or under 50% context is left.")
     print(f"Before stopping, run `{command(root, 'leave', '--as', me)}`.")
     print(f"Only subagent-only workers take the next task: `{command(root, 'take', '--as', me)}`")

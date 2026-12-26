@@ -247,9 +247,14 @@ def newest_review(repo: str, remote: str, commit: str) -> dict | None:
     return one_review("WHERE repo = ? AND remote = ? AND commit_sha = ? ORDER BY id DESC LIMIT 1", repo, remote, commit)
 
 
-def last_branch_review(repo: str, remote: str, branch: str, base_sha: str) -> dict | None:
-    return one_review("WHERE repo = ? AND remote = ? AND branch = ? AND base_sha = ? AND result IS NOT NULL "
-                      "ORDER BY id DESC LIMIT 1", repo, remote, branch, base_sha)
+def last_branch_review(repo: str, remote: str, branch: str) -> dict | None:
+    return one_review("WHERE repo = ? AND remote = ? AND branch = ? AND result IS NOT NULL ORDER BY id DESC LIMIT 1",
+                      repo, remote, branch)
+
+
+def goal_of(branch: str, repo: str) -> dict | None:
+    found = re.fullmatch(r"goal-([1-9][0-9]*)", branch)
+    return goal_state(int(found[1]), repo) if found else None
 
 
 def goal_state(goal_id: int, repo: str) -> dict | None:

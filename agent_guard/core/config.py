@@ -235,6 +235,8 @@ def restrict(cfg: dict, data: dict, locks: list[str], trusted: bool) -> None:
     data.pop("trusted_repos", None)
     data.pop("repo_folders", None)
     data.pop("risk_check", None)
+    if data.get("review_loop") is not False:
+        data.pop("review_loop", None)
     if trusted:
         return
     data["leak_patterns"] = cfg["leak_patterns"] + list(data.get("leak_patterns", []))

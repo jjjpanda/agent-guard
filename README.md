@@ -129,11 +129,11 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 - **Name:** give your app, such as `codex`, and you get a name such as `codex-7f3a`. Use that from then on.
 - **Reviewer:** never the author, or someone who already reviewed that commit. For the first review, prefer another app; the same app is allowed.
 - **Loop:** the reviewer starts a fresh helper to find all problems, then a new helper to fix them in local commits. A new helper looks again, up to three rounds. Nobody checks their own fix. The reviewer runs the final checks and tells the lead once, at the end.
-- **Setting:** `review_loop` is on by default in `guard.toml`. It is the user's standing yes for helpers in this loop. Set `review_loop = false` to turn it off.
+- **Setting:** `review_loop` is on by default in `guard.toml`. It is the user's standing yes for helpers in this loop. Set `review_loop = false` to turn it off. A repo's own `guard.toml` can turn it off, but never on.
 - **Workers:** a [team](#shared-work) worker runs the loop on each review it takes. With the loop off, it passes the review to a fresh helper, which answers under the worker's name. If it can't start one, it gives you a line to paste in a new chat.
-- **Findings left:** the lead tells the user and asks before each extra reviewer. Once the user says yes, use `ask <remote> --as <name> --brief <file> --approved` to start the next loop.
-- **Rounds:** `round` saves the commit and any findings. `show` and `team status` show each round.
-- **Files:** the brief and the findings are [drafts](#drafts).
+- **Findings left:** the lead tells the user and asks before each extra reviewer. This holds while the newest answer on the branch is `findings`, even after a rebase or a new PR comment. Once the user says yes, use `ask <remote> --as <name> --brief <file> --approved` to start the next loop.
+- **Rounds:** `round` saves the commit and any findings. `show` and `team status` show each round. A round and a `pass` need the reviewed branch checked out in the folder you name.
+- **Files:** the brief and the findings are [drafts](#drafts). A round keeps the findings file, and the final answer deletes it.
 
 ## Shared work
 

@@ -154,7 +154,11 @@ def counted(root: Path, commit: str, remote: str) -> str:
 
 
 def verdict(root: Path, remote: str, branch: str, commit: str, force: bool, app: str) -> Decision:
-    if re.fullmatch(r"goal-[1-9][0-9]*", branch):
+    try:
+        goal = db.goal_of(branch, repo_key(root))
+    except (sqlite3.Error, OSError) as error:
+        return fix(f"could not read the goals ({error}). Try again.")
+    if goal:
         from ..squash import remote_branch
 
         try:

@@ -14,7 +14,6 @@ from .gate.files import EMPTY, git, joined, starts, toplevel
 
 APPS = ("claude", "antigravity", "codex", "opencode")
 NAME = re.compile(rf"(?:{'|'.join(APPS)})-[0-9a-f]{{4}}")
-GOAL = re.compile(r"goal-([1-9][0-9]*)")
 MAX_ROUNDS = 3
 
 ASKED = """You are {author}. Review {id} is saved.
@@ -75,11 +74,13 @@ Goal:
    - Save the round:
      clean: `{round_clean}`
      with findings: `{round_findings}`
+   - If the round is clean, stop the loop and go to step 4.
    - If the round has findings and fewer than 3 rounds are saved, start a new helper to fix them in local commits on `{branch}`.
    - Start a new helper to look again. Nobody checks their own fix.
 4. Run the checks on the last commit: `{gate}`
 5. Save your final answer. `pass` needs passing checks and a clean last round. `findings` lists what is still open:
 {answers}
+6. Tell whoever started you the result, once, and what is still open. Then stop. The next steps are the lead's.
 If the review failed, save no answer, and say so to whoever started you."""
 
 SECOND = " If it is risky, or too large for one look, answer `second`, and another reviewer looks too."
@@ -138,12 +139,30 @@ def loaded(root: Path, number: int) -> dict:
     return row
 
 
-def check_reask(root: Path, args: argparse.Namespace, key: str, branch: str, base: str, goal: dict | None, loop: bool) -> None:
-    if not loop or args.approved or (goal and goal["needs_review"]):
+def branch_folder(repo: Path, branch: str) -> Path | None:
+    for block in (git(repo, "worktree", "list", "--porcelain") or "").split("\n\n"):
+        lines = block.splitlines()
+        if f"branch refs/heads/{branch}" in lines:
+            return Path(lines[0].removeprefix("worktree "))
+    return None
+
+
+def reviewed_head(root: Path, row: dict) -> str:
+    branch = row["branch"]
+    commit = (git(root, "rev-parse", "HEAD") or "").strip()
+    if commit and (git(root, "branch", "--show-current") or "").strip() == branch:
+        return commit
+    folder = branch_folder(root, branch)
+    fix = f'Name its folder with `--repo "{folder.as_posix()}"`.' if folder else f"Check out {branch} in {root.as_posix()} first."
+    raise ValueError(f"review {row['id']} is for {branch}, which is not checked out here. {fix}")
+
+
+def check_reask(root: Path, args: argparse.Namespace, key: str, branch: str) -> None:
+    if args.approved or not for_path(str(root)).get("review_loop", True):
         return
-    last = db.last_branch_review(key, args.remote, branch, base)
+    last = db.last_branch_review(key, args.remote, branch)
     if last and last["result"] == "findings" and db.rounds(last["id"]):
-        approved = command(root, "ask", args.remote, "--as", args.name, "--brief", args.brief, "--approved")
+        approved = command(root, "ask", args.remote, "--as", args.name, "--brief", f'"{Path(args.brief).as_posix()}"', "--approved")
         raise ValueError(f"review {last['id']} ended with findings on {branch}. Ask the user before starting another reviewer. "
                          f"If the user approves, run `{approved}`.")
 
@@ -156,10 +175,8 @@ def ask(root: Path, args: argparse.Namespace) -> None:
     result, base = db.saved_check(key, args.remote, commit)
     if result not in ("pass", "no_tests") or not push.on_remote(root, base, args.remote):
         raise ValueError(push.unchecked(root, args.remote, branch, commit))
-    loop = for_path(str(root)).get("review_loop", True)
-    goal_match = GOAL.fullmatch(branch)
-    goal = db.goal_state(int(goal_match[1]), key) if goal_match else None
-    check_reask(root, args, key, branch, base, goal, loop)
+    goal = db.goal_of(branch, key)
+    check_reask(root, args, key, branch)
     number = db.add_review(key, args.remote, branch, base, commit, drafts.text(root, args.brief), args.name)
     if goal and goal["needs_review"]:
         db.clear_needs_review(goal["id"])
@@ -213,14 +230,10 @@ def save_round(root: Path, args: argparse.Namespace) -> None:
     next_num = len(db.rounds(args.number)) + 1
     if next_num > MAX_ROUNDS:
         raise ValueError(f"review {args.number} already has {MAX_ROUNDS} rounds; run the checks and answer now")
-    commit = (git(root, "rev-parse", "HEAD") or "").strip()
-    if not commit:
-        raise ValueError("check out the branch you are reviewing first")
+    commit = reviewed_head(root, row)
     found = findings(root, args.findings) if args.findings else None
     if not db.save_round(args.number, args.name, next_num, commit, found):
         raise ValueError(f"{args.name} can't save a round for review {args.number}. Only its reviewer can, before answering.")
-    if found:
-        drafts.drop(args.findings)
     kind = "findings" if found else "clean"
     print(f"Saved: review {args.number} round {next_num} at {commit[:7]} ({kind}).")
 
@@ -242,12 +255,10 @@ def answer_commit(root: Path, row: dict, args: argparse.Namespace) -> str | None
     loop = for_path(str(root)).get("review_loop", True)
     saved_rounds = db.rounds(args.number)
     if args.result == "pass" and (loop or saved_rounds):
-        target = (git(root, "rev-parse", "HEAD") or "").strip()
-        if not target:
-            raise ValueError("check out the branch you are reviewing first")
         if row["reviewer"] != args.name or row["result"] is not None:
             raise ValueError(f"{args.name} can't answer review {args.number}. Only its reviewer can, once, with the name "
                              "`review take` printed, and only if no newer review replaced it")
+        target = reviewed_head(root, row)
         check_loop_pass(root, row, saved_rounds, target)
         return target
     if args.result == "findings" and saved_rounds:
@@ -255,8 +266,8 @@ def answer_commit(root: Path, row: dict, args: argparse.Namespace) -> str | None
     return None
 
 
-def next_steps(root: Path, row: dict, for_lead: bool = False) -> str:
-    if not for_path(str(root)).get("review_loop", True) or not GOAL.fullmatch(row["branch"]):
+def next_steps(root: Path, row: dict) -> str:
+    if not for_path(str(root)).get("review_loop", True) or not db.goal_of(row["branch"], row["repo"]):
         return ""
     if row["result"] == "pass":
         from . import squash
@@ -272,8 +283,7 @@ def next_steps(root: Path, row: dict, for_lead: bool = False) -> str:
         return (f"\nNext, before the first push: squash with `{squash_cmd}`, run the checks again with `{gate_cmd}`, "
                 "then ask the user to push.")
     if row["result"] == "findings":
-        lead = "Tell the lead and the user" if not for_lead else "Tell the user"
-        return f"\nProblems are left. {lead} what they are, and ask the user before sending another reviewer."
+        return "\nProblems are left. Tell the user what they are, and ask the user before sending another reviewer."
     return ""
 
 
@@ -291,17 +301,16 @@ def answer(root: Path, args: argparse.Namespace) -> None:
     if not saved:
         raise ValueError(f"{args.name} can't answer review {args.number}. Only its reviewer can, once, with the name "
                          "`review take` printed, and only if no newer review replaced it")
-    if found:
-        drafts.drop(args.findings)
+    drafts.drop(args.findings or str(draft(args.name, "json")))
     print(f"Saved: review {args.number} is {args.result}.")
     if following:
         print(f"Review {following} is open for another reviewer. Tell whoever started you:\n"
               f"  Give the user this line to paste in a new chat: Run `"
               f"{command(root, 'take', following, '--as', app)}` and do what it says.\n"
               "Only as a last resort, with the user's approval, start another fresh helper.")
-    elif steps := next_steps(root, row | {"result": args.result}, for_lead=False):
-        print(steps)
-        if args.result == "findings" and found:
+    elif for_path(str(root)).get("review_loop", True):
+        print("Tell whoever started you this result, once. The next steps are the lead's.")
+        if found:
             print(push.listed(found))
 
 
@@ -318,7 +327,7 @@ def show(root: Path, args: argparse.Namespace) -> None:
             print(push.listed(saved["findings"], True))
     if row["findings"]:
         print(f"\nFindings:\n{push.listed(row['findings'], True)}")
-    if steps := next_steps(root, row, for_lead=True):
+    if steps := next_steps(root, row):
         print(steps)
 
 

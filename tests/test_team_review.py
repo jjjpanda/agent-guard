@@ -57,6 +57,11 @@ class TeamReviewTest(CommandCase):
         self.assertIn(self.folder(f"goal-{goal}").as_posix(), out)
         self.assertNotIn("Don't review it yourself", out)
 
+    def test_a_worker_stops_when_no_folder_has_the_branch(self):
+        number = db.add_review(repo_key(self.repo), "origin", "nowhere", "b", "c", "brief", self.HEAD)
+        out = self.refused(self.ONE, "take")
+        self.assertIn(f"you hold review {number}, but no folder has nowhere checked out", out)
+
     def test_with_the_loop_off_a_worker_passes_the_review_on(self):
         self.write(".agents/guard.toml", "review_loop = false\n")
         self.commit()
