@@ -2,7 +2,6 @@ import argparse
 import json
 import secrets
 import sqlite3
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -10,20 +9,18 @@ from pathlib import Path
 from . import drafts, review
 from .core import db, mail, notes
 from .core.allow import guard_command
-from .core.config import GUARD_ROOT, draft, load, repo_key, resolve, same
+from .core.config import GUARD_ROOT, draft, for_path, load, repo_key, resolve, same
 from .core.db import IN_GOAL
 from .gate import file_checks
 from .gate.files import git, new_since, toplevel
 from .review import APPS, NAME
+from .team_prs import USER, check_prs, revive, show_prs
 from .worktrees import drop, has_branch, kept_elsewhere, make, place, quoted, run_git, set_up, used
 
 POLL = 3
 WAIT = 1500
 LONGEST = 3600
-USER = "user"
 WAKES = {"claude": 1500, "opencode": 1500, "antigravity": 1500}
-GH_LIMIT = 10
-HUMAN = '.[] | select(.user.type == "User" and (.state != "APPROVED" or .body != "")) | .submitted_at // .created_at // empty'
 TASK = ("SELECT t.*, g.title AS goal, g.done_when AS goal_done, g.repo AS goal_repo, coalesce(t.task_repo, g.repo) AS repo, "
         "g.head, g.state AS goal_state "
         "FROM tasks t JOIN goals g ON g.id = t.goal_id ")
@@ -341,7 +338,16 @@ def low_context(me: str) -> int | None:
 
 def give_review(root: Path, me: str, number: int, watch: bool) -> None:
     not_idle(me)
-    review.pass_on(Path(db.review(number)["repo"]) if watch else root, me, number)
+    row = db.review(number)
+    repo = Path(row["repo"]) if watch else root
+    folder = review.branch_folder(repo, row["branch"])
+    if not for_path(str(folder or repo)).get("review_loop", True):
+        review.pass_on(repo, me, number)
+    elif folder:
+        review.hand_over(folder, me, number)
+    else:
+        raise ValueError(f"you hold review {number}, but no folder has {row['branch']} checked out. "
+                         f"Check it out in a folder of {repo.as_posix()}, then take again.")
     print("\nStop after this review if you have worked directly on a task, or under 50% context is left.")
     print(f"Before stopping, run `{command(root, 'leave', '--as', me)}`.")
     print(f"Only subagent-only workers take the next task: `{command(root, 'take', '--as', me)}`")
@@ -553,6 +559,23 @@ def head(root: Path, args: argparse.Namespace) -> None:
     print(f"{args.agent} is now the head of goal {args.goal}. Tell it to run:\n  `{command(repo_key(root), 'status', '--as', args.agent)}`")
 
 
+def ask_review(root: Path, args: argparse.Namespace) -> None:
+    repo = repo_key(root)
+    found = one_goal(args.goal, repo, args.name)
+    text = drafts.text(root, args.file)
+    branch = f"goal-{args.goal}"
+    for target in goal_repos(args.goal):
+        if has_branch(target, branch):
+            make(target, place(target, "goal", args.goal), branch)
+    db.rows("UPDATE goals SET needs_review = ? WHERE id = ?", text, args.goal)
+    if found["state"] == "done":
+        revive(args.goal)
+    drafts.drop(args.file)
+    folder = quoted(place(found["repo"], "goal", args.goal))
+    ask = guard_command("review", "ask", "<remote>", "--brief", "<file>", "--as", args.name, "--repo", folder)
+    print(f"Goal {args.goal} needs review.\nNext, ask for one: `{ask}`")
+
+
 def finish(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
     one_goal(args.goal, repo, args.name)
@@ -560,7 +583,7 @@ def finish(root: Path, args: argparse.Namespace) -> None:
                     "WHERE t.goal_id = ? ORDER BY t.id", args.goal)
     if busy := [f"task {task['id']} is {task['state']}" for task in found if task["state"] in ("claimed", "done")]:
         raise ValueError(f"goal {args.goal} still has work: {', '.join(busy)}. Merge it, or open the task again with `team free`")
-    db.rows("UPDATE goals SET state = 'done' WHERE id = ?", args.goal)
+    db.rows("UPDATE goals SET state = 'done', needs_review = NULL WHERE id = ?", args.goal)
     print(f"Goal {args.goal} is done.")
     for task in found:
         if task["state"] in ("open", "back"):
@@ -587,74 +610,6 @@ def ago(seconds: int) -> str:
     return f"{seconds} s" if seconds < 120 else f"{seconds // 60} min" if seconds < 7200 else f"{seconds // 3600} h"
 
 
-def gh(repo: str, *args: str) -> list[str] | None:
-    try:
-        out = subprocess.run(["gh", *args], check=False, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                             cwd=repo, timeout=GH_LIMIT)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return None if out.returncode else out.stdout.split()
-
-
-def human_feedback(repo: str, branch: str) -> tuple[int, str] | None:
-    numbers = gh(repo, "pr", "list", "--head", branch, "--state", "open", "--json", "number", "--jq", ".[].number")
-    if not numbers:
-        return None
-    number, times = int(numbers[0]), []
-    for path in (f"issues/{number}/comments", f"pulls/{number}/comments", f"pulls/{number}/reviews"):
-        found = gh(repo, "api", f"repos/{{owner}}/{{repo}}/{path}", "--paginate", "--jq", HUMAN)
-        if found is None:
-            return None
-        times += found
-    return (number, max(times)) if times else None
-
-
-def route_feedback(goal: dict, target: str, number: int, newest: str) -> None:
-    key = (goal["id"], target)
-    if db.rows("SELECT 1 FROM prs p JOIN tasks t ON t.id = p.task_id WHERE p.goal_id = ? AND p.repo = ? "
-               "AND t.state IN ('open', 'claimed', 'done', 'back')", *key):
-        return
-    if not db.rows("INSERT INTO prs (goal_id, repo, number, seen) VALUES (?, ?, ?, ?) ON CONFLICT (goal_id, repo) DO UPDATE "
-                   "SET number = excluded.number, seen = excluded.seen, task_id = NULL "
-                   "WHERE number <> excluded.number OR seen < excluded.seen RETURNING number", *key, number, newest):
-        return
-    done_when = (f"Run the address-findings skill on PR #{number}. It needs HEAD at the PR's head, so if goal-{goal['id']} "
-                 "has commits that the PR lacks, hand the task back. Commit the accepted fixes. Don't push.")
-    item = (f"Address feedback on PR #{number}", done_when, None if target == goal["repo"] else target)
-    try:
-        make(target, place(target, "goal", goal["id"]), f"goal-{goal['id']}")
-        task = add_tasks(goal["id"], [item])[0]
-    except (sqlite3.Error, ValueError, OSError):
-        db.rows("DELETE FROM prs WHERE goal_id = ? AND repo = ?", *key)
-        raise
-    db.rows("UPDATE prs SET task_id = ? WHERE goal_id = ? AND repo = ?", task, *key)
-    if goal["state"] == "done":
-        db.rows("UPDATE tasks SET state = 'back', worker = ?, note = 'Never finished before the goal ended' "
-                "WHERE goal_id = ? AND state = 'open' AND id <> ?", USER, goal["id"], task)
-        db.rows("UPDATE goals SET state = 'active' WHERE id = ? AND state = 'done'", goal["id"])
-
-
-def check_prs(repo: str) -> None:
-    for goal in db.rows(f"SELECT g.* FROM goals g WHERE {IN_GOAL} AND g.state <> 'stopped' ORDER BY g.id", repo, repo):
-        branch = f"goal-{goal['id']}"
-        for target in goal_repos(goal["id"]):
-            if not Path(target).is_dir() or not has_branch(target, branch):
-                continue
-            if not (git(target, "for-each-ref", f"refs/remotes/*/{branch}") or "").strip():
-                continue
-            if found := human_feedback(target, branch):
-                try:
-                    route_feedback(goal, target, *found)
-                except (sqlite3.Error, ValueError, OSError) as error:
-                    print(f"PR #{found[0]} has human feedback, but no task was made: {error}")
-
-
-def show_prs(goal: dict) -> None:
-    for pr in db.rows("SELECT p.*, t.state FROM prs p JOIN tasks t ON t.id = p.task_id WHERE p.goal_id = ? ORDER BY p.repo", goal["id"]):
-        where = f" (in {pr['repo']})" if pr["repo"] != goal["repo"] else ""
-        print(f"  PR #{pr['number']}{where}: human feedback up to {pr['seen']} went to task {pr['task_id']}, {pr['state']}")
-
-
 def show_task(task: dict) -> None:
     who = f" by {task['worker']}" if task["worker"] else ""
     where = f" (in {task['repo']})" if task["repo"] != task["goal_repo"] else ""
@@ -667,6 +622,23 @@ def show_task(task: dict) -> None:
         print(f"    Result: {task['result']}")
 
 
+def show_reviews(goal: dict) -> None:
+    if goal["needs_review"]:
+        print(f"  Needs review: {goal['needs_review']}")
+    for target in goal_repos(goal["id"]):
+        where = f" (in {target})" if target != goal["repo"] else ""
+        found = db.rows("SELECT id, reviewer, result FROM reviews WHERE repo = ? AND branch = ? ORDER BY id", target, f"goal-{goal['id']}")
+        if found:
+            newest = found[-1]
+            state = newest["result"] or (f"with {newest['reviewer']}" if newest["reviewer"] else "not taken yet")
+            print(f"  Review {newest['id']}{where}: {state}")
+        for row in found:
+            for saved in db.rounds(row["id"]):
+                count = len(json.loads(saved["findings"] or "[]"))
+                state = f"{count} problem{'s' if count > 1 else ''}" if count else "clean"
+                print(f"    Review {row['id']}, round {saved['number']}: {state}")
+
+
 def show(repo: str, me: str) -> None:
     goals = db.rows(f"SELECT g.* FROM goals g WHERE {IN_GOAL} AND g.state <> 'done' ORDER BY g.id", repo, repo)
     for found in goals:
@@ -676,6 +648,7 @@ def show(repo: str, me: str) -> None:
         if found["handoff"]:
             print(f"  Handoff: {found['handoff']}")
         show_prs(found)
+        show_reviews(found)
         times = "ifnull(t.last_seen, t.changed_at), t.changed_at, ifnull((SELECT last_seen FROM agents WHERE name = t.worker), t.changed_at)"
         for task in db.rows(TASK.replace("SELECT t.*", f"SELECT t.*, {QUIET.format(times)} AS quiet") + "WHERE g.id = ? ORDER BY t.id", found["id"]):
             show_task(task)
@@ -704,7 +677,7 @@ def told(before: dict, now: dict) -> bool:
 
 def status(root: Path, args: argparse.Namespace) -> None:
     me, repo = args.name, repo_key(root)
-    check_prs(repo)
+    check_prs(repo, goal_repos, add_tasks)
     end, before = time.monotonic() + args.wait, news(repo, me)
     if letter := mail.for_name(me):
         print(letter)
@@ -747,7 +720,7 @@ def seconds(text: str) -> int:
 COMMANDS = {
     "status": (status, "wait"), "goal": (goal, "file?"), "tasks": (tasks, "goal", "file"), "split": (split, "task", "file"),
     "merged": (merged, "task"), "free": (free, "task", "file?"), "clear": (clear, "agent"), "stop": (stop, "goal"),
-    "finish": (finish, "goal"), "take": (take, "task?", "wait"), "folder": (folder, "task"),
+    "finish": (finish, "goal"), "review": (ask_review, "goal", "file"), "take": (take, "task?", "wait"), "folder": (folder, "task"),
     "done": (done, "task", "file"), "note": (note, "task", "file"), "back": (back, "task", "file"),
     "start": (start, "goal"), "head": (head, "goal", "agent"), "handoff": (handoff, "goal", "file"), "leave": (leave,),
 }

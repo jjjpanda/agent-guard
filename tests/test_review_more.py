@@ -53,7 +53,7 @@ class ReviewMoreTest(ReviewCase):
                 self.save("a.py", "x = 6\n")
                 self.save("new.py", "new = 1\n")
                 self.assertEqual(self.gate("--push", "origin")[0], 0)
-                scope = re.search(r"scope `(\w+)\.\.(\w+)`", self.ok("take", self.ask(), "--as", "codex-7f3a"))
+                scope = re.search(r"(?:scope|on) `(\w+)\.\.(\w+)`", self.ok("take", self.ask(), "--as", "codex-7f3a"))
                 self.assertEqual(self.git("diff", "--name-only", *scope.groups()).split(), ["a.py", "new.py"])
                 self.assertEqual(self.git("rev-list", "..".join(scope.groups())), self.git("rev-list", "HEAD", "--not", "--remotes=origin"))
 
