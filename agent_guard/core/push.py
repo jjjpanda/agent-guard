@@ -153,22 +153,28 @@ def counted(root: Path, commit: str, remote: str) -> str:
     return f"{count} commit{'' if count == '1' else 's'}"
 
 
-def verdict(root: Path, remote: str, branch: str, commit: str, force: bool, app: str) -> Decision:
+def unsquashed(root: Path, remote: str, branch: str, commit: str, app: str) -> str:
     try:
-        goal = db.goal_of(branch, repo_key(root))
+        if not db.goal_of(branch, repo_key(root)):
+            return ""
     except (sqlite3.Error, OSError) as error:
-        return fix(f"could not read the goals ({error}). Try again.")
-    if goal:
-        from ..squash import remote_branch
+        return f"could not read the goals ({error}). Try again."
+    from ..squash import remote_branch
 
-        try:
-            published = remote_branch(root, remote, branch)
-        except ValueError as error:
-            return fix(str(error))
-        count = git(root, "rev-list", "--count", commit, "--not", f"--remotes={remote}")
-        if not published and (count or "").strip() != "1":
-            command = allow.guard_command("squash", remote, "--as", app, "--repo", f'"{root.as_posix()}"')
-            return fix(f"the first push of {branch} needs exactly one new commit. {checkout(root, branch, commit)}Run `{command}`, then run the checks again.")
+    try:
+        published = remote_branch(root, remote, branch)
+    except ValueError as error:
+        return str(error)
+    count = git(root, "rev-list", "--count", commit, "--not", f"--remotes={remote}")
+    if published or (count or "").strip() == "1":
+        return ""
+    command = allow.guard_command("squash", remote, "--as", app, "--repo", f'"{root.as_posix()}"')
+    return f"the first push of {branch} needs exactly one new commit. {checkout(root, branch, commit)}Run `{command}`, then run the checks again."
+
+
+def verdict(root: Path, remote: str, branch: str, commit: str, force: bool, app: str) -> Decision:
+    if reason := unsquashed(root, remote, branch, commit, app):
+        return fix(reason)
     tests, review = "already on the remote", ""
     if not on_remote(root, commit, remote):
         try:
