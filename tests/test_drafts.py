@@ -1,13 +1,60 @@
+import os
 import sqlite3
+import subprocess
 from unittest import mock
 
 from agent_guard import drafts, team
-from agent_guard.core import db, prose
-from agent_guard.core.config import draft
+from agent_guard.core import brevity, db, prose
+from agent_guard.core.config import DEFAULTS, draft
+from agent_guard.core.event import Event
+from agent_guard.core.guard import decide
 
+from .helpers import RepoCase
 from .test_team import CommandCase
 
 MISS = {"passed": False, "problems": [{"rule": "r", "line": 1, "fix": "Cut it."}]}
+
+
+class SessionDraftTest(RepoCase):
+    def test_session_warms_coref_without_waiting_or_inheriting_streams(self):
+        self.write("../.agents/guard.toml", 'prose_command = \'"strata path" score - --ask --prefs "prefs path"\'\n')
+        with mock.patch.object(prose.subprocess, "Popen") as spawn:
+            brevity.session_prompt(str(self.repo))
+        flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
+        spawn.assert_called_once_with(["strata path", "coref"], cwd=str(self.repo), stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+        spawn.return_value.wait.assert_not_called()
+        spawn.return_value.communicate.assert_not_called()
+
+    def test_warmup_respects_disabled_checks_and_custom_commands(self):
+        for setting in ('prose_coref = false', 'disable = ["prose"]', 'prose_command = ""',
+                        'prose_command = "python custom.py"'):
+            with self.subTest(setting=setting), mock.patch.object(prose.subprocess, "Popen") as spawn:
+                self.write("../.agents/guard.toml", setting + "\n")
+                brevity.session_prompt(str(self.repo))
+                spawn.assert_not_called()
+
+    def test_failed_warmup_does_not_change_the_session_prompt(self):
+        with mock.patch.object(prose.subprocess, "Popen") as spawn:
+            expected = brevity.session_prompt(str(self.repo))
+            for error in (FileNotFoundError("missing strata"), PermissionError("sandbox"), ValueError("bad command")):
+                spawn.side_effect = error
+                self.assertEqual(brevity.session_prompt(str(self.repo)), expected)
+
+    def test_warmup_keeps_the_command_prefix(self):
+        with mock.patch.object(prose.subprocess, "Popen") as spawn:
+            prose.warm(dict(DEFAULTS, prose_command="python -m strata score - --ask"), "")
+        self.assertEqual(spawn.call_args.args[0], ["python", "-m", "strata", "coref"])
+        self.assertIsNone(spawn.call_args.kwargs["cwd"])
+
+    def test_temp_folder_blocks_state_writes_but_allows_drafts(self):
+        for rel, action in (("draft.md", "pass"), ("draft-codex-0001.json", "pass"),
+                            ("state.json", "force_ask"), ("limits/draft-a.json", "force_ask")):
+            path = self.state / rel
+            for kind in ("write", "edit"):
+                self.assertEqual(decide(Event(kind, path=str(path), cwd=str(self.repo))).action, action, rel)
+            command = f'Set-Content -LiteralPath "{path.as_posix()}" -Value x'
+            self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, action, rel)
 
 
 class DraftTest(CommandCase):

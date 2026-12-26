@@ -73,5 +73,6 @@ def prompt(cwd: str) -> str:
 
 def session_prompt(cwd: str) -> str:
     cfg = for_path(cwd or ".")
+    prose.warm(cfg, cwd)
     note = UNTRUSTED.format(root=cfg["root"].as_posix()) if cfg["root"] and not trusted_repo(cfg) else ""
     return "\n".join(t for t in (SELF if enabled(cfg, "self") else "", FEEDBACK if enabled(cfg, "feedback") else "", note) if t)

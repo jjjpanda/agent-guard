@@ -12,7 +12,8 @@ from .core import db, mail, notes
 from .core.allow import guard_command
 from .core.config import GUARD_ROOT, draft, load, repo_key, resolve, same
 from .core.db import IN_GOAL
-from .gate.files import git, toplevel
+from .gate import file_checks
+from .gate.files import git, new_since, toplevel
 from .review import APPS, NAME
 from .worktrees import drop, has_branch, kept_elsewhere, make, place, quoted, run_git, set_up, used
 
@@ -27,7 +28,7 @@ TASK = ("SELECT t.*, g.title AS goal, g.done_when AS goal_done, g.repo AS goal_r
         "g.head, g.state AS goal_state "
         "FROM tasks t JOIN goals g ON g.id = t.goal_id ")
 WORKED = ("EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE "
-          "(g.repo = r.repo OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND gt.task_repo = r.repo)) "
+          f"{IN_GOAL.replace('?', 'r.repo')} "
           "AND (g.head = r.author OR r.branch = 'goal-' || g.id) AND instr(t.past || ' ' || ifnull(t.worker, ''), {me}))")
 LATEST = ("NOT EXISTS (SELECT 1 FROM reviews n WHERE n.repo = {0}.repo AND n.remote = {0}.remote "
           "AND n.branch = {0}.branch AND n.id > {0}.id)")
@@ -398,6 +399,9 @@ def done(root: Path, args: argparse.Namespace) -> None:
         raise ValueError(f"{folder.as_posix()} must have branch {folder.name} checked out, with your work on it")
     if unsaved := run_git(folder, "status", "--porcelain"):
         raise ValueError(f"{folder.as_posix()} has unsaved work. Commit it or undo it, then run this again:\n{unsaved}")
+    since = run_git(folder, "merge-base", f"goal-{task['goal_id']}", "HEAD")
+    if errors := file_checks(folder, new_since(folder, [since]), load(folder), False, [since])[0]:
+        raise ValueError("\n".join([*errors, f"Task {task['id']} is still yours. Fix these, commit, and run this again."]))
     change(task, state="done", result=drafts.text(root, args.file))
     drafts.drop(args.file)
     print(f"Task {task['id']} is handed in. Stop here.")
