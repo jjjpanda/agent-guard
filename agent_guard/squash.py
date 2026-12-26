@@ -8,7 +8,7 @@ from pathlib import Path
 from .core import db, push
 from .core.allow import guard_command
 from .core.config import repo_key, resolve
-from .gate.files import git, toplevel
+from .gate.files import EMPTY, GitError, git, starts, toplevel
 from .review import named
 
 GOAL = re.compile(r"goal-([1-9][0-9]*)")
@@ -29,11 +29,14 @@ def remote_branch(root: Path, remote: str, branch: str) -> bool:
 
 
 def base(root: Path, remote: str, commit: str) -> str:
-    commits = required(root, "rev-list", "--first-parent", commit, "--not", f"--remotes={remote}").splitlines()
-    if not commits:
+    found = starts(root, remote, commit)
+    if not found:
         raise ValueError("there are no new commits to squash")
-    parents = required(root, "rev-list", "--parents", "-n", "1", commits[-1]).split()
-    return parents[1] if len(parents) > 1 else ""
+    if len(found) > 1:
+        found = required(root, "merge-base", "--independent", *found).split()
+    if len(found) > 1:
+        raise ValueError("this branch holds separate histories from the remote, so there is no one commit to squash onto")
+    return "" if found[0] == EMPTY else found[0]
 
 
 def squash(root: Path, remote: str, name: str) -> None:
@@ -48,6 +51,9 @@ def squash(root: Path, remote: str, name: str) -> None:
     if remote_branch(root, remote, branch):
         raise ValueError(f"{remote} already has {branch}; add new commits on top")
     key = repo_key(root)
+    found = db.rows(f"SELECT g.title FROM goals g WHERE g.id = ? AND {db.IN_GOAL}", int(goal[1]), key, key)
+    if not found:
+        raise ValueError(f"there is no goal {goal[1]} for this repo")
     busy = db.rows("SELECT t.id, t.state FROM tasks t JOIN goals g ON g.id = t.goal_id "
                    f"WHERE g.id = ? AND {db.IN_GOAL} AND t.state IN ('claimed', 'done')",
                    int(goal[1]), key, key)
@@ -57,13 +63,12 @@ def squash(root: Path, remote: str, name: str) -> None:
     old = required(root, "rev-parse", "HEAD")
     tree = required(root, "rev-parse", "HEAD^{tree}")
     start = base(root, remote, old)
-    message = required(root, "log", "-1", "--format=%B")
     try:
         if start:
             required(root, "reset", "--soft", start)
         else:
             required(root, "update-ref", "-d", f"refs/heads/{branch}", old)
-        result = subprocess.run(["git", "-C", str(root), "commit", "--allow-empty", "-m", message],
+        result = subprocess.run(["git", "-C", str(root), "commit", "--allow-empty", "-m", found[0]["title"]],
                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
         if result.returncode:
             raise ValueError(f"commit failed: {result.stderr.strip() or result.stdout.strip()}")
@@ -92,7 +97,7 @@ def main(argv: list[str]) -> int:
         if root is None:
             raise ValueError(f"{args.repo} is not inside a git repo")
         squash(root, args.remote, args.name)
-    except (sqlite3.Error, OSError, ValueError) as error:
+    except (sqlite3.Error, OSError, ValueError, GitError) as error:
         print(f"agent-guard: {error}", file=sys.stderr)
         return 1
     return 0

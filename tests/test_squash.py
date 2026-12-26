@@ -18,6 +18,9 @@ class SquashTest(PushCase):
         self.prepare()
 
     def prepare(self):
+        with db.opened() as con:
+            con.execute("INSERT INTO goals (id, title, done_when, repo, head) VALUES (12, 'Add the thing', 'd', ?, 'codex-0001')",
+                        (repo_key(self.repo),))
         self.save("base.txt", "base\n")
         self.send()
         self.base = self.head()
@@ -58,17 +61,23 @@ class SquashTest(PushCase):
         self.assertIn("gate --push origin", out)
         self.assertEqual(self.git("status", "--porcelain"), "")
 
-    def test_default_branch_merge_keeps_original_fork(self):
+    def test_merge_from_remote_squashes_onto_newest_remote_commit(self):
         self.git("checkout", "-q", "main")
         self.save("upstream.txt", "upstream\n")
         self.send()
+        upstream = self.head()
         self.git("checkout", "-q", "goal-12")
         self.git("merge", "--no-verify", "--no-edit", "main")
         tree = self.git("rev-parse", "HEAD^{tree}")
         code, out = self.run_squash()
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.git("rev-parse", "HEAD^").strip(), self.base)
+        self.assertEqual(self.git("rev-parse", "HEAD^").strip(), upstream)
         self.assertEqual(self.git("rev-parse", "HEAD^{tree}"), tree)
+        self.assertEqual(self.git("diff", "--name-only", "HEAD^", "HEAD").split(), ["draft.txt"])
+
+    def test_commit_message_is_the_goal_title(self):
+        self.assertEqual(self.run_squash()[0], 0)
+        self.assertEqual(self.git("log", "-1", "--format=%B").strip(), "Add the thing")
 
     def test_empty_remote_gets_one_root_commit(self):
         self.add_remote("empty")
@@ -95,8 +104,6 @@ class SquashTest(PushCase):
 
     def test_refuses_claimed_and_unmerged_tasks(self):
         with db.opened() as con:
-            con.execute("INSERT INTO goals (id, title, done_when, repo, head) VALUES (12, 'g', 'd', ?, 'codex-0001')",
-                        (repo_key(self.repo),))
             con.execute("INSERT INTO tasks (goal_id, title, done_when, state, worker) VALUES (12, 't', 'd', 'claimed', 'claude-0002')")
         for state in ("claimed", "done"):
             with db.opened() as con:
