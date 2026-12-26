@@ -14,6 +14,7 @@ from .gate.files import EMPTY, git, joined, starts, toplevel
 
 APPS = ("claude", "antigravity", "codex", "opencode")
 NAME = re.compile(rf"(?:{'|'.join(APPS)})-[0-9a-f]{{4}}")
+GOAL = re.compile(r"goal-([1-9][0-9]*)")
 MAX_ROUNDS = 3
 
 ASKED = """You are {author}. Review {id} is saved.
@@ -95,6 +96,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
         if command == "ask":
             sub.add_argument("remote")
             sub.add_argument("--brief", required=True, help="file with the goal, and what done means")
+            sub.add_argument("--approved", action="store_true", help="the user approved another reviewer after open findings")
         else:
             sub.add_argument("number", type=int)
         if command != "show":
@@ -143,7 +145,19 @@ def ask(root: Path, args: argparse.Namespace) -> None:
     result, base = db.saved_check(repo_key(root), args.remote, commit)
     if result not in ("pass", "no_tests") or not push.on_remote(root, base, args.remote):
         raise ValueError(push.unchecked(root, args.remote, branch, commit))
-    number = db.add_review(repo_key(root), args.remote, branch, base, commit, drafts.text(root, args.brief), args.name)
+    key = repo_key(root)
+    loop = for_path(str(root)).get("review_loop", True)
+    goal_match = GOAL.fullmatch(branch)
+    goal = db.goal_state(int(goal_match[1]), key) if goal_match else None
+    if loop and not args.approved and not (goal and goal["needs_review"]):
+        last = db.last_branch_review(key, args.remote, branch, base)
+        if last and last["result"] == "findings" and db.rounds(last["id"]):
+            approved = command(root, "ask", args.remote, "--as", args.name, "--brief", args.brief, "--approved")
+            raise ValueError(f"review {last['id']} ended with findings on {branch}. Ask the user before starting another reviewer. "
+                             f"If the user approves, run `{approved}`.")
+    number = db.add_review(key, args.remote, branch, base, commit, drafts.text(root, args.brief), args.name)
+    if loop and goal and goal["needs_review"]:
+        db.clear_needs_review(goal["id"])
     drafts.drop(args.brief)
     waiting = db.rows(READY, repo_key(root), args.name.split("-")[0], args.name, branch)
     names = [row["name"] for row in waiting]
@@ -236,6 +250,28 @@ def answer_commit(root: Path, row: dict, args: argparse.Namespace) -> str | None
     return None
 
 
+def next_steps(root: Path, row: dict, for_lead: bool = False) -> str:
+    if not for_path(str(root)).get("review_loop", True) or not GOAL.fullmatch(row["branch"]):
+        return ""
+    if row["result"] == "pass":
+        from . import squash
+
+        try:
+            published = squash.remote_branch(root, row["remote"], row["branch"])
+        except ValueError:
+            return ""
+        if published:
+            return f"\n{row['remote']}/{row['branch']} is already on the remote, so there is no squash. Ask the user to push."
+        squash_cmd = guard_command("squash", row["remote"], "--as", row["author"], "--repo", f'"{root.as_posix()}"')
+        gate_cmd = guard_command("gate", "--push", row["remote"], "--repo", f'"{root.as_posix()}"')
+        return (f"\nNext, before the first push: squash with `{squash_cmd}`, run the checks again with `{gate_cmd}`, "
+                "then ask the user to push.")
+    if row["result"] == "findings":
+        lead = "Tell the lead and the user" if not for_lead else "Tell the user"
+        return f"\nProblems are left. {lead} what they are, and ask the user before sending another reviewer."
+    return ""
+
+
 def answer(root: Path, args: argparse.Namespace) -> None:
     row = loaded(root, args.number)
     app = row["author"].split("-")[0]
@@ -258,6 +294,10 @@ def answer(root: Path, args: argparse.Namespace) -> None:
               f"  Give the user this line to paste in a new chat: Run `"
               f"{command(root, 'take', following, '--as', app)}` and do what it says.\n"
               "Only as a last resort, with the user's approval, start another fresh helper.")
+    elif steps := next_steps(root, row | {"result": args.result}, for_lead=False):
+        print(steps)
+        if args.result == "findings" and found:
+            print(push.listed(found))
 
 
 def show(root: Path, args: argparse.Namespace) -> None:
@@ -273,6 +313,8 @@ def show(root: Path, args: argparse.Namespace) -> None:
             print(push.listed(saved["findings"], True))
     if row["findings"]:
         print(f"\nFindings:\n{push.listed(row['findings'], True)}")
+    if steps := next_steps(root, row, for_lead=True):
+        print(steps)
 
 
 def main(argv: list[str]) -> int:
