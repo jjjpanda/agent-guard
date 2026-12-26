@@ -88,6 +88,33 @@ class ReviewLoopTest(ReviewCase):
         self.assertEqual(db.review(number)["commit_sha"], fix_sha)
         self.assertEqual(self.kind("git push"), "ask")
 
+    def test_pass_over_rejected_findings(self):
+        number = self.ask()
+        self.assertIn("took no part", self.ok("take", number, "--as", "codex-7f3a"))
+
+        def answer(run, result, entries):
+            f = self.note(json.dumps(entries), "draft-codex-7f3a.json")
+            return run("answer", number, "--as", "codex-7f3a", result, "--findings", f)
+
+        second = FOUND[0] | {"summary": "y is wrong"}
+        rejected = [f | {"verdict": "rejected", "reason": "it is set above"} for f in (FOUND[0], second)]
+        self.ok("round", number, "--as", "codex-7f3a")
+        self.assertIn("was clean", answer(self.refused, "pass", rejected))
+        f = self.note(json.dumps([FOUND[0], second]), "draft-codex-7f3a.json")
+        self.ok("round", number, "--as", "codex-7f3a", "--findings", f)
+
+        self.assertIn("leaves out", answer(self.refused, "pass", rejected[:1]))
+        for bad in ({"reason": " "}, {"verdict": "skipped"}, {"verdict": "accepted"}):
+            self.assertIn("needs `", answer(self.refused, "pass", [rejected[0], rejected[1] | bad]))
+        self.assertIn("give --findings", answer(self.refused, "skip", rejected))
+
+        self.assertIn("it is set above", answer(self.ok, "pass", rejected))
+        shown = self.ok("show", number)
+        self.assertIn("Rejected findings:", shown)
+        self.assertIn("Rejected: it is set above", shown)
+        self.assertEqual(db.answers(db.review(number), "findings"), [])
+        self.assertEqual(self.kind("git push"), "ask")
+
     def test_pass_refuses_round_on_older_commit(self):
         number = self.ask()
         self.ok("take", number, "--as", "codex-7f3a")

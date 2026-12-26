@@ -77,6 +77,8 @@ Goal:
 4. Run the checks on the last commit: `{gate}`
 5. Save your final answer. `pass` needs passing checks and a clean last round. For `findings`, first write what is still open to {file}, in short, plain lines.
 {answers}
+   If helpers rejected every finding left, have a new helper that took no part in the loop judge them. Give it the commit, the findings and the reasons.
+   Only if it is sure of every rejection, write that round's findings to {file}, each with `"verdict": "rejected"` and a `reason`, and run `{judged}`. Otherwise answer `findings`, and the user decides.
 6. Tell whoever started you the result, once, and what is still open. Then stop. The next steps are the lead's.
 If the review failed, save no answer, and say so to whoever started you."""
 
@@ -123,7 +125,8 @@ def findings(root: Path, path: str) -> str:
     found = json.loads(drafts.contents(path))
     if not isinstance(found, list) or not found or not all(isinstance(f, dict) and f.get("summary") for f in found):
         raise ValueError(f"{path} is not a list of findings from review-full")
-    drafts.check(root, path, {f"Finding {k}:": f"{f['summary']}\n\n{f.get('evidence') or ''}" for k, f in enumerate(found, 1)})
+    drafts.check(root, path, {f"Finding {k}:": "\n\n".join(str(f[key]) for key in ("summary", "evidence", "reason") if f.get(key))
+                              for k, f in enumerate(found, 1)})
     return json.dumps(found)
 
 
@@ -213,6 +216,7 @@ def hand_over(root: Path, name: str, number: int) -> None:
         "tests": NO_TESTS if db.saved_check(row["repo"], row["remote"], row["commit_sha"])[0] == "no_tests" else "",
         "round_clean": command(root, "round", number, "--as", name),
         "gate": guard_command("gate", "--push", row["remote"], "--repo", f'"{root.as_posix()}"'),
+        "judged": command(root, "answer", number, "--as", name, "pass", "--findings", file),
         "answers": "\n".join(f"   `{command(root, 'answer', number, '--as', name, *form)}`" for form in forms),
     }))
     if row["base_sha"] == EMPTY:
@@ -234,12 +238,26 @@ def save_round(root: Path, args: argparse.Namespace) -> None:
     print(f"Saved: review {args.number} round {next_num} at {commit[:7]} ({kind}).")
 
 
-def check_loop_pass(root: Path, row: dict, saved_rounds: list[dict], commit: str) -> None:
+def check_rejected(last: str | None, found: str | None) -> None:
+    if last is None:
+        if found:
+            raise ValueError("the last round was clean; answer `pass` without --findings")
+        return
+    if not found:
+        raise ValueError("the last round had findings; `pass` needs a clean last round, or --findings <file> with each one rejected")
+    judged = json.loads(found)
+    if not all(f.get("verdict") == "rejected" and str(f.get("reason") or "").strip() for f in judged):
+        raise ValueError('each finding in that file needs `"verdict": "rejected"` and a `reason`')
+    missing = {(f.get("path"), f["summary"]) for f in json.loads(last)} - {(f.get("path"), f["summary"]) for f in judged}
+    if missing:
+        raise ValueError("that file leaves out findings of the last round: " + "; ".join(sorted(summary for _, summary in missing)))
+
+
+def check_loop_pass(root: Path, row: dict, saved_rounds: list[dict], commit: str, found: str | None) -> None:
     if not saved_rounds:
         raise ValueError("save at least one round before answering `pass`")
     last = saved_rounds[-1]
-    if last["findings"] is not None:
-        raise ValueError("the last round had findings; `pass` needs a clean last round")
+    check_rejected(last["findings"], found)
     if last["commit_sha"] != commit:
         raise ValueError(f"the last round was on {last['commit_sha'][:7]}, not {commit[:7]}; save a round on {commit[:7]} before answering `pass`")
     result, base = db.saved_check(row["repo"], row["remote"], commit)
@@ -247,7 +265,7 @@ def check_loop_pass(root: Path, row: dict, saved_rounds: list[dict], commit: str
         raise ValueError(push.unchecked(root, row["remote"], row["branch"], commit))
 
 
-def answer_commit(root: Path, row: dict, args: argparse.Namespace) -> str | None:
+def answer_commit(root: Path, row: dict, args: argparse.Namespace, found: str | None) -> str | None:
     loop = for_path(str(root)).get("review_loop", True)
     saved_rounds = db.rounds(args.number)
     if args.result == "pass" and (loop or saved_rounds):
@@ -255,8 +273,10 @@ def answer_commit(root: Path, row: dict, args: argparse.Namespace) -> str | None
             raise ValueError(f"{args.name} can't answer review {args.number}. Only its reviewer can, once, with the name "
                              "`review take` printed, and only if no newer review replaced it")
         target = reviewed_head(root, row)
-        check_loop_pass(root, row, saved_rounds, target)
+        check_loop_pass(root, row, saved_rounds, target, found)
         return target
+    if args.result == "pass" and found:
+        raise ValueError("`pass` takes --findings only after a round with findings")
     if args.result == "findings" and saved_rounds:
         return saved_rounds[-1]["commit_sha"]
     return None
@@ -286,10 +306,10 @@ def next_steps(root: Path, row: dict) -> str:
 def answer(root: Path, args: argparse.Namespace) -> None:
     row = loaded(root, args.number)
     app = row["author"].split("-")[0]
-    if (args.result == "findings") != bool(args.findings):
-        raise ValueError("give --findings <file> with the answer `findings`, and only then")
-    target = answer_commit(root, row, args)
+    if args.result == "findings" and not args.findings or args.findings and args.result not in ("findings", "pass"):
+        raise ValueError("give --findings <file> with the answer `findings`, or a `pass` over rejected findings")
     found = findings(root, args.findings) if args.findings else None
+    target = answer_commit(root, row, args, found)
     try:
         saved, following = db.answer_review(args.number, args.name, args.result, found, target)
     except sqlite3.IntegrityError as error:
@@ -307,7 +327,7 @@ def answer(root: Path, args: argparse.Namespace) -> None:
     elif for_path(str(root)).get("review_loop", True):
         print("Tell whoever started you this result, once. The next steps are the lead's.")
         if found:
-            print(push.listed(found))
+            print(("Rejected findings:\n" if args.result == "pass" else "") + push.listed(found, args.result == "pass"))
 
 
 def show(root: Path, args: argparse.Namespace) -> None:
@@ -322,7 +342,8 @@ def show(root: Path, args: argparse.Namespace) -> None:
         if saved["findings"]:
             print(push.listed(saved["findings"], True))
     if row["findings"]:
-        print(f"\nFindings:\n{push.listed(row['findings'], True)}")
+        title = "Rejected findings" if row["result"] == "pass" else "Findings"
+        print(f"\n{title}:\n{push.listed(row['findings'], True)}")
     if steps := next_steps(root, row):
         print(steps)
 

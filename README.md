@@ -129,6 +129,7 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 - **Name:** give your app, such as `codex`, and you get a name such as `codex-7f3a`. Use that from then on.
 - **Reviewer:** never the author, or an earlier reviewer of that commit. Another app is preferred for the first review.
 - **Loop:** the reviewer runs the `pr-review-loop` skill from [jjjpanda/skills](https://github.com/jjjpanda/skills), for up to three rounds. Then it runs the checks and tells the lead once.
+- **Rejections:** if every finding left is rejected, and a fresh helper is sure of that, `answer <number> --as <name> pass --findings <file>` passes.
 - **Setting:** `review_loop` in `guard.toml` is on by default, as your standing yes to these helpers. A repo can turn it off, but never on.
 - **Workers:** a [team](#shared-work) worker runs the loop itself. With the loop off, a fresh helper reviews. If none can start, you get a line to paste in a new chat.
 - **Findings left:** the lead asks you before each extra reviewer, even after a rebase or PR comment. Once you agree, it adds `--approved` to `ask`.

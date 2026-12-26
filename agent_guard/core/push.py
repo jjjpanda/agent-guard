@@ -240,4 +240,6 @@ def reviewed(row: dict) -> str:
 
 def listed(findings: str, evidence: bool = False) -> str:
     return "\n".join(f"- {f.get('path')}{':' + str(f['line']) if f.get('line') else ''} [{f.get('kind')}] {f['summary']}"
-                     + (f"\n  {f['evidence']}" if evidence and f.get("evidence") else "") for f in json.loads(findings))
+                     + (f"\n  {f['evidence']}" if evidence and f.get("evidence") else "")
+                     + (f"\n  Rejected: {f['reason']}" if evidence and f.get("verdict") == "rejected" and f.get("reason") else "")
+                     for f in json.loads(findings))
