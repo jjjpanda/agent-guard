@@ -154,6 +154,17 @@ def counted(root: Path, commit: str, remote: str) -> str:
 
 
 def verdict(root: Path, remote: str, branch: str, commit: str, force: bool, app: str) -> Decision:
+    if re.fullmatch(r"goal-[1-9][0-9]*", branch):
+        from ..squash import remote_branch
+
+        try:
+            published = remote_branch(root, remote, branch)
+        except ValueError as error:
+            return fix(str(error))
+        count = git(root, "rev-list", "--count", commit, "--not", f"--remotes={remote}")
+        if not published and (count or "").strip() != "1":
+            command = allow.guard_command("squash", remote, "--as", app, "--repo", f'"{root.as_posix()}"')
+            return fix(f"the first push of {branch} needs exactly one new commit. {checkout(root, branch, commit)}Run `{command}`, then run the checks again.")
     tests, review = "already on the remote", ""
     if not on_remote(root, commit, remote):
         try:
