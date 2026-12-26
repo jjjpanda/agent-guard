@@ -13,6 +13,18 @@ from agent_guard.gate.install import ensure_global
 IDENTITY = {"home": "/home/zed-tester", "user": "zed-tester", "email": "zed@example.invalid"}
 
 
+def require_git_sh():
+    if os.environ.get("CI"):
+        return
+    try:
+        result = subprocess.run(["git", "-c", "alias.guard-test-sh=!exit 0", "guard-test-sh"],
+                                capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        raise unittest.SkipTest("Git's sh cannot start in this environment")
+    if result.returncode:
+        raise unittest.SkipTest("Git's sh cannot start in this environment")
+
+
 @functools.cache
 def template():
     root = Path(tempfile.mkdtemp(prefix="ag-template-"))

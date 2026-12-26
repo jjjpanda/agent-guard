@@ -5,12 +5,13 @@ import subprocess
 
 from agent_guard.gate import files, main
 
-from .helpers import IDENTITY
+from .helpers import IDENTITY, require_git_sh
 from .push_cases import FAILING, PASSING, PushCase
 
 
 class PushGateTest(PushCase):
     def test_result_is_saved_for_the_commit(self):
+        require_git_sh()
         self.save(".agents/guard.toml", PASSING)
         code, out = self.gate("--push", "origin")
         self.assertEqual(code, 0, out)
@@ -49,6 +50,7 @@ class PushGateTest(PushCase):
         self.assertEqual(self.saved(), ("", ""))
 
     def test_comment_in_an_older_commit_is_caught(self):
+        require_git_sh()
         self.save("a.py", "x = 1\n")
         self.send()
         self.save("a.py", "x = 1\ny = 2  # new\n")
@@ -58,6 +60,7 @@ class PushGateTest(PushCase):
         self.assertIn("a.py:2: comment is banned", out)
 
     def test_second_remote_checks_leaks_but_not_old_comments(self):
+        require_git_sh()
         self.add_remote("public")
         self.save("a.py", f"x = 1  # old\nmail = '{IDENTITY['email']}'\n")
         self.send()
@@ -68,6 +71,7 @@ class PushGateTest(PushCase):
         self.assertNotIn("comment is banned", out)
 
     def test_removed_leaks_are_caught(self):
+        require_git_sh()
         self.save("a.txt", "one\n")
         self.send()
         self.save("a.txt", f"one\n{IDENTITY['email']}\n")
@@ -78,6 +82,7 @@ class PushGateTest(PushCase):
         self.assertEqual(out.count("leaks "), 1)
 
     def test_leak_added_in_a_merge_then_removed_is_caught(self):
+        require_git_sh()
         self.save("a.txt", "one\n")
         self.send()
         self.git("checkout", "-q", "-b", "side")
@@ -96,6 +101,7 @@ class PushGateTest(PushCase):
         self.assertIn("a.bin:1: leaks", self.gate("--push", "origin")[1])
 
     def test_merging_the_remote_flags_none_of_its_lines(self):
+        require_git_sh()
         self.save("a.py", "".join(f"v{i} = {i}\n" for i in range(9)))
         self.send()
         self.git("checkout", "-q", "-b", "topic")

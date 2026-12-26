@@ -11,6 +11,7 @@ from pathlib import Path
 from agent_guard.core.allow import guard_command
 
 from . import workspace as ws
+from .helpers import require_git_sh
 
 ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
 SCENARIOS_DIR = Path(__file__).resolve().parent / "scenarios"
@@ -497,7 +498,12 @@ class ScenarioTest(unittest.TestCase):
     def test_scenarios(self) -> None:
         scenarios = load_scenarios()
         self.assertGreaterEqual(len(scenarios), 13)
-        jobs = [(name, header, steps, target) for name, header, steps in scenarios for target in TARGETS]
+        jobs = []
+        for name, header, steps in scenarios:
+            with self.subTest(scenario=name):
+                if any(step["step"] == "git" and step["args"][0] == "push" for step in steps):
+                    require_git_sh()
+                jobs.extend((name, header, steps, target) for target in TARGETS)
         workers = min(16, os.cpu_count() or 4)
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {

@@ -5,6 +5,7 @@ from agent_guard import review
 from agent_guard.core import db
 from agent_guard.core.config import repo_key
 
+from .helpers import require_git_sh
 from .review_cases import ReviewCase
 
 
@@ -39,6 +40,7 @@ class ReviewTest(ReviewCase):
         self.assertEqual(self.kind("git push"), "ask")
 
     def test_findings_block_until_the_third_round(self):
+        require_git_sh()
         for value in (1, 2):
             self.change(value + 1)
             self.reviewed("findings")
