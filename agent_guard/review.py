@@ -227,15 +227,16 @@ def answer(root: Path, args: argparse.Namespace) -> None:
     loop = for_path(str(root)).get("review_loop", True)
     saved_rounds = db.rounds(args.number)
     target = None
-    if loop or saved_rounds:
+    if args.result == "pass" and (loop or saved_rounds):
         target = (git(root, "rev-parse", "HEAD") or "").strip()
         if not target:
             raise ValueError("check out the branch you are reviewing first")
-        if args.result == "pass":
-            if row["reviewer"] != args.name or row["result"] is not None:
-                raise ValueError(f"{args.name} can't answer review {args.number}. Only its reviewer can, once, with the name "
-                                 "`review take` printed, and only if no newer review replaced it")
-            check_loop_pass(root, row, saved_rounds, target)
+        if row["reviewer"] != args.name or row["result"] is not None:
+            raise ValueError(f"{args.name} can't answer review {args.number}. Only its reviewer can, once, with the name "
+                             "`review take` printed, and only if no newer review replaced it")
+        check_loop_pass(root, row, saved_rounds, target)
+    elif args.result == "findings" and saved_rounds:
+        target = saved_rounds[-1]["commit_sha"]
     found = findings(root, args.findings) if args.findings else None
     try:
         saved, following = db.answer_review(args.number, args.name, args.result, found, target)

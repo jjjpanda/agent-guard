@@ -21,6 +21,7 @@
 {"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"deny","kind_line":"fix"}
 {"step":"gate","args":["review","ask","origin","--as","claude-0001","--brief","~/.agents/state/notes/goal.md"],"expect_exit":0,"expect_output":[]}
 {"step":"gate","args":["review","take","2","--as","codex-0002"],"expect_exit":0,"expect_output":["x is wrong"]}
+{"step":"gate","args":["review","round","2","--as","codex-0002"],"expect_exit":0,"expect_output":[]}
 {"step":"gate","args":["review","answer","2","--as","codex-0002","pass"],"expect_exit":0,"expect_output":[]}
 {"step":"pre","tool":"bash","command":"git push origin HEAD","expect":"ask"}
 {"step":"pre","tool":"bash","command":"git push origin HEAD 2>&1 | tail -3","expect":"ask"}

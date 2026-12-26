@@ -93,13 +93,38 @@ class ReviewLoopTest(ReviewCase):
         self.change(2)
         self.assertIn("not", self.refused("answer", number, "--as", "codex-7f3a", "pass"))
 
-    def test_findings_moves_commit_to_last_commit(self):
+    def test_findings_moves_commit_to_last_round(self):
         number = self.ask()
         self.ok("take", number, "--as", "codex-7f3a")
         self.save("a.py", "x = 2\n")
-        last_sha = self.head()
+        round_sha = self.head()
+        f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+        self.ok("round", number, "--as", "codex-7f3a", "--findings", f)
+        self.save("a.py", "x = 3\n")
         f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
         self.ok("answer", number, "--as", "codex-7f3a", "findings", "--findings", f)
         row = db.review(number)
-        self.assertEqual(row["commit_sha"], last_sha)
+        self.assertEqual(row["commit_sha"], round_sha)
         self.assertEqual(json.loads(row["findings"]), FOUND)
+
+    def test_findings_without_rounds_keeps_own_commit(self):
+        number = self.ask()
+        own_sha = db.review(number)["commit_sha"]
+        self.ok("take", number, "--as", "codex-7f3a")
+        self.save("a.py", "x = 2\n")
+        f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+        self.ok("answer", number, "--as", "codex-7f3a", "findings", "--findings", f)
+        row = db.review(number)
+        self.assertEqual(row["commit_sha"], own_sha)
+        self.assertEqual(json.loads(row["findings"]), FOUND)
+
+    def test_skip_and_second_keep_own_commit(self):
+        for answer_kind in ("skip", "second"):
+            with self.subTest(answer_kind):
+                number = self.ask()
+                own_sha = db.review(number)["commit_sha"]
+                self.ok("take", number, "--as", "codex-7f3a")
+                self.save("a.py", f"x = '{answer_kind}'\n")
+                self.ok("answer", number, "--as", "codex-7f3a", answer_kind)
+                self.assertEqual(db.review(number)["commit_sha"], own_sha)
+                self.assertEqual(self.gate("--push", "origin")[0], 0)
