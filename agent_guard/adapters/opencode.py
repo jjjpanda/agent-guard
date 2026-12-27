@@ -16,6 +16,7 @@ def to_event(payload: dict) -> Event:
     name = payload.get("tool") or ""
     data = payload.get("args") or {}
     pattern = data.get(PATTERN_KEY.get(name, ""))
+    helper = payload.get("agent_id") or ""
     return Event(
         tool=TOOLS.get(name, "tool" if name else ""),
         name=name,
@@ -26,7 +27,9 @@ def to_event(payload: dict) -> Event:
         session_id=payload.get("session", ""),
         reply=payload.get("reply") or "",
         app="opencode",
-        agent_id=payload.get("agent_id") or "",
+        agent_id=helper,
+        chat="" if helper else payload.get("session", ""),
+        home=payload.get("cwd", ""),
     )
 
 

@@ -5,13 +5,41 @@ import shutil
 import subprocess
 
 from agent_guard import review, team
-from agent_guard.core import db
+from agent_guard.adapters import antigravity, claude, opencode
+from agent_guard.core import db, mail
 from agent_guard.core.config import repo_key
+from agent_guard.core.event import Event
 
-from .team_cases import CommandCase
+from .team_cases import ROOT, CommandCase
 
 
 class TeamTest(CommandCase):
+    def test_status_shows_how_to_reopen_each_chat(self):
+        self.start("one")
+        self.assertIn(f"Reopen {self.HEAD}: no saved chat", self.ok(self.HEAD, "status"))
+        start = self.repo.as_posix()
+        for app, command in team.REOPEN.items():
+            name = f"{app}-00aa"
+            line = f'python "{(ROOT / "guard.py").as_posix()}" team status --as {name}'
+            for chat, helper in (("helper", "h1"), ("first", ""), ("forked", ""), ("helper", "h1")):
+                mail.learn(Event("bash", command=line, cwd=start, session_id=chat, app=app, agent_id=helper,
+                                 chat="" if helper else chat, home=start))
+            db.rows("UPDATE goals SET head = ?", name)
+            self.assertIn(f"Reopen {name} from {start}: `{command} forked`", self.ok(name, "status"))
+        self.ok(self.ONE, "take")
+        self.assertIn(f"Reopen {self.ONE}: no saved chat", self.ok(name, "status"))
+
+    def test_each_app_saves_only_its_own_chat(self):
+        base = {"session_id": "s1", "cwd": "here"}
+        for app in ("claude", "codex"):
+            self.assertEqual(claude.to_event(base, app).chat, "s1")
+            self.assertEqual(claude.to_event(base | {"agent_id": "h1"}, app).chat, "")
+        payload = {"conversationId": "c1", "rootConversationId": "c1", "cwd": "here"}
+        self.assertEqual(antigravity.to_event(payload).chat, "c1")
+        self.assertEqual(antigravity.to_event(payload | {"rootConversationId": "c0"}).chat, "")
+        self.assertEqual(opencode.to_event({"session": "s1"}).chat, "s1")
+        self.assertEqual(opencode.to_event({"session": "s1", "agent_id": "h1"}).chat, "")
+
     def test_a_goal_from_start_to_end(self):
         goal = self.start("one", "two")
         out = self.ok("codex", "take")

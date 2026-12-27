@@ -43,5 +43,7 @@ def learn(event: Event) -> None:
     if known := [name for name in names if name.startswith(f"{event.app}-") and event.caller]:
         with suppress(sqlite3.Error, OSError), db.opened(1) as con:
             for name in known:
-                con.execute("INSERT INTO agents (name, app, repo, caller) VALUES (?, ?, '', ?) ON CONFLICT (name) DO UPDATE "
-                            "SET caller = excluded.caller WHERE caller IS NULL OR ?", (name, event.app, event.caller, not event.agent_id))
+                con.execute("INSERT INTO agents (name, app, repo, caller, chat, folder) VALUES (?, ?, '', ?, ?, ?) ON CONFLICT (name) DO UPDATE "
+                            "SET caller = CASE WHEN caller IS NULL OR ? THEN excluded.caller ELSE caller END, chat = ifnull(excluded.chat, chat), "
+                            "folder = CASE WHEN chat IS NULL OR excluded.chat IS NOT NULL THEN excluded.folder ELSE folder END",
+                            (name, event.app, event.caller, event.chat or None, event.home, not event.agent_id))

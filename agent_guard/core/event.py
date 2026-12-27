@@ -17,6 +17,8 @@ class Event:
     reply: str = ""
     app: str = ""
     agent_id: str = ""
+    chat: str = ""
+    home: str = ""
 
     @property
     def caller(self) -> str:

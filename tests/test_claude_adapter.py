@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from agent_guard.adapters import claude
-from agent_guard.core import allow, brevity, loop, notes, prose
+from agent_guard.core import allow, brevity, db, loop, notes, prose
 from agent_guard.core.event import USER
 from agent_guard.core.rules import MANUAL_ONLY
 from agent_guard.core.state import load, session_file
@@ -109,6 +109,32 @@ class AdapterTest(RepoCase):
         self.assertEqual(claude.handle(payload), expected)
         self.write(".agents/guard.toml", 'disable = ["brevity"]\n')
         self.assertEqual(claude.handle(payload), {})
+
+    def sign(self, name, caller, app="claude"):
+        db.rows("INSERT INTO agents (name, app, repo, caller) VALUES (?, ?, '', ?)", name, app, caller)
+
+    def titles(self, **extra):
+        payload = {"session_id": "s1", "cwd": str(self.repo)} | extra
+        return [claude.handle(payload | {"hook_event_name": name}).get("hookSpecificOutput", {}).get("sessionTitle")
+                for name in ("SessionStart", "UserPromptSubmit")]
+
+    def test_session_title_is_agent_name(self):
+        self.sign("claude-ab12", "s1")
+        self.assertEqual(self.titles(), ["claude-ab12"] * 2)
+        self.write(".agents/guard.toml", 'disable = ["brevity"]\n')
+        payload = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)}
+        expected = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": "claude-ab12"}}
+        self.assertEqual(claude.handle(payload), expected)
+
+    def test_user_title_is_kept(self):
+        self.sign("claude-ab12", "s1")
+        self.assertEqual(self.titles(session_title="my chat"), [None] * 2)
+
+    def test_unsigned_session_gets_no_title(self):
+        self.sign("claude-ab12", "s2")
+        self.sign("codex-ab12", "s1", "codex")
+        self.assertEqual(self.titles(), [None] * 2)
+        self.assertEqual(self.titles(session_id=""), [None] * 2)
 
     def test_post_tool_adds_no_context(self):
         payload = {"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": str(self.repo), "tool_name": "Write",
