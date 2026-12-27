@@ -3,6 +3,7 @@ import importlib
 import shutil
 import sqlite3
 import sys
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -103,25 +104,32 @@ def unchecked(rel: str) -> list[str]:
             if shutil.which(name) is None]
 
 
-def check(root: Path, cfg: dict, mode: str, plan: verification.Plan, remote: str = "") -> tuple[list[str], list[str]]:
+def check(root: Path, cfg: dict, mode: str, plan: verification.Plan, *, remote: str = "",
+          failed: Counter) -> tuple[list[str], list[str]]:
     try:
         before = files.starts(root) if remote else ["HEAD"]
         changed = files.new_since(root, before) if remote else files.collect(root, mode)
         found = secrets(root, cfg, remote) if remote else []
     except files.GitError as error:
+        failed["git"] += 1
         return [str(error)], []
+    failed["leak"] += len(found)
     errors, warnings = file_checks(root, changed, cfg, mode == "staged", before, [] if remote else None)
+    failed["files"] += len(errors)
     errors += found
     warnings += docs(root, changed, cfg, mode == "staged") if mode != "all" else []
     errors += placement(root, changed, cfg) if mode == "staged" else []
     if plan.tools:
         found, warned = tools.run_tools(root, [r for r, lines in changed.items() if lines is None or lines], plan.tools)
         errors, warnings = errors + found, warnings + warned
+        failed["tools"] += len(found)
     for name, is_local in plan.plugins:
         found, warned = safe_plugin(name, is_local, root, cfg)
+        failed["plugins"] += len(found)
         errors, warnings = errors + found, warnings + warned
     if plan.tests and not errors:
         found, warned = tools.run_tests(root, cfg, plan.tests)
+        failed["tests"] += len(found)
         errors, warnings = errors + found, warnings + warned
     return errors, warnings
 
@@ -187,10 +195,14 @@ def verify_push(root: Path, remote: str) -> int:
         return 0
     cfg = load(root)
     plan = verification.plan(cfg, True, approved=True)
-    errors, warnings = check(root, cfg, "push", plan, remote=remote)
+    failed = Counter()
+    errors, warnings = check(root, cfg, "push", plan, remote=remote, failed=failed)
     result = "fail" if errors else "pass" if plan.tests and any(plan.tests) else "no_tests"
     try:
-        db.save_check(repo_key(root), remote, commit, files.base(root, found), result)
+        key = repo_key(root)
+        goal = db.goal_of((files.git(root, "branch", "--show-current") or "").strip(), key)
+        db.save_check(key, remote, commit, files.base(root, found), result, list(+failed),
+                      goal and goal["id"])
     except (sqlite3.Error, OSError) as error:
         errors.append(f"could not save the result: {error}. Run this again")
     return report(root, errors, warnings, f"{commit[:7]} for {remote}, tests: {result}")
@@ -217,5 +229,5 @@ def verify(root: Path, args: argparse.Namespace) -> int:
         plan = verification.plan(cfg, args.run_tests, approved=not args.git_hook)
         if plan is None:
             return untrusted(root)
-        errors, warnings = check(root, cfg, mode, plan)
+        errors, warnings = check(root, cfg, mode, plan, failed=Counter())
     return report(root, errors, warnings, "" if args.commit_msg else unsaved(root))

@@ -446,13 +446,16 @@ def goal(root: Path, args: argparse.Namespace) -> None:
     commit = (git(root, "rev-parse", "--verify", "-q", "HEAD") or "").strip()
     if not commit:
         raise ValueError(f"{root} has no commit yet")
-    number = db.rows("INSERT INTO goals (id, title, done_when, repo, head) VALUES (max(?, (SELECT ifnull(max(id), 0) FROM goals)) + 1, "
-                     "?, ?, ?, ?) RETURNING id", used(root, "goal"), title.strip(), done_when.strip(), repo, me)[0]["id"]
+    number = max(used(root, "goal"), db.rows("SELECT ifnull(max(id), 0) AS id FROM goals")[0]["id"]) + 1
     folder = place(repo, "goal", number)
+    if not make(repo, folder, commit):
+        raise ValueError(f"{folder.as_posix()} already exists. Run this again")
     try:
-        make(repo, folder, commit)
-    except (ValueError, OSError):
-        db.rows("DELETE FROM goals WHERE id = ?", number)
+        db.rows("INSERT INTO goals (id, title, done_when, repo, head) VALUES (?, ?, ?, ?, ?)", number, title.strip(), done_when.strip(), repo, me)
+    except sqlite3.Error as error:
+        drop(repo, folder, root)
+        if isinstance(error, sqlite3.IntegrityError):
+            return goal(root, args)
         raise
     drafts.drop(args.file)
     file = quoted(draft(me, "json"))

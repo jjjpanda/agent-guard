@@ -201,7 +201,7 @@ Each agent app gets these notes from the guard.
 
 ## Drafts
 
-Goals, tasks, notes, results, briefs, findings, feedback and messages are kept only in `~/.agents/state/agent-guard.db`.
+Goals, tasks, notes, results, briefs, findings, feedback and messages are kept only in `~/.agents/state/agent-guard.db`. Its `events` table keeps a history of goal, task, review and check changes, without their text.
 
 1. The agent writes its text to the draft the guard names, such as `draft-codex-7f3a.md`, in the temp folder `agent-guard`.
 2. [strata](#reply-complexity) checks each section, task or finding, with looser limits than a reply.
