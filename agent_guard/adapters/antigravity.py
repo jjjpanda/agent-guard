@@ -55,6 +55,7 @@ def to_event(payload: dict) -> Event:
     data = (payload.get("toolCall") or {}).get("args") or {}
     tool = TOOLS.get(name, "tool" if name else "")
     path = next((data[k] for k in PATH_KEYS if data.get(k)), "")
+    session = payload.get("conversationId", "")
     return Event(
         tool=tool,
         name=name,
@@ -62,7 +63,9 @@ def to_event(payload: dict) -> Event:
         command=data.get("CommandLine", ""),
         patterns=search_patterns(data),
         cwd=working_directory(payload.get("cwd", ""), data.get("Cwd")),
-        session_id=payload.get("conversationId", ""),
+        session_id=session,
+        chat=session if payload.get("rootConversationId", session) == session else "",
+        home=payload.get("cwd", ""),
         reply=stop_reply(payload),
         app="antigravity",
     )

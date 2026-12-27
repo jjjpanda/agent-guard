@@ -44,6 +44,8 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   repo      TEXT NOT NULL,
   idle_since TEXT,
   caller    TEXT,
+  chat      TEXT,
+  folder    TEXT,
   last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )""", """CREATE TABLE IF NOT EXISTS goals (
   id        INTEGER PRIMARY KEY,
@@ -102,7 +104,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (review_id, number)
 )""")
-ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"), ("goals", "handoff"), ("goals", "needs_review"))
+ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"), ("agents", "chat"), ("agents", "folder"), ("goals", "handoff"), ("goals", "needs_review"))
 VERSION = zlib.crc32(repr((TABLES, ADDED)).encode()) & 0x7FFFFFFF
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"

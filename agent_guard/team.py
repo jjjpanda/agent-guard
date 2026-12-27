@@ -21,6 +21,7 @@ POLL = 3
 WAIT = 1500
 LONGEST = 3600
 WAKES = {"claude": 1500, "opencode": 1500, "antigravity": 1500}
+REOPEN = {"claude": "claude --resume", "codex": "codex resume", "opencode": "opencode --session", "antigravity": "agy --conversation"}
 TASK = ("SELECT t.*, g.title AS goal, g.done_when AS goal_done, g.repo AS goal_repo, coalesce(t.task_repo, g.repo) AS repo, "
         "g.head, g.state AS goal_state "
         "FROM tasks t JOIN goals g ON g.id = t.goal_id ")
@@ -610,12 +611,22 @@ def ago(seconds: int) -> str:
     return f"{seconds} s" if seconds < 120 else f"{seconds // 60} min" if seconds < 7200 else f"{seconds // 3600} h"
 
 
+def show_chat(name: str) -> None:
+    found = db.rows("SELECT app, chat, folder FROM agents WHERE name = ? AND chat IS NOT NULL", name)
+    if found and found[0]["app"] in REOPEN:
+        agent = found[0]
+        print(f"    Reopen {name} from {Path(agent['folder']).as_posix()}: `{REOPEN[agent['app']]} {agent['chat']}`")
+    else:
+        print(f"    Reopen {name}: no saved chat")
+
+
 def show_task(task: dict) -> None:
     who = f" by {task['worker']}" if task["worker"] else ""
     where = f" (in {task['repo']})" if task["repo"] != task["goal_repo"] else ""
     print(f"  Task {task['id']}, {task['state']}{who}{where}: {task['title']}")
     if task["state"] == "claimed":
         print(f"    Quiet for {ago(task['quiet'])}. Folder: {place(task['repo'], 'task', task['id']).as_posix()}")
+        show_chat(task["worker"])
     if task["state"] in ("open", "claimed", "back") and task["note"]:
         print(f"    Note: {task['note']}")
     if task["state"] == "done":
@@ -632,6 +643,8 @@ def show_reviews(goal: dict) -> None:
             newest = found[-1]
             state = newest["result"] or (f"with {newest['reviewer']}" if newest["reviewer"] else "not taken yet")
             print(f"  Review {newest['id']}{where}: {state}")
+            if newest["reviewer"] and not newest["result"]:
+                show_chat(newest["reviewer"])
         for row in found:
             for saved in db.rounds(row["id"]):
                 count = len(json.loads(saved["findings"] or "[]"))
@@ -645,6 +658,8 @@ def show(repo: str, me: str) -> None:
         folder = place(found["repo"], "goal", found["id"])
         lead = f"head {found['head']}" if found["head"] else "Needs lead"
         print(f"Goal {found['id']}, {found['state']}, {lead}: {found['title']}\n  Folder: {folder.as_posix()}")
+        if found["head"] not in ("", USER):
+            show_chat(found["head"])
         if found["handoff"]:
             print(f"  Handoff: {found['handoff']}")
         show_prs(found)

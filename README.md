@@ -142,7 +142,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 
 | Who | Command | What it does |
 |---|---|---|
-| Anyone | `status [--wait <seconds>]` | Lists goals, tasks and agents. The head can wait for news |
+| Anyone | `status [--wait <seconds>]` | Lists goals, tasks and agents, and how to reopen the chats of heads, workers and reviewers. The head can wait for news |
 | Head | `goal [file]` | Adds a goal: its title on the first line, and what done means below. Without a file, it names the draft to write |
 | Head | `tasks <goal> <file>` | Adds tasks from a JSON list with `title`, `done_when` and optional `repo` |
 | Head | `split <task> <file>` | Replaces a task that was handed back with smaller ones; keeps its repo unless `repo` is set |
@@ -168,6 +168,7 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 - **First push:** after the review passes, `python -I -S guard.py squash <remote> --as <name> --repo <path>` makes the goal one commit. Local drafts are never sent. Run the checks again. The review carries over only if the files match.
 - **Later fixes:** add commits on top, with no squash or force push. For PR problems you report, the head runs `team review`.
 - **Old names:** a name unseen for 2 hours goes at the next sign-in, unless it leads a goal, holds a task or has an open review. It comes back when used again.
+- **Chat titles:** an untitled Claude Code chat gets its agent's name as its title, at your next message or when you reopen it. A title it already has is kept.
 - **PR feedback:** `status` asks `gh` about the open PR of each pushed `goal-<number>` branch, unless the goal is stopped. A new comment or review from a person adds a task that runs the `address-findings` skill on that PR, and `status` shows it. A done goal becomes active again, and its open tasks are handed back. Only the PR number and the time of the newest comment are saved. Comments that agents post from your account count as yours.
 - **As the user:** the user can run `clear`, `free`, `stop`, `finish` and `tasks` on any goal with `--as user`. The guard asks if an agent does.
 - **Files:** each `<file>` is a [draft](#drafts).

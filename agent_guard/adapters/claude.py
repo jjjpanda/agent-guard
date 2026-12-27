@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 
 from ..core import brevity, db, guard, loop, notes
@@ -20,6 +21,8 @@ def to_event(payload: dict, app: str = "claude") -> Event:
     tool = TOOLS.get(name, "tool" if name else "")
     pattern = data.get(PATTERN_KEY.get(name, ""))
     command = data.get("command", "")
+    helper = payload.get("agent_id") or ""
+    started = os.environ.get("CLAUDE_PROJECT_DIR") if app == "claude" else ""
     return Event(
         tool=tool,
         name=name,
@@ -30,7 +33,9 @@ def to_event(payload: dict, app: str = "claude") -> Event:
         session_id=payload.get("session_id", ""),
         reply=payload.get("last_assistant_message") or "",
         app=app,
-        agent_id=payload.get("agent_id") or "",
+        agent_id=helper,
+        chat="" if helper else payload.get("session_id", ""),
+        home=started or payload.get("cwd", ""),
     )
 
 
@@ -48,13 +53,22 @@ def pre_output(decision: Decision) -> dict:
     return out
 
 
-def context(event_name: str, cwd: str, session_id: str, app: str) -> dict:
+def agent_title(payload: dict) -> str:
+    if payload.get("session_title") or not payload.get("session_id"):
+        return ""
+    found = db.run("SELECT name FROM agents WHERE app = 'claude' AND caller = ? ORDER BY last_seen DESC, rowid DESC LIMIT 1",
+                   payload["session_id"])
+    return found[0][0] if found else ""
+
+
+def context(event_name: str, cwd: str, session_id: str, app: str, title: str = "") -> dict:
     if event_name == "SessionStart":
         texts = [brevity.session_prompt(cwd), notes.start(cwd, session_id), sync_global(cwd)]
     else:
         texts = [*loop.take_warnings(session_id), db.freeze_note(app, session_id), brevity.prompt(cwd)]
     text = "\n".join(t for t in texts if t)
-    return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": text}} if text else {}
+    specific = {key: value for key, value in (("additionalContext", text), ("sessionTitle", title)) if value}
+    return {"hookSpecificOutput": {"hookEventName": event_name, **specific}} if specific else {}
 
 
 def handle(payload: dict, app: str = "claude") -> dict:
@@ -66,7 +80,8 @@ def handle(payload: dict, app: str = "claude") -> dict:
             decision = Decision("deny", f"{MANUAL_ONLY} {decision.reason}", decision.warnings)
         return pre_output(decision)
     if event_name in ("UserPromptSubmit", "SessionStart"):
-        return context(event_name, payload.get("cwd", ""), payload.get("session_id", ""), app)
+        title = agent_title(payload) if app == "claude" else ""
+        return context(event_name, payload.get("cwd", ""), payload.get("session_id", ""), app, title)
     if event_name == "Stop":
         loop.score_reply(event)
     return {}
