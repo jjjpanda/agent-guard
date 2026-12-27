@@ -10,6 +10,22 @@ from .allow import guard_command
 from .config import notes_dir, resolve, store_dir, under, watches
 from .event import Event
 
+
+def at(column: str, watch: tuple[str, ...] = ()) -> str:
+    return f"EXISTS (SELECT 1 FROM json_each(?) WHERE under({column}, value))" if watch else f"{column} = ?"
+
+
+def scope(repo: str, watch: tuple[str, ...]) -> str:
+    return json.dumps(watch) if watch else repo
+
+
+def in_goal(watch: tuple[str, ...] = ()) -> str:
+    return f"({at('g.repo', watch)} OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND {at('gt.task_repo', watch)}))"
+
+
+IN_GOAL = in_goal()
+
+
 TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   id         INTEGER PRIMARY KEY,
   app        TEXT NOT NULL,
@@ -104,7 +120,34 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   findings   TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (review_id, number)
+)""", """CREATE TABLE IF NOT EXISTS events (
+  id        INTEGER PRIMARY KEY,
+  time      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  kind      TEXT NOT NULL CHECK (kind IN ('goal', 'task', 'review', 'check')),
+  item_id   NOT NULL,
+  goal_id   INTEGER,
+  old_state TEXT,
+  new_state TEXT NOT NULL,
+  agent     TEXT
 )""")
+EVENT = "INSERT INTO events (kind, item_id, goal_id, old_state, new_state, agent) "
+REVIEW_GOAL = f"(SELECT g.id FROM goals g WHERE 'goal-' || g.id = NEW.branch AND {IN_GOAL.replace('?', 'NEW.repo')})"
+LOGGED = (
+    ("goal_new", "INSERT ON goals", "'goal', NEW.id, NEW.id, NULL, NEW.state, NEW.head"),
+    ("goal_state", "UPDATE OF state ON goals WHEN OLD.state <> NEW.state", "'goal', NEW.id, NEW.id, OLD.state, NEW.state, NEW.head"),
+    ("task_new", "INSERT ON tasks", "'task', NEW.id, NEW.goal_id, NULL, NEW.state, NEW.worker"),
+    ("task_state", "UPDATE OF state ON tasks WHEN OLD.state <> NEW.state",
+     "'task', NEW.id, NEW.goal_id, OLD.state, NEW.state, coalesce(NEW.worker, OLD.worker)"),
+    ("review_ask", "INSERT ON reviews", f"'review', NEW.id, {REVIEW_GOAL}, NULL, 'asked', NEW.author"),
+    ("review_take", "UPDATE OF reviewer ON reviews WHEN OLD.reviewer IS NULL AND NEW.reviewer IS NOT NULL",
+     f"'review', NEW.id, {REVIEW_GOAL}, 'asked', 'taken', NEW.reviewer"),
+    ("review_answer", "UPDATE OF result ON reviews WHEN OLD.result IS NOT NEW.result",
+     f"'review', NEW.id, {REVIEW_GOAL}, 'taken', NEW.result, NEW.reviewer"),
+)
+TABLES += tuple(f"CREATE TRIGGER IF NOT EXISTS log_{name} AFTER {when} BEGIN {EVENT}VALUES ({values}); END"
+                for name, when, values in LOGGED)
+TABLES += tuple(f"CREATE TRIGGER IF NOT EXISTS keep_events_{verb} BEFORE {verb} ON events "
+                "BEGIN SELECT RAISE(ABORT, 'events are append-only'); END" for verb in ("UPDATE", "DELETE"))
 ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"), ("agents", "chat"), ("agents", "folder"), ("goals", "handoff"), ("goals", "needs_review"))
 VERSION = zlib.crc32(repr((TABLES, ADDED)).encode()) & 0x7FFFFFFF
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
@@ -119,21 +162,6 @@ FIRST_WORD = re.compile(r"\s*([a-z]{1,12}[0-9]{0,2}|[A-Z][a-z]+-[A-Z][A-Za-z]+)(
 NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}). That command may have run unchecked. '
         "This must be fixed. Finish the user's task first. Then check what the command did and find the cause. "
         "Write the cause and a suggested fix to a file in {notes}, run `{command}`, and ask the user to approve the fix.")
-
-
-def at(column: str, watch: tuple[str, ...] = ()) -> str:
-    return f"EXISTS (SELECT 1 FROM json_each(?) WHERE under({column}, value))" if watch else f"{column} = ?"
-
-
-def scope(repo: str, watch: tuple[str, ...]) -> str:
-    return json.dumps(watch) if watch else repo
-
-
-def in_goal(watch: tuple[str, ...] = ()) -> str:
-    return f"({at('g.repo', watch)} OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND {at('gt.task_repo', watch)}))"
-
-
-IN_GOAL = in_goal()
 
 
 def add_column(con, table: str, column: str) -> None:
@@ -221,8 +249,11 @@ def save_handoff(number: int, head: str, text: str) -> None:
             raise ValueError(f"goal {number} is done or {head} is no longer its head")
 
 
-def save_check(repo: str, remote: str, commit: str, base: str, result: str) -> None:
+def save_check(repo: str, remote: str, commit: str, base: str, result: str, failed=(), goal: int | None = None) -> None:
+    state = f"{result}: {', '.join(failed)}" if failed else result
     with opened() as con:
+        con.execute(EVENT + "VALUES ('check', ?, ?, (SELECT result FROM checks WHERE repo = ? AND remote = ? AND commit_sha = ?), "
+                    "?, NULL)", (commit, goal, repo, remote, commit, state))
         con.execute("INSERT OR REPLACE INTO checks (repo, remote, commit_sha, base_sha, result) VALUES (?, ?, ?, ?, ?)",
                     (repo, remote, commit, base, result))
 
