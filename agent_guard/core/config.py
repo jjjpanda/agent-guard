@@ -257,7 +257,7 @@ def parsed(path: Path) -> dict:
 
 def memo() -> dict:
     if not hasattr(MEMO, "data"):
-        MEMO.data = {"depth": 0, "roots": {}, "loaded": {}, "args": {}}
+        MEMO.data = {"depth": 0, "roots": {}, "loaded": {}, "args": {}, "paths": {}, "git": {}}
     return MEMO.data
 
 
@@ -270,7 +270,7 @@ def remembered():
     finally:
         data["depth"] -= 1
         if not data["depth"]:
-            for key in ("roots", "loaded", "args"):
+            for key in ("roots", "loaded", "args", "paths", "git"):
                 data[key].clear()
 
 
@@ -284,8 +284,9 @@ def recall(kind: str, key, find):
 
 
 def builtin() -> dict:
+    user_home = home()
     return DEFAULTS | {
-        key: [(anchor(key, home(), p, True), p) for p in DEFAULTS[key]]
+        key: [(anchor(key, user_home, p, True), p) for p in DEFAULTS[key]]
         for key in LISTS
     }
 

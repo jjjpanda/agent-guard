@@ -67,7 +67,7 @@ def path_args(words: list[str], base: str) -> list[str]:
 def resolved_args(words: tuple[str, ...], base: str) -> list[str]:
     args = [words[0]]
     for token in words[1:]:
-        path = resolve(token, base)
+        path = recall("paths", (token, base), lambda key: resolve(*key))
         if not token.startswith("-") and ("/" in token.replace("\\", "/") or os.path.isfile(path)):
             token = path.replace("\\", "/")
         args.append(token)
