@@ -33,7 +33,7 @@ Give it a minute, and look with the `review show` line below. If nobody took it,
 NO_WAITING = """
 No other app is waiting. Suggest that the user opens one. You may still use the same app.
 """
-READY = ("SELECT name FROM agents WHERE under(?1, repo) AND app <> ?2 AND last_seen > datetime('now', '-30 seconds') "
+READY = ("SELECT name FROM agents WHERE app <> ?2 AND last_seen > datetime('now', '-30 seconds') AND watches(?1, repo) "
          "AND NOT EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE (t.state = 'claimed' AND t.worker = agents.name) "
          f"OR ({db.IN_GOAL.replace('?', '?1')} "
          "AND (g.head = ?3 OR 'goal-' || g.id = ?4) AND instr(t.past || ' ' || ifnull(t.worker, ''), agents.name))) "
