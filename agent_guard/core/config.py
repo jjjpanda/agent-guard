@@ -4,7 +4,7 @@ import os
 import re
 import threading
 import tomllib
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 GUARD_ROOT = Path(__file__).resolve().parents[2]
@@ -152,9 +152,39 @@ def same(a, b) -> bool:
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
+def child_dirs(folder: Path) -> list[Path]:
+    try:
+        with os.scandir(folder) as entries:
+            found = list(entries)
+    except OSError:
+        return []
+    folders = []
+    for entry in found:
+        with suppress(OSError):
+            if entry.is_dir():
+                folders.append(Path(entry.path))
+    return folders
+
+
+def linked_roots(root: Path) -> tuple[str, ...]:
+    roots, folders = {str(root)}, [root]
+    for _ in range(2):
+        folders = [child for folder in folders for child in child_dirs(folder)]
+        for folder in folders:
+            with suppress(OSError):
+                real = os.path.realpath(folder)
+                if os.path.normcase(real) != os.path.normcase(os.path.abspath(folder)):
+                    roots.add(real)
+    return tuple(sorted(roots))
+
+
 def repo_root(path: str) -> Path | None:
     start = Path(path)
     return next((d for d in (start, *start.parents) if os.path.exists(d / ".git")), None)
+
+
+def watches(path: str, folder: str) -> bool:
+    return under(path, folder) or repo_root(folder) is None and any(under(path, root) for root in linked_roots(Path(folder)))
 
 
 def local_plugin(base: Path, name: str) -> str:

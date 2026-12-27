@@ -1,3 +1,4 @@
+import json
 import re
 import sqlite3
 import sys
@@ -6,7 +7,7 @@ from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 from .allow import guard_command
-from .config import notes_dir, resolve, store_dir, under
+from .config import notes_dir, resolve, store_dir, under, watches
 from .event import Event
 
 TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
@@ -118,11 +119,15 @@ NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}
         "Write the cause and a suggested fix to a file in {notes}, run `{command}`, and ask the user to approve the fix.")
 
 
-def at(column: str, watch: bool = False) -> str:
-    return f"under({column}, ?)" if watch else f"{column} = ?"
+def at(column: str, watch: tuple[str, ...] = ()) -> str:
+    return f"EXISTS (SELECT 1 FROM json_each(?) WHERE under({column}, value))" if watch else f"{column} = ?"
 
 
-def in_goal(watch: bool = False) -> str:
+def scope(repo: str, watch: tuple[str, ...]) -> str:
+    return json.dumps(watch) if watch else repo
+
+
+def in_goal(watch: tuple[str, ...] = ()) -> str:
     return f"({at('g.repo', watch)} OR EXISTS (SELECT 1 FROM tasks gt WHERE gt.goal_id = g.id AND {at('gt.task_repo', watch)}))"
 
 
@@ -158,6 +163,7 @@ def opened(wait: float = 5):
         if con.execute("PRAGMA user_version").fetchone() != (VERSION,):
             set_up(con)
         con.create_function("under", 2, lambda path, root: bool(path and root) and under(path, root))
+        con.create_function("watches", 2, lambda path, folder: bool(path and folder) and watches(path, folder))
         yield con
 
 

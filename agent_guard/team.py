@@ -9,7 +9,7 @@ from pathlib import Path
 from . import drafts, review
 from .core import db, mail, notes
 from .core.allow import guard_command
-from .core.config import GUARD_ROOT, draft, for_path, load, repo_key, resolve, same
+from .core.config import GUARD_ROOT, draft, for_path, linked_roots, load, repo_key, resolve, same
 from .core.db import IN_GOAL
 from .gate import file_checks
 from .gate.files import git, new_since, toplevel
@@ -124,7 +124,7 @@ def goal_repos(goal: int, extra=()) -> list[str]:
 
 def nearby(repo: str, goals: list[dict]) -> tuple[list[str], str]:
     repos = list(dict.fromkeys([repo, *(target for found in goals for target in goal_repos(found["id"]))]))
-    return repos, "(" + " OR ".join(["under(?, repo)"] * len(repos)) + ")"
+    return repos, "(" + " OR ".join(["watches(?, repo)"] * len(repos)) + ")"
 
 
 def check_repo(raw: str, root: Path) -> str:
@@ -165,11 +165,13 @@ def reopen(task: dict, note: str | None = None) -> None:
     change(task, state="open", worker=None, past=f"{task['past']} {task['worker'] or ''}".strip(), note=note or task["note"])
 
 
-def active(repo: str, head: str = "", watch: bool = False) -> bool:
+def active(repo: str, head: str = "", watch: tuple[str, ...] = ()) -> bool:
+    repo = db.scope(repo, watch)
     return bool(db.rows(f"SELECT 1 FROM goals g WHERE {db.in_goal(watch)} AND g.state = 'active' AND ? IN ('', g.head)", repo, repo, head))
 
 
-def worked(repo: str, me: str, watch: bool = False) -> bool:
+def worked(repo: str, me: str, watch: tuple[str, ...] = ()) -> bool:
+    repo = db.scope(repo, watch)
     return bool(db.rows(f"SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE {db.in_goal(watch)} "
                         "AND instr(t.past || ' ' || ifnull(t.worker, ''), ?)", repo, repo, me))
 
@@ -178,7 +180,8 @@ def holding(me: str) -> dict | None:
     return next(iter(db.rows(TASK + "WHERE t.state = 'claimed' AND t.worker = ?", me)), None)
 
 
-def claim(repo: str, me: str, number: int | None = None, watch: bool = False) -> dict | None:
+def claim(repo: str, me: str, number: int | None = None, watch: tuple[str, ...] = ()) -> dict | None:
+    repo = db.scope(repo, watch)
     try:
         db.rows("UPDATE tasks SET state = 'claimed', worker = ?, changed_at = CURRENT_TIMESTAMP, last_seen = CURRENT_TIMESTAMP "
                 "WHERE id = (SELECT t.id FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE t.state = 'open' AND g.state = 'active' "
@@ -189,7 +192,8 @@ def claim(repo: str, me: str, number: int | None = None, watch: bool = False) ->
     return holding(me)
 
 
-def claim_review(repo: str, me: str, watch: bool = False) -> int | None:
+def claim_review(repo: str, me: str, watch: tuple[str, ...] = ()) -> int | None:
+    repo = db.scope(repo, watch)
     begun = db.rows(f"SELECT id FROM reviews WHERE {db.at('repo', watch)} AND reviewer = ? AND result IS NULL AND {db.NEWEST} "
                     f"AND {LATEST.format('reviews')} ORDER BY id", repo, me)
     if begun:
@@ -336,7 +340,7 @@ def low_context(me: str) -> int | None:
     return left if left is not None and left < 50 else None
 
 
-def give_review(root: Path, me: str, number: int, watch: bool) -> None:
+def give_review(root: Path, me: str, number: int, watch: tuple[str, ...]) -> None:
     not_idle(me)
     row = db.review(number)
     repo = Path(row["repo"]) if watch else root
@@ -353,7 +357,7 @@ def give_review(root: Path, me: str, number: int, watch: bool) -> None:
     print(f"Only subagent-only workers take the next task: `{command(root, 'take', '--as', me)}`")
 
 
-def next_work(root: Path, repo: str, me: str, want: int | None, watch: bool) -> bool:
+def next_work(root: Path, repo: str, me: str, want: int | None, watch: tuple[str, ...]) -> bool:
     if task := holding(me):
         if want not in (None, task["id"]):
             print(f"You already hold task {task['id']}. Finish it, or hand it back, before you take another.\n")
@@ -379,7 +383,7 @@ def next_work(root: Path, repo: str, me: str, want: int | None, watch: bool) -> 
 
 def take(root: Path, args: argparse.Namespace) -> None:
     me, repo, wait = args.name, repo_key(root), 0 if args.new else args.wait
-    watch = toplevel(root) is None
+    watch = linked_roots(root) if toplevel(root) is None else ()
     limit = load(root)["worker_idle_limit"]
     stop, began = time.monotonic() + limit - idle(me), active(repo, watch=watch) or worked(repo, me, watch=watch)
     end = min(stop, time.monotonic() + wait)
