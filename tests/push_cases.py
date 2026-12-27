@@ -1,6 +1,7 @@
 import contextlib
 import functools
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -20,11 +21,13 @@ FAILING = PASSING.replace("-c pass", "-c 1/0")
 
 @functools.cache
 def bare_template():
+    if (shared := os.environ.get("AG_TEST_TEMPLATE")) and (Path(shared) / "origin.git").is_dir():
+        return Path(shared) / "origin.git"
     root = Path(tempfile.mkdtemp(prefix="ag-bare-"))
     unittest.addModuleCleanup(bare_template.cache_clear)
     unittest.addModuleCleanup(shutil.rmtree, root, ignore_errors=True)
     bare = root / "origin.git"
-    subprocess.run(["git", "init", "-q", "--bare", str(bare)], capture_output=True, check=True)
+    subprocess.run(["git", "init", "-q", "--bare", "--template=", str(bare)], capture_output=True, check=True)
     return bare
 
 

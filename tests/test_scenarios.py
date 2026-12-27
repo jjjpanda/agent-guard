@@ -504,7 +504,7 @@ class ScenarioTest(unittest.TestCase):
                 if any(step["step"] == "git" and step["args"][0] == "push" for step in steps):
                     require_git_sh()
                 jobs.extend((name, header, steps, target) for target in TARGETS)
-        workers = min(16, os.cpu_count() or 4)
+        workers = 1 if os.environ.get("CI") else min(8, os.cpu_count() or 4)
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {
                 pool.submit(execute_scenario, self.cache, name, header, steps, target): (name, target.name)

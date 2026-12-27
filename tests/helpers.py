@@ -27,12 +27,17 @@ def require_git_sh():
 
 @functools.cache
 def template():
+    if (shared := os.environ.get("AG_TEST_TEMPLATE")) and (Path(shared) / "repo").is_dir():
+        return Path(shared)
     root = Path(tempfile.mkdtemp(prefix="ag-template-"))
     unittest.addModuleCleanup(template.cache_clear)
     unittest.addModuleCleanup(shutil.rmtree, root, ignore_errors=True)
     with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(root / "gitconfig")}):
         ensure_global()
-        for args in (("init", "-q", str(root / "repo")),
+        for args in (("config", "--global", "maintenance.auto", "false"),
+                     ("config", "--global", "gc.auto", "0"),
+                     ("config", "--global", "receive.autogc", "false"),
+                     ("init", "-q", "--template=", str(root / "repo")),
                      ("-C", str(root / "repo"), "config", "user.email", "1+tester@users.noreply.github.com"),
                      ("-C", str(root / "repo"), "config", "user.name", "tester")):
             subprocess.run(["git", *args], capture_output=True, check=True)

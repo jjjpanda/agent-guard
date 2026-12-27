@@ -162,11 +162,25 @@ class TeamWaitsTest(CommandCase):
         self.ok(self.ONE, "take")
         for act in (lambda: db.rows("UPDATE tasks SET note = 'stuck'"), lambda: db.rows("UPDATE tasks SET state = 'back'"),
                     lambda: db.rows("UPDATE tasks SET state = 'done'")):
-            with ThreadPoolExecutor(1) as pool:
+            db.rows("UPDATE tasks SET state = 'claimed', note = NULL")
+            waiting = threading.Event()
+            real_pause = team.pause
+
+            def signal_pause(end, me, repo, waiting=waiting, real_pause=real_pause):
+                waiting.set()
+                real_pause(end, me, repo)
+
+            def act_when_waiting(act=act, waiting=waiting):
+                if not waiting.wait(5):
+                    raise AssertionError("status never entered pause")
+                act()
+
+            with mock.patch.object(team, "pause", side_effect=signal_pause), ThreadPoolExecutor(1) as pool:
+                timer = pool.submit(act_when_waiting)
                 began = time.monotonic()
-                pool.submit(lambda act=act: (time.sleep(0.4), act()))
                 self.ok(self.HEAD, "status", "--wait", 30)
                 self.assertLess(time.monotonic() - began, 10)
+                timer.result()
 
     def test_two_helpers_in_one_session_each_hold_a_task(self):
         self.start("one", "two")

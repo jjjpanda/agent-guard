@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..gate.files import EMPTY, git
 from . import allow, db, shell
-from .config import draft, for_path, repo_key, trusted_repo
+from .config import draft, for_path, recall, repo_key, trusted_repo
 from .event import Decision, Event
 
 QUIET = {"--quiet", "--verbose", "--no-verify", "--verify", "--set-upstream", "--progress", "--no-progress",
@@ -39,8 +39,31 @@ def pushes(command: str, cwd: str) -> tuple[list[tuple[list[str], str]], bool]:
     return found, before
 
 
+def cached_git(root: Path, *args: str) -> str | None:
+    return recall("git", (str(root), args), lambda key: git(root, *key[1]))
+
+
+def config_key(key: str) -> str:
+    parts = key.split(".")
+    if len(parts) < 2:
+        return key.lower()
+    return ".".join([parts[0].lower(), *parts[1:-1], parts[-1].lower()])
+
+
+def settings(root: Path) -> dict[str, str]:
+    def load(_key):
+        found = {}
+        for entry in (git(root, "config", "--list", "-z") or "").split("\0"):
+            if entry:
+                name, sep, value = entry.partition("\n")
+                found[config_key(name)] = value if sep else "true"
+        return found
+
+    return recall("git", (str(root), ("__config__",)), load)
+
+
 def setting(root: Path, key: str) -> str:
-    return (git(root, "config", "--get", key) or "").strip()
+    return settings(root).get(config_key(key), "").strip()
 
 
 def default_remote(root: Path, branch: str) -> str:
@@ -78,7 +101,7 @@ def deletes(names: list[str]) -> bool:
 
 
 def known(root: Path, remote: str) -> bool:
-    return remote in (git(root, "remote") or "").split()
+    return remote in (cached_git(root, "remote") or "").split()
 
 
 def unclear(root: Path, names: list[str], remote: str, branch: str, current: str) -> str:
@@ -95,7 +118,7 @@ def unclear(root: Path, names: list[str], remote: str, branch: str, current: str
 
 
 def commit_of(root: Path, name: str, kind: str = "heads") -> str:
-    return (git(root, "rev-parse", "--verify", "-q", f"refs/{kind}/{name}^{{commit}}") or "").strip()
+    return (cached_git(root, "rev-parse", "--verify", "-q", f"refs/{kind}/{name}^{{commit}}") or "").strip()
 
 
 def tag_push(root: Path, remote: str, tag: str, commit: str, force: bool) -> Decision:
@@ -133,7 +156,7 @@ def one_push(root: Path, args: list[str], app: str) -> Decision:
     force, names = split_args(args)
     if deletes(names):
         return ask("this push only deletes on the remote.")
-    current = (git(root, "branch", "--show-current") or "").strip()
+    current = (cached_git(root, "branch", "--show-current") or "").strip()
     remote = names[0] if names else default_remote(root, current)
     branch = names[1] if len(names) == 2 and names[1] != "HEAD" else current
     tag = branch.removeprefix("refs/tags/")
@@ -145,11 +168,11 @@ def one_push(root: Path, args: list[str], app: str) -> Decision:
 
 
 def on_remote(root: Path, commit: str, remote: str) -> bool:
-    return commit == EMPTY or git(root, "rev-list", "-1", commit, "--not", f"--remotes={remote}") == ""
+    return commit == EMPTY or cached_git(root, "rev-list", "-1", commit, "--not", f"--remotes={remote}") == ""
 
 
 def counted(root: Path, commit: str, remote: str) -> str:
-    count = (git(root, "rev-list", "--count", commit, "--not", f"--remotes={remote}") or "?").strip()
+    count = (cached_git(root, "rev-list", "--count", commit, "--not", f"--remotes={remote}") or "?").strip()
     return f"{count} commit{'' if count == '1' else 's'}"
 
 
@@ -165,7 +188,7 @@ def unsquashed(root: Path, remote: str, branch: str, commit: str, app: str) -> s
         published = remote_branch(root, remote, branch)
     except ValueError as error:
         return str(error)
-    count = git(root, "rev-list", "--count", commit, "--not", f"--remotes={remote}")
+    count = cached_git(root, "rev-list", "--count", commit, "--not", f"--remotes={remote}")
     if published or (count or "").strip() == "1":
         return ""
     command = allow.guard_command("squash", remote, "--as", app, "--repo", f'"{root.as_posix()}"')

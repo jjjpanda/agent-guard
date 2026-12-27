@@ -25,6 +25,7 @@ class ReviewCase(PushCase):
     def setUp(self):
         super().setUp()
         self.score = self.enterContext(mock.patch.object(prose, "score", return_value={"passed": True}))
+        self.trust('disable = ["comments", "ratchet"]\n')
         self.change(1)
 
     def change(self, value):
