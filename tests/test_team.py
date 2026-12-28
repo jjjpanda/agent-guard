@@ -10,6 +10,7 @@ from agent_guard.core import db, mail
 from agent_guard.core.config import repo_key
 from agent_guard.core.event import Event
 
+from .helpers import require_git_sh
 from .team_cases import ROOT, CommandCase
 
 
@@ -206,6 +207,38 @@ class TeamTest(CommandCase):
         (self.folder("task-1") / "late.py").unlink()
         self.assertNotIn("Kept", self.ok(self.HEAD, "merged", 1))
         self.assertFalse(self.folder("task-1").exists())
+
+    def test_a_folder_with_a_submodule_is_dropped_unless_work_would_be_lost(self):
+        require_git_sh()
+        library = self.repo.parent / "library"
+        shutil.copytree(self.repo, library)
+        self.git("config", "--global", "protocol.file.allow", "always")
+        self.git("submodule", "--quiet", "add", library.as_posix(), "library")
+        self.commit()
+        goal = self.start("one")
+        self.take_and_prepare(self.ONE, 1)
+        task = self.folder("task-1")
+        self.git("-C", str(task), "submodule", "--quiet", "update", "--init")
+        self.hand_in(self.ONE, 1)
+        self.merge(goal, 1)
+        inside = ("-C", str(task / "library"))
+
+        def kept():
+            self.assertIn("Kept", self.ok(self.HEAD, "merged", 1))
+            self.assertTrue((task / "library" / "a.py").exists())
+
+        for late in (task / "late.py", task / "library" / "late.py"):
+            late.write_text("x", encoding="utf-8")
+            kept()
+            late.unlink()
+        (task / "library" / "a.py").write_text("x = 2\n", encoding="utf-8")
+        self.git(*inside, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "stash", "-q")
+        self.assertEqual(self.git("-C", str(task), "status", "--porcelain"), "")
+        kept()
+        self.git(*inside, "stash", "drop", "-q")
+        self.assertNotIn("Kept", self.ok(self.HEAD, "merged", 1))
+        self.assertFalse(task.exists())
+        self.assertEqual(self.git("branch", "--list", "task-1"), "")
 
     def test_a_task_handed_back_waits_for_the_head(self):
         self.start("one")
