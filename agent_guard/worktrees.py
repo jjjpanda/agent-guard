@@ -47,11 +47,23 @@ def make(root, folder: Path, start: str) -> bool:
     return True
 
 
+def remove(root, folder: Path) -> None:
+    try:
+        run_git(root, "worktree", "remove", folder)
+    except ValueError:
+        if not (folder / ".gitmodules").is_file():
+            raise
+        if (run_git(folder, "status", "--porcelain", "--ignore-submodules=none")
+                or run_git(folder, "submodule", "--quiet", "foreach", "--recursive", "git rev-list --all --not --remotes")):
+            raise ValueError("it has unsaved work, or a submodule has work that is not on its remote") from None
+        run_git(root, "worktree", "remove", "--force", folder)
+
+
 def drop(root, folder: Path, seen_from) -> list[str]:
     try:
         present = folder.exists()
         if present:
-            run_git(root, "worktree", "remove", folder)
+            remove(root, folder)
         if has_branch(root, folder.name):
             if not present:
                 run_git(root, "worktree", "prune")
