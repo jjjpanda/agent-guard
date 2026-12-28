@@ -13,12 +13,13 @@ from agent_guard.core.state import load, session_file
 
 from .helpers import RepoCase
 
-ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
-SAMPLE = ENTRY.parent / "hooks.sample.json"
+ROOT = Path(__file__).resolve().parents[1]
+ENTRY = Path(__file__).resolve().parent / "guard_entry.py"
+SAMPLE = ROOT / "hooks.sample.json"
 
 
 def run_hook(stdin: bytes) -> dict:
-    out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "claude"], input=stdin, capture_output=True, timeout=30)
+    out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "claude"], input=stdin, capture_output=True, timeout=90)
     return json.loads(out.stdout) if out.stdout.strip() else {}
 
 

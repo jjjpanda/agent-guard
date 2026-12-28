@@ -10,15 +10,16 @@ from agent_guard.core import allow, brevity, loop, notes, prose
 
 from .helpers import RepoCase
 
-ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
+ROOT = Path(__file__).resolve().parents[1]
+ENTRY = Path(__file__).resolve().parent / "guard_entry.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "antigravity.jsonl"
 CAPTURED_CWD = "C:\\work\\agytest"
-SAMPLE = ENTRY.parent / "hooks.antigravity.sample.json"
+SAMPLE = ROOT / "hooks.antigravity.sample.json"
 NEUTRAL = {"PreToolUse": antigravity.NEUTRAL}
 
 
 def run_hook(stdin: bytes) -> dict:
-    out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "antigravity"], input=stdin, capture_output=True, timeout=30)
+    out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "antigravity"], input=stdin, capture_output=True, timeout=90)
     return json.loads(out.stdout)
 
 

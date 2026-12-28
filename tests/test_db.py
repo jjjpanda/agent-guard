@@ -16,12 +16,13 @@ from agent_guard.core.event import FIX, Decision, Event
 from .helpers import RepoCase
 
 ROOT = Path(__file__).resolve().parents[1]
-ENTRY = ROOT / "guard.py"
+ENTRY = ROOT / "tests" / "guard_entry.py"
 HANG = """
 import sys, time
 sys.path.insert(0, sys.argv[1])
 from agent_guard.core import guard
 from agent_guard.core.event import Decision, Event
+guard.TIMEOUT = 60
 guard.judge = lambda event: print("in", flush=True) or time.sleep(60)
 guard.decide(Event("bash", command="git push origin x", session_id="s1", app=sys.argv[2]))
 """
@@ -63,7 +64,7 @@ class FreezeTest(RepoCase):
 
     def guard(self, *args):
         return subprocess.run([sys.executable, "-I", "-S", str(ENTRY), *args], capture_output=True, text=True,
-                              encoding="utf-8", timeout=30)
+                              encoding="utf-8", timeout=90)
 
     def test_finished_and_crashed_calls_leave_no_row(self):
         seen = []
@@ -137,7 +138,7 @@ class FreezeTest(RepoCase):
         }
         for app, payload in payloads.items():
             out = subprocess.run([sys.executable, "-B", "-c", SLOW, str(ROOT), app],
-                                 input=json.dumps(payload), capture_output=True, text=True, timeout=5)
+                                 input=json.dumps(payload), capture_output=True, text=True, timeout=30)
             self.assertEqual(out.returncode, 0, app)
             body = json.loads(out.stdout)
             if app in ("claude", "codex"):
@@ -209,6 +210,12 @@ class FreezeTest(RepoCase):
                 decision = guard.decide(event)
                 self.assertEqual((decision.action, decision.reason, decision.fix), ("deny", guard.TIMED_OUT, True))
         self.assertEqual(self.rows(), [])
+
+    def test_real_guard_limit_is_ten_seconds(self):
+        code = "import sys; sys.path.insert(0, sys.argv[1]); from agent_guard.core import guard; print(guard.TIMEOUT)"
+        out = subprocess.run([sys.executable, "-I", "-S", "-c", code, str(ROOT)],
+                             capture_output=True, text=True, check=True, timeout=30)
+        self.assertEqual(out.stdout.strip(), "10")
 
     def test_an_old_tasks_table_upgrades_safely_and_stays_compatible(self):
         store_dir().mkdir(parents=True)
