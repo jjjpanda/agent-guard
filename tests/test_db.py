@@ -48,8 +48,8 @@ class FreezeTest(RepoCase):
         hung.wait()
         hung.stdout.close()
 
-    def age(self):
-        db.run("UPDATE guard_calls SET started_at = datetime('now', '-61 seconds')")
+    def age(self, seconds=61):
+        db.run(f"UPDATE guard_calls SET started_at = datetime('now', '-{seconds} seconds')")
 
     def notes(self):
         base = {"session_id": "s1", "cwd": str(self.repo), "hook_event_name": "UserPromptSubmit"}
@@ -86,11 +86,49 @@ class FreezeTest(RepoCase):
         self.assertEqual({k: db.action(Event("bash", command=k)) for k in cases}, cases)
         self.assertEqual(db.action(Event("edit", name="Edit", path="secret.py")), "Edit")
 
+    def prompts(self, session="s1"):
+        base = {"session_id": session, "cwd": str(self.repo), "hook_event_name": "UserPromptSubmit"}
+        first = {"conversationId": session, "cwd": str(self.repo), "hookEventName": "PreInvocation", "invocationNum": 0}
+        found = {
+            "claude": claude.handle(base),
+            "codex": codex.handle(base),
+            "antigravity": antigravity.handle(first),
+            "opencode": opencode.handle({"event": "context", "session": session, "cwd": str(self.repo)}),
+        }
+        return {app: json.dumps(out) for app, out in found.items()}
+
+    def test_stopped_call_is_dropped_on_user_prompt(self):
+        for app in ("claude", "codex", "antigravity", "opencode"):
+            self.freeze(app)
+        antigravity.handle({"conversationId": "s1", "cwd": str(self.repo), "hookEventName": "PreInvocation", "invocationNum": 1})
+        self.assertEqual([row[1] for row in self.rows()], ["claude", "codex", "antigravity", "opencode"])
+        self.prompts()
+        self.assertEqual(self.rows(), [])
+        self.age()
+        self.assertFalse([app for app, text in self.notes().items() if "ABNORMAL" in text])
+
+    def test_prompt_keeps_old_reported_and_other_session_rows(self):
+        with db.opened() as con:
+            con.execute("INSERT INTO guard_calls (app, session, action, started_at) VALUES "
+                        "('claude', 's1', 'old', datetime('now', '-16 seconds')), "
+                        "('claude', 's1', 'reported', datetime('now', '-2 seconds')), "
+                        "('claude', 's2', 'other', datetime('now', '-2 seconds')), "
+                        "('codex', 's1', 'other-app', datetime('now', '-2 seconds'))")
+            con.execute("UPDATE guard_calls SET report = 'done' WHERE action = 'reported'")
+        claude.handle({"session_id": "s1", "cwd": str(self.repo), "hook_event_name": "UserPromptSubmit"})
+        self.assertEqual([row[2] for row in self.rows()], ["old", "reported", "other", "other-app"])
+        self.age()
+        note = json.dumps(claude.handle({"session_id": "s1", "cwd": str(self.repo), "hook_event_name": "UserPromptSubmit"}))
+        self.assertIn("ABNORMAL", note)
+        self.assertIn("stopped the command", note)
+        self.assertIn("old", note)
+
     def test_freeze_is_noted_until_reported(self):
         for app in ("claude", "codex", "antigravity", "opencode"):
             self.freeze(app)
+        self.age(20)
         self.assertFalse([app for app, text in self.notes().items() if "ABNORMAL" in text])
-        self.age()
+        self.age(61)
         for _ in range(2):
             for app, text in self.notes().items():
                 self.assertEqual(text.count("ABNORMAL"), 1, app)
@@ -123,6 +161,7 @@ class FreezeTest(RepoCase):
         (store_dir() / "agent-guard.db").write_text("not a database " * 100, encoding="utf-8")
         self.assertEqual(guard.decide(Event("bash", command="ls", cwd=str(self.repo))).action, "pass")
         self.assertEqual(db.freeze_note("claude", "s1"), "")
+        db.clear_stopped("claude", "s1")
         self.assertIn("agent-guard:", self.guard("freezes").stderr)
 
     def test_slow_check_blocks_without_saving_a_freeze(self):
