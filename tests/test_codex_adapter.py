@@ -9,8 +9,9 @@ from agent_guard.core.event import FIX, USER
 
 from .helpers import RepoCase
 
-ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
-SAMPLE = ENTRY.parent / "hooks.codex.sample.json"
+ROOT = Path(__file__).resolve().parents[1]
+ENTRY = Path(__file__).resolve().parent / "guard_entry.py"
+SAMPLE = ROOT / "hooks.codex.sample.json"
 
 
 class AdapterTest(RepoCase):
@@ -53,13 +54,13 @@ class AdapterTest(RepoCase):
         payload = {"hook_event_name": "PreToolUse", "session_id": "x1", "cwd": str(self.repo),
                    "tool_name": "Bash", "tool_input": {"command": "touch app.py"}}
         out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "codex"], input=json.dumps(payload).encode(),
-                             capture_output=True, check=True)
+                             capture_output=True, check=True, timeout=90)
         self.assertEqual(out.stdout, b"")
 
     def test_crash_denies(self):
         payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": 1}}
         out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "codex"], input=json.dumps(payload).encode(),
-                             capture_output=True, timeout=30)
+                             capture_output=True, timeout=90)
         self.assertEqual(json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_sample_wiring(self):

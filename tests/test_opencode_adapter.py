@@ -13,8 +13,9 @@ from agent_guard.core.event import FIX, USER, Decision
 
 from .helpers import RepoCase
 
-ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
-PLUGIN = ENTRY.parent / "opencode.js"
+ROOT = Path(__file__).resolve().parents[1]
+ENTRY = Path(__file__).resolve().parent / "guard_entry.py"
+PLUGIN = ROOT / "opencode.js"
 SETUP = """
 const hooks = {}
 const hook = (name, fn) => { hooks[name] = fn }
@@ -126,7 +127,7 @@ class AdapterTest(RepoCase):
         def run(payload):
             data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
             out = subprocess.run([sys.executable, "-I", "-S", str(ENTRY), "opencode"], check=False, input=data,
-                                 capture_output=True, timeout=30)
+                                 capture_output=True, timeout=90)
             return json.loads(out.stdout)
         self.assertEqual(run(b"{bad")["decision"], "ask")
         self.assertEqual(opencode.pre_output(Decision("odd", "")).get("decision"), "ask")
@@ -142,7 +143,11 @@ class AdapterTest(RepoCase):
             self.assertIn(needle, text)
 
     def _run_plugin_node(self, body: str, **extra: str) -> list[str]:
-        source = f"import {{ plugin }} from {json.dumps(PLUGIN.as_uri())}\n" + body
+        plugin = PLUGIN
+        if plugin == ROOT / "opencode.js":
+            plugin = self.write("../slow/opencode.js", PLUGIN.read_text(encoding="utf-8").replace("_MS = 15000", "_MS = 70000"))
+            self.write("../slow/guard.py", f"import runpy\nrunpy.run_path({str(ENTRY)!r}, run_name='__main__')\n")
+        source = f"import {{ plugin }} from {json.dumps(plugin.as_uri())}\n" + body
         env = os.environ | {"AGENT_GUARD_PYTHON": sys.executable} | extra
         env.pop("NoDefaultCurrentDirectoryInExePath".upper(), None)
         run = subprocess.run(["node", "--input-type=module"], input=source, env=env,

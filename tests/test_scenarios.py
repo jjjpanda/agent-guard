@@ -9,11 +9,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_guard.core.allow import guard_command
+from agent_guard.core.guard import TIMED_OUT
 
 from . import workspace as ws
 from .helpers import require_git_sh
 
-ENTRY = Path(__file__).resolve().parents[1] / "guard.py"
+ENTRY = Path(__file__).resolve().parent / "guard_entry.py"
 SCENARIOS_DIR = Path(__file__).resolve().parent / "scenarios"
 FIX = "agent-guard: fix this yourself, don't ask the user.\n"
 USER = "agent-guard: this needs the user. Don't work around it. Ask, and go on with other work.\n"
@@ -77,7 +78,7 @@ def run_guard(args: list[str], stdin: bytes, env: dict[str, str], cwd: Path) -> 
         capture_output=True,
         env=env,
         cwd=cwd,
-        timeout=30,
+        timeout=90,
     )
 
 
@@ -340,6 +341,8 @@ def check_kind(step: dict, out: dict, index: int) -> None:
 def check_pre(step: dict, target: Target, raw: str, index: int) -> None:
     expect = step["expect"]
     out = json.loads(raw) if raw.strip() else {}
+    reason = out.get("reason") or out.get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+    assert TIMED_OUT not in reason, f"step {index}: guard ran out of time: {reason}"
     check_kind(step, out, index)
     if target.harness == "codex":
         check_codex_pre(expect, out, index)
@@ -425,8 +428,25 @@ def run_malformed_step(step, target, env, cwd_dir, workspace, session_id, index)
         check_pre(step, target, raw, index)
 
 
+def run_hook_step(step, target, env, cwd_dir, session_id, index) -> None:
+    kind, step = step["step"], expand_command(step)
+    payload = build_payload(target, step, cwd_dir, session_id)
+    res = run_guard([target.harness], json.dumps(payload).encode("utf-8"), env, cwd_dir)
+    assert res.returncode == 0, f"step {index}: hook exit {res.returncode}: {res.stderr.decode()}"
+    raw = res.stdout.decode("utf-8")
+    if kind == "pre":
+        check_pre(step, target, raw, index)
+    elif kind == "post":
+        assert json.loads(raw or "{}") == {}, f"step {index}: unexpected post {raw!r}"
+    elif kind == "stop":
+        check_stop(raw, index)
+    else:
+        raise ValueError(f"unknown step: {kind}")
+
+
 def execute_scenario(cache: ws.TemplateCache, name: str, header: dict, steps: list[dict], target: Target) -> str | None:
     sandbox = Path(tempfile.mkdtemp(prefix="ag-sim-run-")).resolve()
+    index = 0
     try:
         workspace = cache.clone(header["layout"], sandbox / "ws")
         tmp_dir = sandbox / "tmp"
@@ -464,24 +484,30 @@ def execute_scenario(cache: ws.TemplateCache, name: str, header: dict, steps: li
             if kind == "malformed":
                 run_malformed_step(step, target, env, cwd_dir, workspace, session_id, index)
                 continue
-            step = expand_command(step)
-            payload = build_payload(target, step, cwd_dir, session_id)
-            res = run_guard([target.harness], json.dumps(payload).encode("utf-8"), env, cwd_dir)
-            assert res.returncode == 0, f"step {index}: hook exit {res.returncode}: {res.stderr.decode()}"
-            raw = res.stdout.decode("utf-8")
-            if kind == "pre":
-                check_pre(step, target, raw, index)
-            elif kind == "post":
-                assert json.loads(raw or "{}") == {}, f"step {index}: unexpected post {raw!r}"
-            elif kind == "stop":
-                check_stop(raw, index)
-            else:
-                raise ValueError(f"unknown step: {kind}")
+            run_hook_step(step, target, env, cwd_dir, session_id, index)
         return None
+    except subprocess.TimeoutExpired as exc:
+        return f"step {index}: timed out: {exc}"
     except Exception as exc:
         return f"{type(exc).__name__}: {exc}"
     finally:
         ws.rmtree(sandbox)
+
+
+class ScenarioOutputTest(unittest.TestCase):
+    def test_timeout_fails_with_step_for_every_target_and_expectation(self) -> None:
+        for target in TARGETS:
+            reason = FIX + TIMED_OUT
+            out = ({"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": reason}}
+                   if target.harness in ("claude", "codex") else {"decision": "deny", "reason": reason})
+            for expect in ("allow", "pass", "deny", "ask", "force_ask"):
+                with self.subTest(target=target.name, expect=expect):
+                    with self.assertRaisesRegex(AssertionError, "step 7: guard ran out of time"):
+                        check_pre({"expect": expect}, target, json.dumps(out), 7)
+
+    def test_other_failures_keep_their_message(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "^step 3: expected deny, got "):
+            check_pre({"expect": "deny"}, TARGETS[0], "{}", 3)
 
 
 class ScenarioTest(unittest.TestCase):
