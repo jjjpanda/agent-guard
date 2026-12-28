@@ -33,7 +33,7 @@ MANTRAS = (
     "ज्ञानमात्मनि महति नियच्छेत्तद्यच्छेच्छान्त आत्मनि ॥\n"
 )
 FEEDBACK = ("agent-guard: if a flaky test, broken script or stale doc slows you down, save it for the user with "
-            f"`{guard_command('feedback', 'add', '--as', '<app>')}`.")
+            f"`{guard_command('feedback', 'add', '--as', '<app>', '--repo', '<the repo it is about>')}`.")
 
 
 def axioms() -> str:

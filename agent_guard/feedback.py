@@ -37,7 +37,7 @@ def loaded(root: Path, path: str) -> list[str]:
     found = json.loads(drafts.contents(path))
     if not isinstance(found, dict) or not all(isinstance(found.get(part), str) and found[part].strip() for part in PARTS):
         raise ValueError(f"{path} needs {', '.join(PARTS)}, each with some text")
-    drafts.check(root, path, {f"In {part}:": found[part] for part in PARTS})
+    drafts.check(root, path, {f"In {part}:": found[part] for part in PARTS}, strict=True)
     return [found[part].strip() for part in PARTS]
 
 
@@ -82,7 +82,7 @@ def main(argv: list[str]) -> int:
     try:
         root = toplevel(resolve(args.repo, ""))
         if root is None:
-            raise ValueError(f"{args.repo} is not inside a git repo")
+            raise ValueError(f"{args.repo} is not inside a git repo. Run this again with --repo <the repo it is about>")
         args.run(root, args)
     except drafts.Missed as missed:
         print(f"agent-guard: {missed}\n  `{drafts.again('feedback', argv, args.name)}`", file=sys.stderr)

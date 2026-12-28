@@ -1,3 +1,5 @@
+import contextlib
+import io
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
@@ -13,11 +15,6 @@ class ReviewTest(ReviewCase):
     def test_review_helpers_require_user_approval(self):
         out = self.ok("ask", "origin", "--as", "claude-0001", "--brief", self.note("goal"))
         self.assertIn("Give the user this line to paste in a fresh chat", out)
-        self.assertIn("Only as a last resort, with the user's approval", out)
-        number = db.newest_review(repo_key(self.repo), "origin", self.head())["id"]
-        self.ok("take", number, "--as", "codex-7f3a")
-        out = self.ok("answer", number, "--as", "codex-7f3a", "second")
-        self.assertIn("Give the user this line to paste in a new chat", out)
         self.assertIn("Only as a last resort, with the user's approval", out)
         self.assertIn("Start a fresh helper", review.PASS_ON)
         self.assertIn("If you can't start one", review.PASS_ON)
@@ -89,17 +86,13 @@ class ReviewTest(ReviewCase):
         db.rows("INSERT INTO tasks (goal_id, title, done_when, past) VALUES (1, 't', 't', 'codex-0005')")
         self.assertNotIn("in another app", self.ok(*ask, self.note("goal")))
 
-    def test_second_opens_one_more_review(self):
+    def test_second_is_gone_but_old_rows_still_show(self):
         number = self.ask()
-        self.assertIn("answer `second`", self.ok("take", number, "--as", "codex-7f3a"))
-        self.assertIn(f"take {number + 1} --as claude", self.ok("answer", number, "--as", "codex-7f3a", "second"))
-        self.assertIn(f"review take {number + 1}", self.push("git push").reason)
-        self.assertNotIn("answer `second`", self.ok("take", number + 1, "--as", "codex-0002"))
-        self.assertIn("already had a second", self.refused("answer", number + 1, "--as", "codex-0002", "second"))
-        self.assertEqual(self.kind("git push"), "fix")
-        self.ok("round", number + 1, "--as", "codex-0002")
-        self.ok("answer", number + 1, "--as", "codex-0002", "pass")
-        self.assertEqual(self.kind("git push"), "ask")
+        self.assertNotIn("second", self.ok("take", number, "--as", "codex-7f3a"))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            review.parse(["answer", str(number), "--as", "codex-7f3a", "second"])
+        db.rows("UPDATE reviews SET result = 'second' WHERE id = ?", number)
+        self.assertIn(f"Review {number}: second", self.ok("show", number))
 
     def test_only_a_fresh_reviewer_in_this_repo_can_take_it(self):
         number = self.ask()

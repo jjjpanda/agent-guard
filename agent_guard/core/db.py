@@ -55,7 +55,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   findings     TEXT,
   changed_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CHECK (result IS NULL OR reviewer IS NOT NULL)
-)""", "CREATE UNIQUE INDEX IF NOT EXISTS one_second ON reviews (repo, remote, commit_sha) WHERE result = 'second'", """CREATE TABLE IF NOT EXISTS agents (
+)""", """CREATE TABLE IF NOT EXISTS agents (
   name      TEXT PRIMARY KEY,
   app       TEXT NOT NULL,
   repo      TEXT NOT NULL,
@@ -119,6 +119,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   commit_sha TEXT NOT NULL,
   findings   TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  reviewer   TEXT,
   PRIMARY KEY (review_id, number)
 )""", """CREATE TABLE IF NOT EXISTS events (
   id        INTEGER PRIMARY KEY,
@@ -141,6 +142,8 @@ LOGGED = (
     ("review_ask", "INSERT ON reviews", f"'review', NEW.id, {REVIEW_GOAL}, NULL, 'asked', NEW.author"),
     ("review_take", "UPDATE OF reviewer ON reviews WHEN OLD.reviewer IS NULL AND NEW.reviewer IS NOT NULL",
      f"'review', NEW.id, {REVIEW_GOAL}, 'asked', 'taken', NEW.reviewer"),
+    ("review_free", "UPDATE OF reviewer ON reviews WHEN OLD.reviewer IS NOT NULL AND NEW.reviewer IS NULL",
+     f"'review', NEW.id, {REVIEW_GOAL}, 'taken', 'asked', OLD.reviewer"),
     ("review_answer", "UPDATE OF result ON reviews WHEN OLD.result IS NOT NEW.result",
      f"'review', NEW.id, {REVIEW_GOAL}, 'taken', NEW.result, NEW.reviewer"),
 )
@@ -148,7 +151,7 @@ TABLES += tuple(f"CREATE TRIGGER IF NOT EXISTS log_{name} AFTER {when} BEGIN {EV
                 for name, when, values in LOGGED)
 TABLES += tuple(f"CREATE TRIGGER IF NOT EXISTS keep_events_{verb} BEFORE {verb} ON events "
                 "BEGIN SELECT RAISE(ABORT, 'events are append-only'); END" for verb in ("UPDATE", "DELETE"))
-ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"), ("agents", "chat"), ("agents", "folder"), ("goals", "handoff"), ("goals", "needs_review"))
+ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"), ("agents", "chat"), ("agents", "folder"), ("goals", "handoff"), ("goals", "needs_review"), ("rounds", "reviewer"))
 VERSION = zlib.crc32(repr((TABLES, ADDED)).encode()) & 0x7FFFFFFF
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
@@ -314,24 +317,22 @@ def take_review(number: int, name: str) -> bool:
 
 
 def save_round(review_id: int, name: str, number: int, commit: str, findings: str | None) -> bool:
-    if number not in (1, 2, 3):
-        raise ValueError("round number must be 1, 2, or 3")
     with opened() as con:
         ok = con.execute(f"SELECT 1 FROM reviews WHERE id = ? AND reviewer = ? AND result IS NULL AND {NEWEST}",
                          (review_id, name)).fetchone()
         if not ok:
             return False
-        con.execute("INSERT INTO rounds (review_id, number, commit_sha, findings) VALUES (?, ?, ?, ?)",
-                    (review_id, number, commit, findings))
+        con.execute("INSERT INTO rounds (review_id, number, commit_sha, findings, reviewer) VALUES (?, ?, ?, ?, ?)",
+                    (review_id, number, commit, findings, name))
         return True
 
 
-def rounds(review_id: int) -> list[dict]:
-    return rows("SELECT review_id, number, commit_sha, findings, created_at FROM rounds WHERE review_id = ? ORDER BY number",
-                review_id)
+def rounds(review_id: int, name: str | None = None) -> list[dict]:
+    return rows("SELECT review_id, number, commit_sha, findings, created_at FROM rounds "
+                "WHERE review_id = ?1 AND (?2 IS NULL OR ifnull(reviewer, ?2) = ?2) ORDER BY number", review_id, name)
 
 
-def answer_review(number: int, name: str, result: str, findings: str | None, commit: str | None = None) -> tuple[bool, int]:
+def answer_review(number: int, name: str, result: str, findings: str | None, commit: str | None = None) -> bool:
     with opened() as con:
         if commit:
             saved = con.execute("UPDATE reviews SET result = ?, findings = ?, commit_sha = ?, changed_at = CURRENT_TIMESTAMP "
@@ -341,10 +342,7 @@ def answer_review(number: int, name: str, result: str, findings: str | None, com
             saved = con.execute("UPDATE reviews SET result = ?, findings = ?, changed_at = CURRENT_TIMESTAMP "
                                 f"WHERE id = ? AND reviewer = ? AND result IS NULL AND {NEWEST}",
                                 (result, findings, number, name)).rowcount == 1
-        if not saved or result != "second":
-            return saved, 0
-        return saved, con.execute("INSERT INTO reviews (repo, remote, branch, base_sha, commit_sha, brief, author) SELECT repo, "
-                                  "remote, branch, base_sha, commit_sha, brief, author FROM reviews WHERE id = ?", (number,)).lastrowid
+        return saved
 
 
 def answers(row: dict, result: str) -> list[str]:

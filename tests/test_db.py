@@ -235,7 +235,7 @@ class FreezeTest(RepoCase):
             self.assertEqual(con.execute("SELECT head, handoff, needs_review FROM goals WHERE id = 1").fetchone(), ("h", None, None))
             self.assertLessEqual({"idle_since", "caller"}, {row[1] for row in con.execute("PRAGMA table_info(agents)")})
             round_cols = [(row[1], row[5]) for row in con.execute("PRAGMA table_info(rounds)")]
-            self.assertEqual(round_cols, [("review_id", 1), ("number", 2), ("commit_sha", 0), ("findings", 0), ("created_at", 0)])
+            self.assertEqual(round_cols, [("review_id", 1), ("number", 2), ("commit_sha", 0), ("findings", 0), ("created_at", 0), ("reviewer", 0)])
             con.execute("INSERT INTO tasks (id, goal_id, title, done_when) VALUES (2, 1, 'legacy', 'd')")
             rows = con.execute("SELECT id, task_repo FROM tasks ORDER BY id").fetchall()
             self.assertEqual(rows, [(1, None), (2, None)])

@@ -6,7 +6,7 @@ import time
 from . import allow, db, mail, merge, notes, pr, push, repos, risk, shell, syntax
 from .config import enabled, for_path, matches, remembered, resolve, sealed_below, spellings, under
 from .event import Decision, Event, strongest
-from .rules import private, protected
+from .rules import misnamed, private, protected
 
 BACK = re.compile(r"\b(?:cd|chdir|sl|set-location)\s+(?:-(?=[\s;|&)]|$)|[\"']?[$`])", re.I)
 FIRST_CD = re.compile(r"(?:(?:[^()|]|\|(?!\|))*?(?:;|&&|\n))??\s*(?:cd|set-location)\s", re.I)
@@ -25,7 +25,7 @@ def check_file(event: Event) -> Decision:
     if enabled(cfg, "firewall") and matches(path, cfg["firewall"]):
         return Decision("deny", f"agent-guard: {path} is firewalled by .agents/guard.toml.")
     if event.tool != "read" and enabled(cfg, "protected") and protected(path, cfg):
-        return Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
+        return misnamed(path, cfg) or Decision("force_ask", f"agent-guard: {path} is a protected rules file; manual review required.")
     return private_file(event)
 
 

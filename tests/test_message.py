@@ -157,10 +157,10 @@ class MessageTest(RepoCase):
             self.assertIn("1  ", self.call("list"))
             self.call("send", "--as", ME, code=1)
 
-    def test_hard_text_is_not_saved(self):
+    def test_hard_text_is_saved_with_a_warning(self):
         self.score.return_value = {"passed": False, "problems": [{"rule": "r", "line": 1, "fix": "Cut it."}]}
-        self.assertIn("Cut it.", self.send("--to", YOU, code=1))
-        self.assertEqual(db.rows("SELECT * FROM messages"), [])
+        self.assertIn("Cut it.", self.send("--to", YOU))
+        self.assertEqual(len(db.rows("SELECT * FROM messages")), 1)
 
     def test_a_message_ends_a_wait(self):
         db.rows("INSERT INTO goals (title, done_when, repo, head) VALUES ('g', 'd', ?, ?)", self.repo.as_posix(), ME)

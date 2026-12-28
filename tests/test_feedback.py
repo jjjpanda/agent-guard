@@ -47,6 +47,14 @@ class FeedbackTest(RepoCase):
         self.assertIn("closed", self.call("show", 1))
         self.call("show", 2, code=1)
 
+    def test_the_messages_name_the_repo_flag(self):
+        self.assertIn("--repo <the repo it is about>", brevity.session_prompt(str(self.repo)))
+        out = io.StringIO()
+        out.reconfigure = lambda **_: None
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(feedback.main(["add", "--as", "codex-0001", "--repo", str(self.repo.parent)]), 1)
+        self.assertIn("with --repo <the repo it is about>", out.getvalue())
+
     def test_every_part_is_needed(self):
         for part in GOOD:
             for bad in (GOOD | {part: " "}, {k: v for k, v in GOOD.items() if k != part}):

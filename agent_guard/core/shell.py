@@ -14,7 +14,7 @@ from .config import (
     spellings,
 )
 from .event import Decision
-from .rules import private, protected
+from .rules import misnamed, private, protected
 
 MOVES = {"mv", "move", "move-item", "mi"}
 TARGET_DIRECTORY = {"cp", "mv", "install", "ln"}
@@ -406,7 +406,7 @@ def written_path(path: str, cfg: dict) -> Decision | None:
     if enabled(cfg, "firewall") and sealed_below(path, cfg["firewall"]):
         return Decision("deny", f"agent-guard: {path} contains firewalled path(s); mutation blocked.")
     if enabled(cfg, "protected") and protected(path, cfg):
-        return Decision("force_ask", f"agent-guard: shell write to protected file {path}; manual review required.")
+        return misnamed(path, cfg) or Decision("force_ask", f"agent-guard: shell write to protected file {path}; manual review required.")
     return None
 
 

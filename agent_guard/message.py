@@ -104,9 +104,6 @@ def main(argv: list[str]) -> int:
         if root is None and args.command == "send":
             raise ValueError(f"{args.repo} is not inside a git repo")
         args.run(root, args)
-    except drafts.Missed as missed:
-        print(f"agent-guard: {missed}\n  `{drafts.again('message', argv, args.name)}`", file=sys.stderr)
-        return 1
     except (sqlite3.Error, OSError, ValueError) as error:
         print(f"agent-guard: {error}", file=sys.stderr)
         return 1
