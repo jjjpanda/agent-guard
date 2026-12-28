@@ -40,3 +40,8 @@ MERGE = """To merge a task that is done, and drop its folder:
   {merged}
 To send it back, write why to {file}, and run:
   {free}"""
+
+NO_TASK = """
+No task is left. Add more, or if the goal is met, end it:
+  `{finish}`
+If you open a PR, stop there. Don't chain merge or `team finish`."""

@@ -11,6 +11,7 @@ from pathlib import Path
 from ..core.config import under
 from ..core.verification import Tool
 from ..scanners import on_path
+from .locking import test_slot
 
 PACING = (
     "For heavy work (backtests, big data), own the feature: "
@@ -101,10 +102,13 @@ def bounded(command: str, root: Path, budget: float, env: dict[str, str] | None 
         raise
 
 
-def run_tests(root: Path, cfg: dict, tests: tuple[list[str], list[str]]) -> tuple[list[str], list[str]]:
+def run_tests(root: Path, cfg: dict, tests: tuple[list[str], list[str]], *, serialize=False) -> tuple[list[str], list[str]]:
     commands, errors = tests[0], list(tests[1])
     if not commands and not errors:
         return [], ["no test command found; tests skipped"]
+    if serialize:
+        with test_slot():
+            return run_tests(root, cfg, tests)
     budget = cfg["test_timeout"]
     env = test_env(root)
     path = next((v for k, v in env.items() if k.upper() == "PATH"), None)
