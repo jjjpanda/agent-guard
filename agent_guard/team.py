@@ -15,7 +15,7 @@ from .gate import file_checks
 from .gate.files import git, new_since, toplevel
 from .review import APPS, NAME
 from .team_prs import USER, check_prs, revive, show_prs
-from .team_text import MERGE, PASS_ON, STOP, WORK
+from .team_text import MERGE, NO_TASK, PASS_ON, STOP, WORK
 from .worktrees import drop, has_branch, kept_elsewhere, make, place, quoted, run_git, set_up, used
 
 POLL = 3
@@ -685,26 +685,32 @@ def told(before: dict, now: dict) -> bool:
     return any((is_back, text) != before.get(number, (False, None)) and (is_back or text) for number, (is_back, text) in now.items())
 
 
+def open_reviews(repo: str, me: str) -> set[int]:
+    goals = db.rows(f"SELECT g.id FROM goals g WHERE {IN_GOAL} AND g.head = ? AND g.state = 'active'", repo, repo, me)
+    where = f"repo = ? AND branch = ? AND result IS NULL AND {db.NEWEST} AND {LATEST.format('reviews')}"
+    return {row["id"] for found in goals for target in goal_repos(found["id"])
+            for row in db.rows(f"SELECT id FROM reviews WHERE {where}", target, f"goal-{found['id']}")}
+
+
 def status(root: Path, args: argparse.Namespace) -> None:
     me, repo = args.name, repo_key(root)
     check_prs(repo, goal_repos, add_tasks)
-    end, before = time.monotonic() + args.wait, news(repo, me)
+    end, before, waiting = time.monotonic() + args.wait, news(repo, me), open_reviews(repo, me)
     if letter := mail.for_name(me):
         print(letter)
     else:
-        while time.monotonic() < end and head_tasks(repo, me, "open", "claimed") and not told(before, news(repo, me)):
-            if head_tasks(repo, me, "done"):
+        while time.monotonic() < end and (head_tasks(repo, me, "open", "claimed") or waiting) and not told(before, news(repo, me)):
+            if head_tasks(repo, me, "done") or not waiting <= open_reviews(repo, me):
                 break
             if letter := mail.for_name(me):
                 print(letter)
                 break
             pause(end, me, repo)
     show(repo, me)
-    if head_tasks(repo, me, "open", "claimed"):
+    if head_tasks(repo, me, "open", "claimed") or open_reviews(repo, me):
         print(f"\nTo wait for news: {wait_command(repo, me, 'status')}")
     elif active(repo, me) and not head_tasks(repo, me, "done", "back"):
-        print(f"\nNo task is left. Add more, or if the goal is met, end it:\n  `{command(repo, 'finish', '<goal>', '--as', me)}`"
-              "\nIf you open a PR, stop there. Don't chain merge or `team finish`.")
+        print(NO_TASK.format(finish=command(repo, "finish", "<goal>", "--as", me)))
 
 
 def agent_name(name: str) -> str:

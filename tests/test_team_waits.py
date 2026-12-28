@@ -251,3 +251,84 @@ class TeamWaitsTest(CommandCase):
         db.rows("UPDATE tasks SET state = 'claimed', worker = ?", self.TWO)
         self.assertIn("Task 1 of", self.ok(self.TWO, "take"))
 
+    def wait_and_act(self, act):
+        waiting = threading.Event()
+        real_pause = team.pause
+
+        def signal_pause(end, me, repo):
+            waiting.set()
+            real_pause(end, me, repo)
+
+        def trigger():
+            if not waiting.wait(5):
+                raise AssertionError("status never entered pause")
+            act()
+
+        with mock.patch.object(team, "pause", side_effect=signal_pause), ThreadPoolExecutor(1) as pool:
+            timer = pool.submit(trigger)
+            began = time.monotonic()
+            out = self.ok(self.HEAD, "status", "--wait", 30)
+            elapsed = time.monotonic() - began
+            timer.result()
+        return out, elapsed
+
+    def test_status_waits_for_an_open_review_and_wakes_on_answer(self):
+        goal = self.start("one")
+        self.take_and_prepare(self.ONE, 1)
+        self.hand_in(self.ONE, 1)
+        self.merge(goal, 1)
+        self.ok(self.HEAD, "merged", 1)
+        number = db.add_review(repo_key(self.repo), "origin", f"goal-{goal}", "b", "c1", "brief", self.HEAD)
+        out = self.ok(self.HEAD, "status")
+        self.assertIn("To wait for news", out)
+        self.assertNotIn("No task is left", out)
+
+        def answer():
+            db.take_review(number, self.TWO)
+            db.answer_review(number, self.TWO, "pass", None)
+
+        out, elapsed = self.wait_and_act(answer)
+        self.assertLess(elapsed, 10)
+        self.assertNotIn("To wait for news", out)
+        self.assertIn("No task is left", out)
+
+    def test_status_waits_for_a_review_in_a_second_repo(self):
+        other = self.repo.parent / "other"
+        other.mkdir()
+        self.git("-C", str(other), "init", "-q")
+        self.git("-C", str(other), "config", "user.name", "Test")
+        self.git("-C", str(other), "config", "user.email", "test@users.noreply.github.com")
+        (other / "b.py").write_text("z = 1\n", encoding="utf-8")
+        self.git("-C", str(other), "add", "-A")
+        self.git("-C", str(other), "commit", "-q", "--no-verify", "-m", "init")
+        goal = self.start()
+        self.ok(self.HEAD, "tasks", goal, self.file([{"title": "other", "done_when": "ok", "repo": str(other)}]))
+        self.ok(self.ONE, "take", repo=other)
+        self.ok(self.HEAD, "free", 1, repo=other)
+        db.rows("UPDATE tasks SET state = 'merged', worker = ?", self.ONE)
+        number = db.add_review(repo_key(other), "origin", f"goal-{goal}", "b", "c1", "brief", self.HEAD)
+        out = self.ok(self.HEAD, "status")
+        self.assertIn("To wait for news", out)
+        self.assertNotIn("No task is left", out)
+
+        def answer():
+            db.take_review(number, self.TWO)
+            db.answer_review(number, self.TWO, "pass", None)
+
+        out, elapsed = self.wait_and_act(answer)
+        self.assertLess(elapsed, 10)
+        self.assertNotIn("To wait for news", out)
+        self.assertIn("No task is left", out)
+
+    def test_status_ignores_a_replaced_review(self):
+        goal = self.start()
+        repo = repo_key(self.repo)
+        db.add_review(repo, "origin", f"goal-{goal}", "b", "c1", "old", self.HEAD)
+        new = db.add_review(repo, "origin", f"goal-{goal}", "b", "c2", "new", self.HEAD)
+        db.take_review(new, self.TWO)
+        db.answer_review(new, self.TWO, "pass", None)
+        with mock.patch.object(team, "pause", side_effect=AssertionError("should not wait")):
+            out = self.ok(self.HEAD, "status", "--wait", 30)
+        self.assertNotIn("To wait for news", out)
+        self.assertIn("No task is left", out)
+

@@ -128,7 +128,7 @@ def check(root: Path, cfg: dict, mode: str, plan: verification.Plan, *, remote: 
         failed["plugins"] += len(found)
         errors, warnings = errors + found, warnings + warned
     if plan.tests and not errors:
-        found, warned = tools.run_tests(root, cfg, plan.tests)
+        found, warned = tools.run_tests(root, cfg, plan.tests, serialize=mode == "push")
         failed["tests"] += len(found)
         errors, warnings = errors + found, warnings + warned
     return errors, warnings
