@@ -79,9 +79,12 @@ def pre_output(decision: Decision) -> dict:
 
 def pre_invocation(payload: dict) -> dict:
     session = payload.get("conversationId", "")
-    messages = [*loop.take_warnings(session), db.freeze_note("antigravity", session)]
     cwd = payload.get("cwd", "")
-    if payload.get("invocationNum", 0) == 0:
+    user_prompt = payload.get("invocationNum", 0) == 0
+    if user_prompt:
+        db.clear_stopped("antigravity", session)
+    messages = [*loop.take_warnings(session), db.freeze_note("antigravity", session)]
+    if user_prompt:
         if payload.get("initialNumSteps", 0) <= 1:
             messages += [brevity.session_prompt(cwd), notes.start(cwd, session), sync_global(cwd)]
         messages.append(brevity.prompt(cwd))

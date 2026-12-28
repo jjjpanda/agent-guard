@@ -279,7 +279,9 @@ This example expects a built `bin/app` and an existing `scripts/project_check.py
 A check stops itself after 10 seconds and blocks the call, without prompting the user or saving a freeze.
 If the guard can't start or locks up Python itself, the app cuts it off at 15 seconds.
 The guard logs each shell command and edit in `~/.agents/state/agent-guard.db` before it judges it, and clears it after.
+A new user prompt drops that session's unreported calls under 15 seconds old, since a stopped command leaves one behind.
 A call still there after 60 seconds counts as frozen. The agent is told with each new message until it saves a report.
+If the user waits over 15 seconds before the next prompt, a stopped command can still look frozen, so the note mentions both.
 
 - `python -I -S guard.py freezes` lists frozen calls and their reports.
 - `python -I -S guard.py report <id> <file>` saves a report.
