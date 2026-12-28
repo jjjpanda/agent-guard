@@ -503,7 +503,7 @@ class GuardTest(RepoCase):
                     for command in (f'echo hi > "{var}/name.py"', f'Set-Content -LiteralPath "{var}/name.py" -Value hi'):
                         self.assertEqual(screen(Event("bash", command=command, cwd=str(GUARD_ROOT))).action, "pass", command)
                     command = f'echo hi > "{var}/agent-guard/state.json"'
-                    self.assertEqual(decide(Event("bash", command=command, cwd=str(GUARD_ROOT))).action, "force_ask", command)
+                    self.assertEqual(decide(Event("bash", command=command, cwd=str(GUARD_ROOT))).action, "deny", command)
 
     def test_leak_user_boundary(self):
         regexes = leak.patterns(load(None), {"user": "bob"})

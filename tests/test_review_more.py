@@ -68,7 +68,7 @@ class ReviewMoreTest(ReviewCase):
         self.assertEqual(json.loads(db.review(number)["findings"]), FOUND)
         self.assertEqual([call.args[0] for call in self.score.call_args_list], ["Make x right → done", "x is wrong\n\nb.py expects 2"])
 
-    def test_text_that_misses_strata_is_not_saved(self):
+    def test_a_miss_refuses_the_brief_and_only_warns_on_findings(self):
         miss = {"passed": False, "problems": [{"rule": "r", "line": None, "fix": "Cut it."}]}
         self.score.return_value = miss
         brief = self.note("goal")
@@ -81,9 +81,10 @@ class ReviewMoreTest(ReviewCase):
         self.ok("take", 1, "--as", "codex-7f3a")
         self.score.return_value = miss
         found = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
-        self.assertIn("Finding 1:\n- All of it: Cut it.", self.refused("answer", 1, "--as", "codex-7f3a", "findings", "--findings", found))
-        self.assertIsNone(db.review(1)["result"])
-        self.assertTrue(draft("codex-7f3a", "json").exists())
+        self.assertIn("Finding 1:\n- All of it: Cut it.", self.ok("round", 1, "--as", "codex-7f3a", "--findings", found))
+        self.assertIn("Finding 1:\n- All of it: Cut it.", self.ok("answer", 1, "--as", "codex-7f3a", "findings", "--findings", found))
+        self.assertEqual(db.review(1)["result"], "findings")
+        self.assertFalse(draft("codex-7f3a", "json").exists())
 
     def test_each_ask_names_its_own_draft(self):
         drafts = [re.search(r"--brief \"(\S+)\"", self.push("git push").reason)[1] for _ in range(2)]

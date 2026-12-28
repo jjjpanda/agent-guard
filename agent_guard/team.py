@@ -15,6 +15,7 @@ from .gate import file_checks
 from .gate.files import git, new_since, toplevel
 from .review import APPS, NAME
 from .team_prs import USER, check_prs, revive, show_prs
+from .team_text import MERGE, PASS_ON, STOP, WORK
 from .worktrees import drop, has_branch, kept_elsewhere, make, place, quoted, run_git, set_up, used
 
 POLL = 3
@@ -37,46 +38,6 @@ OLD = (f"DELETE FROM agents WHERE name <> ? AND last_seen < datetime('now', '{NA
        "AND NOT EXISTS (SELECT 1 FROM reviews WHERE agents.name IN (author, reviewer) AND result IS NULL "
        f"AND {db.NEWEST} AND {LATEST.format('reviews')})")
 QUIET = "CAST(strftime('%s', 'now') - strftime('%s', max({})) AS INTEGER)"
-
-PASS_ON = """You are {name}. Task {id} of goal {goal_id}: {title}
-
-Do this task yourself by running the folder command below.
-Only as a last resort, with the user's approval, start a fresh helper,
-a new agent with a shell that sees none of this chat, and tell it only this:
-  Run `{folder}` and do what it says.
-If you do it yourself, then run `{leave}` and stop, and ask the user for a new chat. Don't take another task.
-
-When the helper ends, check that the task is handed in or handed back: `{status}`
-Run `{leave}` and stop if you have worked directly on a task, or under 50% context is left; only subagent-only workers keep going.
-Only then take the next task: `{take}`"""
-
-WORK = """You are {name}. Task {id} of goal {goal_id}: {title}
-
-Folder: {folder}
-Branch: task-{id}
-
-Done when:
-{done_when}
-
-The goal: {goal}
-{goal_done}
-{note}
-1. Work only in that folder. Use full paths or `git -C "{folder}"`, since a `cd` may not last.{again}
-2. Commit there. You may undo your own work there freely. Files that Git ignores are deleted with the folder,
-   so copy any result you need out of it, and say where in the next step.
-3. Write what you did, and how you checked it, to {file}, in short, plain lines. Then run:
-   `{done}`
-
-Stuck? Do the parts you can, and ask the user if they are there. Save why in that file, and run:
-   `{stuck}`
-Only if nothing more can be done, or the task is too big, write why or how to split it, and run:
-   `{back}`"""
-
-MERGE = """To merge a task that is done, and drop its folder:
-{merges}
-  {merged}
-To send it back, write why to {file}, and run:
-  {free}"""
 
 
 def command(root, *args) -> str:
@@ -143,7 +104,7 @@ def my_task(number: int, me: str) -> dict:
     task = one_task(number)
     if task["state"] != "claimed" or task["worker"] != me:
         raise ValueError(f"task {number} isn't yours any more. It is {task['state']}"
-                         + (f", with {task['worker']}." if task["worker"] else ".") + " Run `team take` for the next one")
+                         + (f", with {task['worker']}." if task["worker"] else ".") + " Tell the user, and stop, unless they asked you to keep going")
     return task
 
 
@@ -193,12 +154,17 @@ def claim(repo: str, me: str, number: int | None = None, watch: tuple[str, ...] 
     return holding(me)
 
 
-def claim_review(repo: str, me: str, watch: tuple[str, ...] = ()) -> int | None:
+def held_review(repo: str, me: str, watch: tuple[str, ...] = ()) -> int | None:
     repo = db.scope(repo, watch)
     begun = db.rows(f"SELECT id FROM reviews WHERE {db.at('repo', watch)} AND reviewer = ? AND result IS NULL AND {db.NEWEST} "
                     f"AND {LATEST.format('reviews')} ORDER BY id", repo, me)
-    if begun:
-        return begun[0]["id"]
+    return begun[0]["id"] if begun else None
+
+
+def claim_review(repo: str, me: str, watch: tuple[str, ...] = ()) -> int | None:
+    if begun := held_review(repo, me, watch):
+        return begun
+    repo = db.scope(repo, watch)
     found = db.rows(f"SELECT id FROM reviews AS r WHERE {db.at('r.repo', watch)} AND r.reviewer IS NULL AND r.author <> ? "
                     f"AND NOT {WORKED.format(me='?')} AND {LATEST.format('r')} ORDER BY id", repo, me, me)
     return next((row["id"] for row in found if db.take_review(row["id"], me)), None)
@@ -309,8 +275,11 @@ def stop_or_wait(root: Path, me: str, live, ended: bool, limit: int, late: bool)
 def hand_over(task: dict, me: str, take_repo: Path | str | None = None) -> None:
     print(PASS_ON.format(**task | {"name": me, "folder": command(task["repo"], "folder", task["id"], "--as", me),
                                   "status": command(task["repo"], "status", "--as", me),
-                                  "leave": command(take_repo or task["repo"], "leave", "--as", me),
-                                  "take": command(take_repo or task["repo"], "take", "--as", me)}))
+                                  "after": stop_steps(take_repo or task["repo"], me)}))
+
+
+def stop_steps(root: Path | str, me: str) -> str:
+    return STOP.format(leave=command(root, "leave", "--as", me), take=f"`{command(root, 'take', '--as', me)}`")
 
 
 def folder(root: Path, args: argparse.Namespace) -> None:
@@ -353,9 +322,7 @@ def give_review(root: Path, me: str, number: int, watch: tuple[str, ...]) -> Non
     else:
         raise ValueError(f"you hold review {number}, but no folder has {row['branch']} checked out. "
                          f"Check it out in a folder of {repo.as_posix()}, then take again.")
-    print("\nStop after this review if you have worked directly on a task, or under 50% context is left.")
-    print(f"Before stopping, run `{command(root, 'leave', '--as', me)}`.")
-    print(f"Only subagent-only workers take the next task: `{command(root, 'take', '--as', me)}`")
+    print(f"\nAfter this review:\n{stop_steps(root, me)}")
 
 
 def next_work(root: Path, repo: str, me: str, want: int | None, watch: tuple[str, ...]) -> bool:
@@ -366,6 +333,9 @@ def next_work(root: Path, repo: str, me: str, want: int | None, watch: tuple[str
         hand_over(task, me, root if watch else None)
         return True
     if (left := low_context(me)) is not None:
+        if number := held_review(repo, me, watch):
+            give_review(root, me, number, watch)
+            return True
         leave(root, argparse.Namespace(name=me))
         print(f"Only {left}% of your context is left. Stop here, and ask the user for a new chat.")
         return True
@@ -415,7 +385,12 @@ def done(root: Path, args: argparse.Namespace) -> None:
         raise ValueError("\n".join([*errors, f"Task {task['id']} is still yours. Fix these, commit, and run this again."]))
     change(task, state="done", result=drafts.text(root, args.file))
     drafts.drop(args.file)
-    print(f"Task {task['id']} is handed in. Stop here.")
+    handed(root, task["id"], "in", args.name)
+
+
+def handed(root: Path, number: int, way: str, me: str) -> None:
+    print(f"Task {number} is handed {way}. A helper only reports back. Otherwise:")
+    print(STOP.format(leave=command(root, "leave", "--as", me), take=f"your last `team take` command with `--as {me}`"))
 
 
 def note(root: Path, args: argparse.Namespace) -> None:
@@ -428,7 +403,7 @@ def note(root: Path, args: argparse.Namespace) -> None:
 def back(root: Path, args: argparse.Namespace) -> None:
     change(my_task(args.task, args.name), state="back", note=drafts.text(root, args.file))
     drafts.drop(args.file)
-    print(f"Task {args.task} is handed back. Stop here.")
+    handed(root, args.task, "back", args.name)
 
 
 def goal(root: Path, args: argparse.Namespace) -> None:
@@ -440,7 +415,7 @@ def goal(root: Path, args: argparse.Namespace) -> None:
         print(f"Write the goal to {file}, in short, plain lines: its title on the first line, and what done means below.\nThen run:\n"
               f"  `{command(root, 'goal', file, '--as', me)}`")
         return
-    title, _, done_when = drafts.text(root, args.file).partition("\n")
+    title, _, done_when = drafts.text(root, args.file, strict=True).partition("\n")
     if not done_when.strip():
         raise ValueError(f"{args.file} needs the goal on its first line, and what done means below it")
     commit = (git(root, "rev-parse", "--verify", "-q", "HEAD") or "").strip()
@@ -514,10 +489,20 @@ def free(root: Path, args: argparse.Namespace) -> None:
     tell_head(repo_key(root), args.name)
 
 
+def free_reviews(con: sqlite3.Connection, name: str, here: str = "1", repos: list[str] | tuple = ()) -> bool:
+    found = con.execute("UPDATE reviews SET reviewer = NULL, changed_at = CURRENT_TIMESTAMP "
+                        f"WHERE reviewer = ? AND result IS NULL AND {db.NEWEST} AND {here} RETURNING id", (name, *repos)).fetchall()
+    for number, in found:
+        con.execute("UPDATE rounds SET reviewer = ? WHERE review_id = ? AND reviewer IS NULL", (name, number))
+        print(f"Review {number} is open again. Its saved rounds are kept.")
+    return bool(found)
+
+
 def leave(root: Path, args: argparse.Namespace) -> None:
     with db.opened() as con:
         tasks = con.execute("UPDATE tasks SET state = 'open', past = trim(past || ' ' || worker), worker = NULL, "
                             "changed_at = CURRENT_TIMESTAMP WHERE state = 'claimed' AND worker = ? RETURNING id", (args.name,)).fetchall()
+        free_reviews(con, args.name)
         con.execute("DELETE FROM agents WHERE name = ?", (args.name,))
     for task in tasks:
         print(f"Task {task[0]} is open again. Its folder is kept.")
@@ -533,7 +518,10 @@ def clear(root: Path, args: argparse.Namespace) -> None:
         reopen(head_task(task["id"], task["repo"] if args.name == USER else repo, args.name, "claimed"))
         print(f"Task {task['id']} is open again.")
     repos, here = nearby(repo, goals)
-    if not db.rows(f"DELETE FROM agents WHERE name = ? AND {here} RETURNING name", args.agent, *repos) and not task:
+    with db.opened() as con:
+        gone = con.execute(f"DELETE FROM agents WHERE name = ? AND {here} RETURNING repo", (args.agent, *repos)).fetchall()
+        reviews = free_reviews(con, args.agent, f"({here} OR watches(repo, ?))", [*repos, gone[0][0] if gone else ""])
+    if not (gone or task or reviews):
         raise ValueError(f"there is no agent {args.agent} in {repo}")
     print(f"{args.agent} is cleared.")
     tell_head(repo, args.name)
@@ -570,7 +558,7 @@ def head(root: Path, args: argparse.Namespace) -> None:
 def ask_review(root: Path, args: argparse.Namespace) -> None:
     repo = repo_key(root)
     found = one_goal(args.goal, repo, args.name)
-    text = drafts.text(root, args.file)
+    text = drafts.text(root, args.file, strict=True)
     branch = f"goal-{args.goal}"
     for target in goal_repos(args.goal):
         if has_branch(target, branch):

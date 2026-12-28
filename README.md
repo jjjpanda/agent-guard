@@ -123,7 +123,7 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 | `ask <remote> --as <name> --brief <file>` | Opens a review of the current commit, and says what to tell the reviewer |
 | `take <number> --as <name>` | Claims it, and prints the commits, the goal and what to do |
 | `round <number> --as <name> [--findings <file>]` | Saves one round |
-| `answer <number> --as <name> <answer>` | Saves `pass`, `skip`, `second`, or `findings --findings <file>` |
+| `answer <number> --as <name> <answer>` | Saves `pass`, `skip`, or `findings --findings <file>` |
 | `show <number>` | Prints everything about it |
 
 - **Name:** give your app, such as `codex`, and you get a name such as `codex-7f3a`. Use that from then on.
@@ -133,6 +133,7 @@ A fresh agent, in any app, looks at each push after the checks pass. All command
 - **Setting:** `review_loop` in `guard.toml` is on by default, as your standing yes to these helpers. A repo can turn it off, but never on.
 - **Workers:** a [team](#shared-work) worker runs the loop itself. With the loop off, a fresh helper reviews. If none can start, you get a line to paste in a new chat.
 - **Findings left:** the lead asks you before each extra reviewer, even after a rebase or PR comment. Once you agree, it adds `--approved` to `ask`.
+- **Can't finish:** the reviewer runs `team leave`, so another can take the review. It sees the saved rounds, and gets three of its own.
 - **Rounds:** `show` and `team status` list them. A round and a `pass` need the reviewed branch checked out.
 - **Files:** the brief and findings are [drafts](#drafts).
 
@@ -148,18 +149,18 @@ One head agent splits a goal into tasks, and agents in any app take them. All co
 | Head | `split <task> <file>` | Replaces a task that was handed back with smaller ones; keeps its repo unless `repo` is set |
 | Head | `merged <task>` | Checks that the branch is merged, then drops the task's folder |
 | Head | `free <task> [file]` | Opens a task again, with a note |
-| Head | `clear <agent>` | Removes a dead agent, and opens its task again |
+| Head | `clear <agent>` | Removes a dead agent, and opens its task and review again. Saved review rounds stay |
 | Head | `stop <goal>`, `finish <goal>` | Ends a goal |
 | Head | `handoff <goal> <file>` | Saves a handoff note and releases the goal to Needs lead |
 | Head | `review <goal> <file>` | Marks the goal for a new review, with a note |
 | Worker | `take [task] [--wait <seconds>]` | Claims a task or shows the one you hold. If none is open, takes a review of someone else's work |
 | Worker | `folder <task>` | Makes your task's folder and branch. Each run prints the work steps |
 | Worker | `done`, `note`, `back` `<task> <file>` | Hands in the result, saves why it is stuck, or hands the task back. `done` first runs file checks on added lines |
-| Worker | `leave` | Leaves the queue. Its open task can be taken again. Its open review stays assigned to it |
+| Worker | `leave` | Leaves the queue. Its open task and review can be taken again. Saved review rounds stay |
 | User | `start <goal>`, `head <goal> <name>` | Restarts a stopped goal, or picks a new head. Always asks |
 
 - **Folders:** goal 3 is on branch `goal-3` in `<repo>/.worktrees/goal-3`. After `take 12`, run `folder 12` to make branch `task-12` and its folder beside `goal-3`. Git ignores both folders. If `folder` fails, you keep the task and can try again.
-- **Workers:** a worker does its task itself, then runs `leave` and asks for a new chat. Only as a last resort, with your approval, it starts a fresh helper that sees none of the chat. After checking the helper's result, it can take the next task, unless it has worked on a task itself or has under 50% context left.
+- **Workers:** a worker does one task or review, tells you the result, runs `leave` and stops. It takes more only if you asked, such as with `/team-worker keep going`. Until its first job, it waits. It does its task itself. Only as a last resort, with your approval, it starts a fresh helper that sees none of the chat. A worker with under 50% context left takes nothing new.
 - **Many repos:** a task in `tasks` or `split` can name another git repo with `"repo"`. That repo gets its own `goal-<number>` branch and folder when its first task is added. `team status` shows the whole goal from any of its repos. `take --repo <path>` gives out only tasks for that repo, or for any repo inside `<path>` when it is a plain folder. Junctions and symlinks one or two levels down count too.
 - **Setup:** in trusted repos, `folder` runs `setup_command` once when it makes the task folder. To install packages, for example, set `setup_command = "npm ci"` in the repo's `.agents/guard.toml`.
 - **Idle workers:** a worker that finds no task or review for 1.5 hours stops, and tells you. To change that, set `worker_idle_limit`, in seconds, in `guard.toml`. A head that waits has no limit.
@@ -206,7 +207,12 @@ Goals, tasks, notes, results, briefs, findings, feedback and messages are kept o
 1. The agent writes its text to the draft the guard names, such as `draft-codex-7f3a.md`, in the temp folder `agent-guard`.
 2. [strata](#reply-complexity) checks each section, task or finding, with looser limits than a reply.
 3. If it passes, the guard saves the text and deletes the draft.
-4. If it fails, nothing is saved. The draft stays, and the guard says what to fix and what to run.
+4. If it fails, it depends on who mostly reads the text:
+
+| Read by | Kinds | On a miss |
+|---|---|---|
+| Agents | Review findings, task results, notes, hand-backs, task lists, handoffs, messages | Saved, with the hints as a warning |
+| People (strict) | Goals, review briefs, `team review` notes, feedback, pull request text | Refused. A draft stays, and the guard says what to fix |
 
 - If strata is off, missing or broken, the text is saved, and the guard says it wasn't checked.
 - A file from another place works too, and is never deleted.

@@ -1,8 +1,10 @@
+import contextlib
+import io
 import json
 from pathlib import Path
 from unittest import mock
 
-from agent_guard import cli, squash
+from agent_guard import cli, squash, team
 from agent_guard.core import config, db
 from agent_guard.core.config import repo_key
 
@@ -147,16 +149,64 @@ class ReviewLoopTest(ReviewCase):
         self.assertEqual(row["commit_sha"], own_sha)
         self.assertEqual(json.loads(row["findings"]), FOUND)
 
-    def test_skip_and_second_keep_own_commit(self):
-        for answer_kind in ("skip", "second"):
-            with self.subTest(answer_kind):
-                number = self.ask()
-                own_sha = db.review(number)["commit_sha"]
-                self.ok("take", number, "--as", "codex-7f3a")
-                self.save("a.py", f"x = '{answer_kind}'\n")
-                self.ok("answer", number, "--as", "codex-7f3a", answer_kind)
-                self.assertEqual(db.review(number)["commit_sha"], own_sha)
-                self.assertEqual(self.gate("--push", "origin")[0], 0)
+    def leave(self, name):
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", newline="")
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(team.main(["leave", "--as", name, "--repo", str(self.repo)]), 0)
+        out.flush()
+        return out.buffer.getvalue().decode()
+
+    def test_leave_opens_the_review_for_another_worker(self):
+        number = self.ask()
+        self.assertIn("team leave --as codex-7f3a", self.ok("take", number, "--as", "codex-7f3a"))
+        for _ in range(3):
+            f = self.note(json.dumps(FOUND), "draft-codex-7f3a.json")
+            self.ok("round", number, "--as", "codex-7f3a", "--findings", f)
+        self.assertIn(f"Review {number} is open again", self.leave("codex-7f3a"))
+        self.refused("round", number, "--as", "codex-7f3a")
+
+        out = self.ok("take", number, "--as", "codex-0002")
+        self.assertIn("Rounds already saved for this review:\nRound 1", out)
+        self.assertIn("Round 3", out)
+        self.assertIn("save at least one round", self.refused("answer", number, "--as", "codex-0002", "pass"))
+        self.ok("round", number, "--as", "codex-0002")
+        self.ok("answer", number, "--as", "codex-0002", "pass")
+        self.assertEqual([saved["number"] for saved in db.rounds(number)], [1, 2, 3, 4])
+
+        before = db.review(number)
+        self.leave("codex-0002")
+        self.assertEqual(db.review(number), before)
+
+    def test_only_the_last_reviewers_rounds_count_at_push(self):
+        number = self.ask()
+        for name, count in (("codex-7f3a", 3), ("codex-0002", 1)):
+            self.ok("take", number, "--as", name)
+            for _ in range(count):
+                self.ok("round", number, "--as", name, "--findings", self.note(json.dumps(FOUND), f"draft-{name}.json"))
+            if name == "codex-7f3a":
+                self.leave(name)
+        self.ok("answer", number, "--as", "codex-0002", "findings", "--findings", self.note(json.dumps(FOUND), "draft-codex-0002.json"))
+        found = self.push("git push")
+        self.assertEqual(found.action, "deny")
+        self.assertIn("1 of 3 rounds", found.reason)
+
+    def test_rounds_without_a_reviewer_stay_with_the_one_who_is_freed(self):
+        number = self.ask()
+        self.ok("take", number, "--as", "codex-7f3a")
+        self.ok("round", number, "--as", "codex-7f3a")
+        db.rows("UPDATE rounds SET reviewer = NULL")
+        self.leave("codex-7f3a")
+        self.ok("take", number, "--as", "codex-0002")
+        self.assertEqual(db.rounds(number, "codex-0002"), [])
+        self.assertEqual(len(db.rounds(number, "codex-7f3a")), 1)
+
+    def test_skip_keeps_own_commit(self):
+        number = self.ask()
+        own_sha = db.review(number)["commit_sha"]
+        self.ok("take", number, "--as", "codex-7f3a")
+        self.save("a.py", "x = 'skip'\n")
+        self.ok("answer", number, "--as", "codex-7f3a", "skip")
+        self.assertEqual(db.review(number)["commit_sha"], own_sha)
 
     def _add_goal(self, needs_review=None):
         with db.opened() as con:

@@ -244,7 +244,7 @@ def unreviewed(root: Path, remote: str, branch: str, commit: str, row: dict | No
         if row["round"] >= ROUNDS:
             return ""
         if for_path(str(root)).get("review_loop", True):
-            saved_rounds = db.rounds(row["id"])
+            saved_rounds = db.rounds(row["id"], row["reviewer"])
             if len(saved_rounds) >= ROUNDS:
                 return ""
             ask_approved = allow.guard_command("review", "ask", remote, "--as", app, "--brief", file, "--approved", "--repo", folder)

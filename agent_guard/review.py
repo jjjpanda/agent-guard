@@ -52,12 +52,12 @@ Goal:
 {brief}
 {earlier}
 1. Look at the size of the change: `git -C "{folder}" diff --stat {base_sha} {commit_sha}`
-2. If it is only docs, or small and safe, answer `skip`. Agent rules, hooks and CI are never small.{second}
+2. If it is only docs, or small and safe, answer `skip`. Agent rules, hooks and CI are never small.
 3. Otherwise run the review-full skill in that folder, on the scope `{base_sha}..{commit_sha}`. Report every problem at once, not only the first. Nobody is there to answer questions.{tests}
    Write any findings to {file}, in short, plain lines.
 4. Don't change the repo. Save your answer with one of these:
 {answers}
-If the review failed, save no answer, and say so to whoever started you."""
+If you can't finish the review, save no answer. Run `{leave}`, so another worker can take it, and say so to whoever started you."""
 
 LOOP_TAKEN = """You are {name}. Review {id}: {commits} for {remote}/{branch}, in {folder}
 
@@ -67,12 +67,12 @@ Goal:
 `review_loop` is on. That is the user's standing yes to start fresh helpers for this loop.
 
 1. Look at the size of the change: `git -C "{folder}" diff --stat {base_sha} {commit_sha}`
-2. If it is only docs, or small and safe, answer `skip`. Agent rules, hooks and CI are never small.{second}
+2. If it is only docs, or small and safe, answer `skip`. Agent rules, hooks and CI are never small.
 3. In `{folder}`, run the pr-review-loop skill as its caller, with:
    - scope `{base_sha}..HEAD`, on local branch `{branch}`
    - round cap {max_rounds}
    - this command after each review: `{round_clean}`
-     Add `--findings <file>` when there are findings. If it rejects their wording, shorten them and rerun it.
+     Add `--findings <file>` when there are findings.
    Also tell each reviewer to report every problem at once.{tests}
 4. Run the checks on the last commit: `{gate}`
 5. Save your final answer. `pass` needs passing checks and a clean last round. For `findings`, first write what is still open to {file}, in short, plain lines.
@@ -80,9 +80,8 @@ Goal:
    If helpers rejected every finding left, have a new helper that took no part in the loop judge them. Give it the commit, the findings and the reasons.
    Only if it is sure of every rejection, write that round's findings to {file}, each with `"verdict": "rejected"` and a `reason`, and run `{judged}`. Otherwise answer `findings`, and the user decides.
 6. Tell whoever started you the result, once, and what is still open. Then stop. The next steps are the lead's.
-If the review failed, save no answer, and say so to whoever started you."""
+If you can't finish the review, save no answer. Run `{leave}`, so another worker can take it, and say so to whoever started you."""
 
-SECOND = " If it is risky, or too large for one look, answer `second`, and another reviewer looks too."
 NO_TESTS = " This project has no tests. Report that only if this change is complex enough to need some."
 
 
@@ -104,7 +103,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
         if command == "round":
             sub.add_argument("--findings", help="the JSON file from review-full (omit when clean)")
         if command == "answer":
-            sub.add_argument("result", choices=("pass", "skip", "findings", "second"))
+            sub.add_argument("result", choices=("pass", "skip", "findings"))
             sub.add_argument("--findings", help="the JSON file from review-full")
     return parser.parse_args(argv)
 
@@ -177,7 +176,7 @@ def ask(root: Path, args: argparse.Namespace) -> None:
         raise ValueError(push.unchecked(root, args.remote, branch, commit))
     goal = db.goal_of(branch, key)
     check_reask(root, args, key, branch)
-    number = db.add_review(key, args.remote, branch, base, commit, drafts.text(root, args.brief), args.name)
+    number = db.add_review(key, args.remote, branch, base, commit, drafts.text(root, args.brief, strict=True), args.name)
     if goal and goal["needs_review"]:
         db.clear_needs_review(goal["id"])
     drafts.drop(args.brief)
@@ -204,15 +203,16 @@ def pass_on(root: Path, name: str, number: int) -> None:
 def hand_over(root: Path, name: str, number: int) -> None:
     row = loaded(root, number)
     before = db.answers(row, "findings")
-    again = bool(db.answers(row, "second"))
     file = f'"{draft(name, "json").as_posix()}"'
-    forms = [("pass",), ("findings", "--findings", file), ("skip",), *([] if again else [("second",)])]
+    forms = [("pass",), ("findings", "--findings", file), ("skip",)]
     template = LOOP_TAKEN if for_path(str(root)).get("review_loop", True) else TAKEN
+    saved = "".join(f"\n{described(one)}" for one in db.rounds(number))
     print(template.format(**row | {
         "base_sha": joined(root, starts(root, row["remote"], row["commit_sha"])) or row["base_sha"],
         "name": name, "file": file, "max_rounds": MAX_ROUNDS, "folder": root.as_posix(), "commits": push.counted(root, row["commit_sha"], row["remote"]),
-        "earlier": "".join(f"\nAn earlier reviewer of these commits found:\n{push.listed(found)}\n" for found in before),
-        "second": "" if again else SECOND,
+        "earlier": "".join(f"\nAn earlier reviewer of these commits found:\n{push.listed(found)}\n" for found in before) + (
+            f"\nRounds already saved for this review:{saved}\n" if saved else ""),
+        "leave": guard_command("team", "leave", "--as", name, "--repo", f'"{root.as_posix()}"'),
         "tests": NO_TESTS if db.saved_check(row["repo"], row["remote"], row["commit_sha"])[0] == "no_tests" else "",
         "round_clean": command(root, "round", number, "--as", name),
         "gate": guard_command("gate", "--push", row["remote"], "--repo", f'"{root.as_posix()}"'),
@@ -223,17 +223,23 @@ def hand_over(root: Path, name: str, number: int) -> None:
         print("The base is Git's empty tree, since the remote has nothing yet.")
 
 
+def described(saved: dict) -> str:
+    head = f"Round {saved['number']} ({saved['commit_sha'][:7]})"
+    return f"{head}: findings\n{push.listed(saved['findings'], True)}" if saved["findings"] else f"{head}: clean"
+
+
 def save_round(root: Path, args: argparse.Namespace) -> None:
     row = loaded(root, args.number)
     if row["reviewer"] != args.name or row["result"] is not None:
         raise ValueError(f"{args.name} can't save a round for review {args.number}. Only its reviewer can, before answering.")
-    next_num = len(db.rounds(args.number)) + 1
-    if next_num > MAX_ROUNDS:
+    if len(db.rounds(args.number, args.name)) >= MAX_ROUNDS:
         raise ValueError(f"review {args.number} already has {MAX_ROUNDS} rounds; run the checks and answer now")
+    next_num = len(db.rounds(args.number)) + 1
     commit = reviewed_head(root, row)
     found = findings(root, args.findings) if args.findings else None
     if not db.save_round(args.number, args.name, next_num, commit, found):
         raise ValueError(f"{args.name} can't save a round for review {args.number}. Only its reviewer can, before answering.")
+    drafts.warn()
     kind = "findings" if found else "clean"
     print(f"Saved: review {args.number} round {next_num} at {commit[:7]} ({kind}).")
 
@@ -267,7 +273,7 @@ def check_loop_pass(root: Path, row: dict, saved_rounds: list[dict], commit: str
 
 def answer_commit(root: Path, row: dict, args: argparse.Namespace, found: str | None) -> str | None:
     loop = for_path(str(root)).get("review_loop", True)
-    saved_rounds = db.rounds(args.number)
+    saved_rounds = db.rounds(args.number, args.name)
     if args.result == "pass" and (loop or saved_rounds):
         if row["reviewer"] != args.name or row["result"] is not None:
             raise ValueError(f"{args.name} can't answer review {args.number}. Only its reviewer can, once, with the name "
@@ -305,26 +311,17 @@ def next_steps(root: Path, row: dict) -> str:
 
 def answer(root: Path, args: argparse.Namespace) -> None:
     row = loaded(root, args.number)
-    app = row["author"].split("-")[0]
     if args.result == "findings" and not args.findings or args.findings and args.result not in ("findings", "pass"):
         raise ValueError("give --findings <file> with the answer `findings`, or a `pass` over rejected findings")
     found = findings(root, args.findings) if args.findings else None
     target = answer_commit(root, row, args, found)
-    try:
-        saved, following = db.answer_review(args.number, args.name, args.result, found, target)
-    except sqlite3.IntegrityError as error:
-        raise ValueError("this commit already had a second reviewer; give a real answer") from error
+    saved = db.answer_review(args.number, args.name, args.result, found, target)
     if not saved:
         raise ValueError(f"{args.name} can't answer review {args.number}. Only its reviewer can, once, with the name "
                          "`review take` printed, and only if no newer review replaced it")
     drafts.drop(args.findings or str(draft(args.name, "json")))
     print(f"Saved: review {args.number} is {args.result}.")
-    if following:
-        print(f"Review {following} is open for another reviewer. Tell whoever started you:\n"
-              f"  Give the user this line to paste in a new chat: Run `"
-              f"{command(root, 'take', following, '--as', app)}` and do what it says.\n"
-              "Only as a last resort, with the user's approval, start another fresh helper.")
-    elif for_path(str(root)).get("review_loop", True):
+    if for_path(str(root)).get("review_loop", True):
         print("Tell whoever started you this result, once. The next steps are the lead's.")
         if found:
             print(("Rejected findings:\n" if args.result == "pass" else "") + push.listed(found, args.result == "pass"))
@@ -337,10 +334,7 @@ def show(root: Path, args: argparse.Namespace) -> None:
           f"for {row['remote']}/{row['branch']}\nAuthor: {row['author']}\nReviewer: {row['reviewer'] or 'nobody yet'}\n"
           f"Changed: {row['changed_at']} UTC\n\nGoal:\n{row['brief']}")
     for saved in db.rounds(row["id"]):
-        kind = "clean" if saved["findings"] is None else "findings"
-        print(f"\nRound {saved['number']} ({saved['commit_sha'][:7]}): {kind}")
-        if saved["findings"]:
-            print(push.listed(saved["findings"], True))
+        print(f"\n{described(saved)}")
     if row["findings"]:
         title = "Rejected findings" if row["result"] == "pass" else "Findings"
         print(f"\n{title}:\n{push.listed(row['findings'], True)}")

@@ -35,6 +35,8 @@ class LifecycleTest(CommandCase):
         self.ok(one, "leave")
         number = db.add_review(repo_key(self.repo), "origin", f"goal-{goal}", "base", "abc", "secret brief", head)
         db.take_review(number, self.TWO)
+        self.ok(self.TWO, "leave")
+        db.take_review(number, self.TWO)
         db.answer_review(number, self.TWO, "findings", "secret findings")
         self.ok(head, "finish", goal)
 
@@ -54,7 +56,8 @@ class LifecycleTest(CommandCase):
             task(2, "open", "claimed", one), task(2, "claimed", "done", one), task(2, "done", "merged", one),
             task(3, "open", "claimed", one), task(3, "claimed", "open", one),
             task(3, "open", "claimed", one), task(3, "claimed", "open", one),
-            review(None, "asked", head), review("asked", "taken", self.TWO), review("taken", "findings", self.TWO),
+            review(None, "asked", head), review("asked", "taken", self.TWO), review("taken", "asked", self.TWO),
+            review("asked", "taken", self.TWO), review("taken", "findings", self.TWO),
             ("goal", goal, goal, "active", "done", head),
         ])
         text = repr(db.rows("SELECT * FROM events"))

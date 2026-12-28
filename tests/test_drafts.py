@@ -1,12 +1,15 @@
+import io
 import os
 import sqlite3
 import subprocess
+from contextlib import redirect_stdout
 from unittest import mock
 
-from agent_guard import drafts, team
+from agent_guard import drafts, feedback, message, review, team
+from agent_guard.adapters import codex
 from agent_guard.core import brevity, db, prose
 from agent_guard.core.config import DEFAULTS, GUARD_ROOT, draft
-from agent_guard.core.event import Event
+from agent_guard.core.event import FIX, Event
 from agent_guard.core.guard import decide
 
 from .helpers import RepoCase
@@ -48,12 +51,44 @@ class SessionDraftTest(RepoCase):
 
     def test_temp_folder_blocks_state_writes_but_allows_drafts(self):
         for rel, action in (("draft.md", "pass"), ("draft-codex-0001.json", "pass"),
-                            ("state.json", "force_ask"), ("limits/draft-a.json", "force_ask")):
+                            ("state.json", "deny"), ("limits/draft-a.json", "force_ask")):
             path = self.state / rel
             for kind in ("write", "edit"):
                 self.assertEqual(decide(Event(kind, path=str(path), cwd=str(self.repo))).action, action, rel)
             command = f'Set-Content -LiteralPath "{path.as_posix()}" -Value x'
             self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, action, rel)
+
+    def test_a_wildcard_in_the_temp_folder_asks_instead_of_naming_a_file(self):
+        for name in ("*", "draft-codex*.json", "draft-?.md", "draft-[ab].md", "draft-{a,b}.md", "$f", "draft-$id.md"):
+            command = f"rm -f {self.state.as_posix()}/{name}"
+            self.assertEqual(decide(Event("bash", command=command, cwd=str(self.repo))).action, "force_ask", name)
+
+    def test_existing_temp_files_still_need_manual_review(self):
+        path = self.state / "state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+        for command in (f'rm "{path.as_posix()}"',
+                        f'mv "{path.as_posix()}" old.json',
+                        f'cp old.json "{path.as_posix()}"'):
+            decision = decide(Event("bash", command=command, cwd=str(self.repo)))
+            self.assertEqual((decision.action, decision.fix), ("force_ask", False), command)
+            self.assertNotIn("Write", decision.reason)
+
+    def test_a_wrong_temp_name_gets_the_right_one_and_codex_is_not_asked(self):
+        for wrong, right in (("notes.md", "draft-notes.md"), ("draft.v2 final.json", "draft-v2-final.json"),
+                             ("run.log", "draft-run.md")):
+            path = (self.state / wrong).as_posix()
+            for event in (Event("write", path=path, cwd=str(self.repo)),
+                          Event("bash", command=f'Set-Content -LiteralPath "{path}" -Value x', cwd=str(self.repo))):
+                decision = decide(event)
+                self.assertEqual((decision.action, decision.fix), ("deny", True), wrong)
+                self.assertIn((draft().parent / right).as_posix(), decision.reason)
+            payload = {"hook_event_name": "PreToolUse", "tool_name": "apply_patch", "cwd": str(self.repo),
+                       "tool_input": {"command": f"*** Begin Patch\n*** Add File: {path}\n+x\n*** End Patch"}}
+            reason = codex.handle(payload)["hookSpecificOutput"]["permissionDecisionReason"]
+            self.assertIn(FIX, reason)
+            self.assertIn(right, reason)
+            self.assertNotIn(codex.CANNOT_ASK, reason)
 
 
 class DraftTest(CommandCase):
@@ -78,14 +113,54 @@ class DraftTest(CommandCase):
         self.assertEqual(self.note(), "c")
         self.assertEqual(self.score.call_args.args[0], "x\n\ny")
 
-    def test_a_miss_saves_nothing_and_keeps_the_draft(self):
+    def test_a_miss_in_text_for_agents_is_saved_with_a_warning(self):
         path = self.begin()
         self.score.return_value = MISS
-        out = self.refused(self.ONE, "note", 1, path)
+        out = self.ok(self.ONE, "note", 1, path)
+        self.assertIn("It was saved anyway", out)
         self.assertIn("From line 1:\n- Line 1: Cut it.", out)
-        self.assertRegex(out, r'team note 1 "?\S+draft-codex-0001\.md"? --as codex-0001')
-        self.assertIsNone(self.note())
-        self.assertEqual(path.read_text(encoding="utf-8"), "why it is stuck")
+        self.assertEqual(self.note(), "why it is stuck")
+        self.assertFalse(path.exists())
+
+    def test_every_kind_for_agents_is_saved(self):
+        self.start("one")
+        self.take_and_prepare(self.ONE, 1)
+        self.score.return_value = MISS
+        for step in (lambda: self.hand_in(self.ONE, 1), lambda: self.ok(self.HEAD, "free", 1, self.file("b")),
+                     lambda: self.ok(self.ONE, "take", 1), lambda: self.ok(self.ONE, "back", 1, self.file("c")),
+                     lambda: self.ok(self.HEAD, "split", 1, self.file([{"title": "x", "done_when": "y"}])),
+                     lambda: self.ok(self.HEAD, "tasks", 1, self.file([{"title": "z", "done_when": "y"}])),
+                     lambda: self.ok(self.HEAD, "handoff", 1, self.file("next"))):
+            step()
+            self.assertEqual(list(draft().parent.glob("draft*")), [])
+        path = self.file("hello")
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.object(out, "reconfigure", create=True):
+            self.assertEqual(message.main(["send", str(path), "--as", self.ONE, "--repo", str(self.repo)]), 0)
+        self.assertIn("It was saved anyway", out.getvalue())
+        self.assertFalse(path.exists())
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.object(out, "reconfigure", create=True):
+            review.findings(self.repo, str(self.file([{"summary": "bug"}])))
+            drafts.drop("elsewhere")
+        self.assertIn("Finding 1:\n- Line 1: Cut it.", out.getvalue())
+
+    def test_a_missed_goal_saves_nothing_and_keeps_the_draft(self):
+        self.score.return_value = MISS
+        path = self.file("Ship it\nAll parts work")
+        out = self.refused(self.HEAD, "goal", path)
+        self.assertIn("From line 1:\n- Line 1: Cut it.", out)
+        self.assertEqual(db.rows("SELECT * FROM goals"), [])
+        self.assertTrue(path.exists())
+
+    def test_a_missed_review_brief_or_feedback_is_refused(self):
+        goal = self.start()
+        self.score.return_value = MISS
+        path = self.file("look again")
+        self.assertIn("nothing was saved", self.refused(self.HEAD, "review", goal, path))
+        self.assertTrue(path.exists())
+        with self.assertRaises(drafts.Missed):
+            feedback.loaded(self.repo, str(self.file({part: "x" for part in feedback.PARTS})))
 
     def test_a_missed_goal_can_run_again_under_the_new_name(self):
         self.score.return_value = MISS
@@ -98,11 +173,9 @@ class DraftTest(CommandCase):
         goal = self.start()
         self.score.side_effect = lambda text, args, cwd: MISS if text.startswith("two") else {"passed": True}
         path = self.file([{"title": title, "done_when": "ok"} for title in ("one", "two")])
-        out = self.refused(self.HEAD, "tasks", goal, path)
+        out = self.ok(self.HEAD, "tasks", goal, path)
         self.assertIn("Task 2 in the list:\n- Line 1: Cut it.", out)
         self.assertNotIn("Task 1 in", out)
-        self.assertEqual(self.states(), {})
-        self.assertTrue(path.exists())
 
     def test_a_file_from_elsewhere_is_never_deleted(self):
         self.begin()

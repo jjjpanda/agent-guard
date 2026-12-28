@@ -50,8 +50,7 @@ class TeamTest(CommandCase):
         self.assertIn((self.folder("task-1")).as_posix(), out)
         self.assertEqual(self.git("status", "--porcelain"), "")
         out = self.hand_in(name, 1)
-        self.assertIn("Task 1 is handed in. Stop here.", out)
-        self.assertNotIn("team take", out)
+        self.assert_stops(out, "Task 1 is handed in.", name)
         self.assertIn("Did it → fine", self.ok(self.HEAD, "status"))
         self.assertIn("is not merged into goal-1", self.refused(self.HEAD, "merged", 1))
         self.assertTrue(self.folder("task-1").exists())
@@ -76,6 +75,12 @@ class TeamTest(CommandCase):
         self.assertFalse(self.folder("goal-1").exists())
         self.assertNotIn("goal-1", self.git("branch"))
 
+    def assert_stops(self, out, start, name):
+        self.assertIn(start, out)
+        self.assertRegex(out, rf'run `[^`]*team leave --as {name} --repo [^`]*`, and stop\.')
+        self.assertIn("such as `/team-worker keep going`", out)
+        self.assertIn(f"run your last `team take` command with `--as {name}`.", out)
+
     def test_a_worker_keeps_one_task_and_gets_it_printed_again(self):
         self.start("one", "two")
         out = self.ok(self.ONE, "take")
@@ -95,10 +100,12 @@ class TeamTest(CommandCase):
         self.assertIn("Do this task yourself", out)
         self.assertIn("Only as a last resort, with the user's approval", out)
         self.assertIn(team.command(self.repo, "leave", "--as", self.ONE), out)
-        self.assertIn("stop, and ask the user for a new chat. Don't take another task.", out)
+        self.assertIn("run `" + team.command(self.repo, "leave", "--as", self.ONE) + "`, and stop.", out)
+        self.assertIn("only if the user asked for that, such as `/team-worker keep going`", out)
         self.assertIn("check that the task is handed in or handed back", out)
         self.assertIn(team.command(self.repo, "status", "--as", self.ONE), out)
-        self.assertIn(f"Only then take the next task: `{team.command(self.repo, 'take', '--as', self.ONE)}`", out)
+        self.assertIn(f"instead of leaving, run `{team.command(self.repo, 'take', '--as', self.ONE)}`.", out)
+        self.assertNotIn("subagent-only", out)
         self.assertNotIn("one works", out)
         self.assertEqual(self.ok(self.ONE, "take"), out)
 
@@ -131,7 +138,7 @@ class TeamTest(CommandCase):
         self.assertEqual((task["past"], task["note"]), (self.ONE, "unfinished"))
         self.assertIn("isn't yours", self.refused(self.ONE, "done", 1, self.file("late")))
 
-    def test_leaving_keeps_reviews_owned_until_the_reviewer_answers(self):
+    def test_leaving_opens_only_unanswered_reviews(self):
         repo = repo_key(self.repo)
         open_review = db.add_review(repo, "origin", "main", "b", "c", "brief", self.HEAD)
         answered = db.add_review(repo, "origin", "side", "b", "d", "brief", self.HEAD)
@@ -140,12 +147,32 @@ class TeamTest(CommandCase):
             self.assertTrue(db.take_review(number, name))
         db.answer_review(answered, self.ONE, "pass", None)
         self.ok(self.ONE, "leave")
-        self.assertEqual(db.review(open_review)["reviewer"], self.ONE)
+        self.assertIsNone(db.review(open_review)["reviewer"])
         self.assertEqual(db.review(answered)["reviewer"], self.ONE)
         self.assertEqual(db.review(other)["reviewer"], self.TWO)
-        self.assertFalse(db.take_review(open_review, "codex-0003"))
-        self.assertTrue(db.answer_review(open_review, self.ONE, "pass", None)[0])
+        self.assertFalse(db.answer_review(open_review, self.ONE, "pass", None))
+        self.assertTrue(db.take_review(open_review, "codex-0003"))
+        self.assertTrue(db.answer_review(open_review, "codex-0003", "pass", None))
         self.assertEqual(db.review(open_review)["result"], "pass")
+
+    def test_clearing_a_dead_worker_opens_its_review_here_only(self):
+        self.start("one")
+        here = db.add_review(repo_key(self.repo), "origin", "main", "b", "c", "brief", self.HEAD)
+        done = db.add_review(repo_key(self.repo), "origin", "side", "b", "d", "brief", self.HEAD)
+        elsewhere = db.add_review("C:/elsewhere", "origin", "main", "b", "e", "brief", self.HEAD)
+        for number in (here, done, elsewhere):
+            self.assertTrue(db.take_review(number, self.ONE))
+        db.answer_review(done, self.ONE, "pass", None)
+        self.assertIn(f"Review {here} is open again", self.ok(self.HEAD, "clear", self.ONE))
+        self.assertEqual([db.review(number)["reviewer"] for number in (here, done, elsewhere)], [None, self.ONE, self.ONE])
+
+    def test_clearing_a_plain_folder_worker_opens_its_review_in_any_repo_it_covers(self):
+        self.start("one")
+        self.ok(self.ONE, "take", repo=self.repo.parent)
+        near = db.add_review(repo_key(self.repo.parent / "near"), "origin", "main", "b", "c", "brief", self.HEAD)
+        self.assertTrue(db.take_review(near, self.ONE))
+        self.assertIn(f"Review {near} is open again", self.ok(self.HEAD, "clear", self.ONE))
+        self.assertIsNone(db.review(near)["reviewer"])
 
     def test_a_worker_can_leave_from_a_watch_folder(self):
         self.ok(self.ONE, "take", repo=self.repo.parent)
@@ -187,8 +214,7 @@ class TeamTest(CommandCase):
         self.assertIn("still yours", self.ok(self.ONE, "note", 1, self.file("needs a key")))
         self.assertIn("Note: needs a key", self.ok(self.HEAD, "status"))
         out = self.ok(self.ONE, "back", 1, self.file("too big: a, then b"))
-        self.assertIn("Task 1 is handed back. Stop here.", out)
-        self.assertNotIn("team take", out)
+        self.assert_stops(out, "Task 1 is handed back.", self.ONE)
         for name in (self.ONE, self.TWO):
             self.assertIn("Nothing to take yet", self.ok(name, "take"))
         self.assertIn("It is back", self.refused(self.TWO, "take", 1))
