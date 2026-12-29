@@ -343,3 +343,39 @@ class GateMoreTest(RepoCase):
             self.assertEqual(env["VIRTUAL_ENV"], str(local))
             self.assertEqual(env["VIRTUAL_ENV_PROMPT"], "(local)")
             self.assertEqual(env["PATH"], os.pathsep.join([str(local_bin), keep]))
+
+    def test_failed_taskkill_warns_and_bounds_wait(self):
+        proc = mock.Mock(pid=1234)
+        proc.wait.side_effect = [subprocess.TimeoutExpired("cmd", 1), 0]
+        failed = subprocess.CompletedProcess(["taskkill"], 1)
+        out = io.StringIO()
+        with mock.patch("agent_guard.gate.tools.os.name", "nt"), \
+             mock.patch("agent_guard.gate.tools.subprocess.Popen", return_value=proc), \
+             mock.patch("agent_guard.gate.tools.subprocess.run", return_value=failed) as run, \
+             contextlib.redirect_stdout(out):
+            code = tools.bounded("sleep 10", self.repo, 1)
+        self.assertIsNone(code)
+        self.assertEqual(run.call_args.kwargs["timeout"], tools.STOP_TIMEOUT)
+        self.assertEqual(proc.wait.call_args_list, [mock.call(timeout=1), mock.call(timeout=tools.STOP_TIMEOUT)])
+        self.assertIn("taskkill exited with 1", out.getvalue())
+        self.assertIn("it may still be running", out.getvalue())
+
+    @unittest.skipUnless(os.name == "nt", "the push lock needs the real platform")
+    def test_hung_taskkill_warns_and_frees_push_lock(self):
+        proc = mock.Mock(pid=5678)
+        proc.wait.side_effect = [subprocess.TimeoutExpired("cmd", 1), subprocess.TimeoutExpired("cmd", tools.STOP_TIMEOUT)]
+        out = io.StringIO()
+        with mock.patch("agent_guard.gate.tools.subprocess.Popen", return_value=proc), \
+             mock.patch("agent_guard.gate.tools.subprocess.run", side_effect=subprocess.TimeoutExpired("taskkill", tools.STOP_TIMEOUT)) as run, \
+             mock.patch("agent_guard.core.config.home", return_value=self.repo.parent), \
+             mock.patch("agent_guard.gate.tools.runnable", return_value="sleep 10"), \
+             mock.patch("agent_guard.gate.locking.time.sleep", side_effect=AssertionError("push lock still held")), \
+             contextlib.redirect_stdout(out):
+            errors, _ = tools.run_tests(self.repo, {"test_timeout": 1}, (["sleep 10"], []), serialize=True)
+            after, _ = tools.run_tests(self.repo, {"test_timeout": 1}, ([], ["seeded"]), serialize=True)
+        self.assertEqual(run.call_args.kwargs["timeout"], tools.STOP_TIMEOUT)
+        self.assertEqual(proc.wait.call_args_list, [mock.call(timeout=1), mock.call(timeout=tools.STOP_TIMEOUT)])
+        self.assertIn("ran past test_timeout (1s)", errors[0])
+        self.assertEqual(after, ["seeded"])
+        self.assertIn("taskkill timed out", out.getvalue())
+        self.assertIn("it may still be running", out.getvalue())
