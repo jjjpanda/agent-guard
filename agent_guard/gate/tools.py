@@ -19,6 +19,7 @@ PACING = (
     "or raise test_timeout in .agents/guard.toml."
 )
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+STOP_TIMEOUT = 5
 
 
 def executable(root: Path, tool: Tool) -> str | None:
@@ -86,17 +87,38 @@ def runnable(root: Path, command: str, path: str | None = None) -> str | None:
     return None
 
 
+def stop_process(proc: subprocess.Popen) -> str | None:
+    problem = None
+    if os.name == "nt":
+        try:
+            done = subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=STOP_TIMEOUT)
+            if done.returncode != 0:
+                problem = f"taskkill exited with {done.returncode}"
+        except subprocess.TimeoutExpired:
+            problem = f"taskkill timed out after {STOP_TIMEOUT}s"
+        except OSError as err:
+            problem = f"taskkill failed: {err}"
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError as err:
+            problem = f"killpg failed: {err}"
+    try:
+        proc.wait(timeout=STOP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return problem or f"process did not exit within {STOP_TIMEOUT}s"
+    return problem
+
+
 def bounded(command: str, root: Path, budget: float, env: dict[str, str] | None = None) -> int | None:
     proc = subprocess.Popen(command, cwd=root, shell=True, env=test_env(root) if env is None else env,
                             start_new_session=os.name != "nt")
     try:
         return proc.wait(timeout=budget)
     except BaseException as exc:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
-        else:
-            os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
+        problem = stop_process(proc)
+        if problem:
+            print(f"agent-guard: warning: could not stop {command} ({problem}); it may still be running", flush=True)
         if isinstance(exc, subprocess.TimeoutExpired):
             return None
         raise
