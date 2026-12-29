@@ -65,6 +65,7 @@ def context(event_name: str, cwd: str, session_id: str, app: str, title: str = "
     if event_name == "SessionStart":
         texts = [brevity.session_prompt(cwd), notes.start(cwd, session_id), sync_global(cwd)]
     else:
+        db.clear_stopped(app, session_id)
         texts = [*loop.take_warnings(session_id), db.freeze_note(app, session_id), brevity.prompt(cwd)]
     text = "\n".join(t for t in texts if t)
     specific = {key: value for key, value in (("additionalContext", text), ("sessionTitle", title)) if value}

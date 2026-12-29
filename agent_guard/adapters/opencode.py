@@ -49,6 +49,7 @@ def context(payload: dict) -> dict:
     cwd = payload.get("cwd", "")
     session = payload.get("session", "")
     event = to_event(payload)
+    db.clear_stopped("opencode", session)
     warnings = [*loop.take_warnings(session), db.freeze_note("opencode", session), *mail.for_caller(event), *notes.context(event)]
     texts = [brevity.session_prompt(cwd), notes.start(cwd, session), sync_global(cwd)] if payload.get("first") else []
     return {"text": "\n".join(t for t in [*warnings, *texts, brevity.prompt(cwd)] if t)}
