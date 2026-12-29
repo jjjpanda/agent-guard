@@ -4,8 +4,9 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
 from agent_guard import review
-from agent_guard.core import db
+from agent_guard.core import allow, db, mail
 from agent_guard.core.config import repo_key
+from agent_guard.core.event import Event
 
 from .helpers import require_git_sh
 from .review_cases import ReviewCase
@@ -109,6 +110,24 @@ class ReviewTest(ReviewCase):
         with ThreadPoolExecutor(8) as pool:
             took = list(pool.map(lambda i: db.take_review(number, f"codex-000{i}"), range(8)))
         self.assertEqual(took.count(True), 1)
+
+    def test_reviewer_hears_repo_broadcasts_without_joining_a_team(self):
+        from agent_guard import team
+
+        number, name = self.ask(), "codex-7f3a"
+        event = Event("bash", command=allow.guard_command("review", "take", number, "--as", name, "--repo", str(self.repo)),
+                      cwd=str(self.repo.parent), app="codex", session_id="reviewer")
+        mail.learn(event)
+        self.ok("take", number, "--as", name)
+        db.rows("INSERT INTO messages (repo, author, text) VALUES (?, 'user', 'Pause the review.')", repo_key(self.repo))
+        self.assertEqual(len(mail.for_caller(event)), 1)
+        self.assertEqual(mail.for_caller(event), [])
+        self.assertEqual(db.rows(review.READY, repo_key(self.repo), "claude", "claude-1234", "feature"), [])
+        row = db.rows("SELECT team_seen, last_seen FROM agents WHERE name = ?", name)[0]
+        self.assertEqual(row["team_seen"], "")
+        self.assertTrue(row["last_seen"])
+        team.sign_in("claude", repo_key(self.repo))
+        self.assertEqual(len(db.rows("SELECT 1 FROM agents WHERE name = ?", name)), 1)
 
     def test_only_the_reviewer_answers_and_only_once(self):
         number = self.ask()

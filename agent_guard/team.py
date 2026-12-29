@@ -45,8 +45,9 @@ def command(root, *args) -> str:
 
 
 def seen(name: str, repo: str) -> None:
-    db.rows("INSERT INTO agents (name, app, repo) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE "
-            "SET repo = excluded.repo, last_seen = CURRENT_TIMESTAMP", name, name.split("-")[0], repo)
+    db.rows("INSERT INTO agents (name, app, repo, last_msg_id, team_seen) VALUES (?, ?, ?, (SELECT ifnull(max(id), 0) FROM messages), CURRENT_TIMESTAMP) "
+            "ON CONFLICT (name) DO UPDATE SET repo = excluded.repo, team_seen = CURRENT_TIMESTAMP, last_seen = CURRENT_TIMESTAMP",
+            name, name.split("-")[0], repo)
 
 
 def sign_in(name: str, repo: str) -> str:
@@ -58,7 +59,8 @@ def sign_in(name: str, repo: str) -> str:
         return name
     while True:
         new = f"{name}-{secrets.token_hex(2)}"
-        if db.rows("INSERT OR IGNORE INTO agents (name, app, repo) VALUES (?, ?, ?) RETURNING name", new, name, repo):
+        if db.rows("INSERT OR IGNORE INTO agents (name, app, repo, last_msg_id, team_seen) VALUES (?, ?, ?, (SELECT ifnull(max(id), 0) FROM messages), CURRENT_TIMESTAMP) "
+                   "RETURNING name", new, name, repo):
             print(f"You are {new}. Use that name after --as from now on.\n", flush=True)
             return new
 
@@ -359,13 +361,12 @@ def take(root: Path, args: argparse.Namespace) -> None:
     stop, began = time.monotonic() + limit - idle(me), active(repo, watch=watch) or worked(repo, me, watch=watch)
     end = min(stop, time.monotonic() + wait)
     while True:
+        if letter := mail.for_name(me):
+            print(letter)
         if next_work(root, repo, me, args.task, watch):
             return
         live = active(repo, watch=watch)
-        if letter := mail.for_name(me):
-            print(letter)
-            break
-        if (began and not live) or time.monotonic() >= end:
+        if letter or (began and not live) or time.monotonic() >= end:
             break
         began = live
         pause(end, me, repo)
@@ -672,7 +673,7 @@ def show(repo: str, me: str) -> None:
     repos, here = nearby(repo, goals)
     held = "(SELECT id FROM tasks WHERE state = 'claimed' AND worker = agents.name)"
     for agent in db.rows(f"SELECT name, {held} AS task, {QUIET.format('last_seen, last_seen')} AS quiet FROM agents WHERE {here} "
-                         f"AND (last_seen > datetime('now', '{NAME_AGE}') OR {held}) ORDER BY name", *repos):
+                         f"AND (min(ifnull(team_seen, last_seen), last_seen) > datetime('now', '{NAME_AGE}') OR {held}) ORDER BY name", *repos):
         print(f"{agent['name']}: {'working on task ' + str(agent['task']) if agent['task'] else 'ready'}, last command {ago(agent['quiet'])} ago")
 
 

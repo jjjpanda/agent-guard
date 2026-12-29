@@ -63,6 +63,8 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   caller    TEXT,
   chat      TEXT,
   folder    TEXT,
+  last_msg_id INTEGER NOT NULL DEFAULT 0,
+  team_seen TEXT,
   last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )""", """CREATE TABLE IF NOT EXISTS goals (
   id        INTEGER PRIMARY KEY,
@@ -104,6 +106,7 @@ TABLES = ("""CREATE TABLE IF NOT EXISTS guard_calls (
   to_agent   TEXT,
   author     TEXT NOT NULL,
   text       TEXT NOT NULL,
+  reply_to   INTEGER REFERENCES messages(id),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   told_at    TEXT
 )""", """CREATE TABLE IF NOT EXISTS prs (
@@ -151,7 +154,10 @@ TABLES += tuple(f"CREATE TRIGGER IF NOT EXISTS log_{name} AFTER {when} BEGIN {EV
                 for name, when, values in LOGGED)
 TABLES += tuple(f"CREATE TRIGGER IF NOT EXISTS keep_events_{verb} BEFORE {verb} ON events "
                 "BEGIN SELECT RAISE(ABORT, 'events are append-only'); END" for verb in ("UPDATE", "DELETE"))
-ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"), ("agents", "chat"), ("agents", "folder"), ("goals", "handoff"), ("goals", "needs_review"), ("rounds", "reviewer"))
+ADDED = (("tasks", "task_repo"), ("agents", "idle_since"), ("agents", "caller"), ("agents", "chat"), ("agents", "folder"), ("goals", "handoff"), ("goals", "needs_review"), ("rounds", "reviewer"), ("messages", "reply_to", "INTEGER REFERENCES messages(id)"))
+ADDED += (("agents", "last_msg_id", "INTEGER NOT NULL DEFAULT 0",
+           "UPDATE agents SET last_msg_id = (SELECT ifnull(max(id), 0) FROM messages)"),
+          ("agents", "team_seen", "TEXT"))
 VERSION = zlib.crc32(repr((TABLES, ADDED)).encode()) & 0x7FFFFFFF
 SAME = "p.repo = reviews.repo AND p.remote = reviews.remote AND p.commit_sha = reviews.commit_sha"
 NEWEST = f"NOT EXISTS (SELECT 1 FROM reviews p WHERE {SAME} AND p.id > reviews.id)"
@@ -169,14 +175,20 @@ NOTE = ('agent-guard: ABNORMAL. The guard froze on "{action}" at {at} (call {id}
         "run `{command}`, and ask the user to approve the fix.")
 
 
-def add_column(con, table: str, column: str) -> None:
+def add_column(con, table: str, column: str, kind: str = "TEXT", fill: str = "") -> None:
     if any(row[1] == column for row in con.execute(f"PRAGMA table_info({table})")):
         return
     try:
-        con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+        if fill:
+            con.execute("BEGIN IMMEDIATE")
+        con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        if fill:
+            con.execute(fill)
+            con.commit()
     except sqlite3.OperationalError as error:
         if "duplicate column" not in str(error).lower():
             raise
+        con.rollback()
 
 
 def set_up(con) -> None:
@@ -185,8 +197,8 @@ def set_up(con) -> None:
         mode = con.execute("PRAGMA journal_mode = WAL").fetchone()
     for table in TABLES:
         con.execute(table)
-    for table, column in ADDED:
-        add_column(con, table, column)
+    for column in ADDED:
+        add_column(con, *column)
     if mode == ("wal",):
         con.execute(f"PRAGMA user_version = {VERSION}")
 

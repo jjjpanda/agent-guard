@@ -118,8 +118,10 @@ def interpreter(token: str, cwd: str) -> bool:
 
 
 def guard_kind(rest: list[str], cwd: str) -> str:
+    as_user = "--as=user" in rest or ("--as", "user") in zip(rest, rest[1:])
+    if rest[:2] == ["message", "send"] and as_user:
+        return "user_only"
     if rest[0] == "team" and rest[1:]:
-        as_user = "--as=user" in rest or ("--as", "user") in zip(rest, rest[1:])
         return "user_only" if as_user or rest[1] in USER_TEAM else "gate"
     if rest[0] != "gate":
         return "gate" if rest == ["freezes"] or rest[0] in ("review", "feedback", "message") or (rest[0] == "report" and len(rest) == 3) else ""

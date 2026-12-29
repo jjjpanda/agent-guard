@@ -136,7 +136,7 @@ class DraftTest(CommandCase):
         path = self.file("hello")
         out = io.StringIO()
         with redirect_stdout(out), mock.patch.object(out, "reconfigure", create=True):
-            self.assertEqual(message.main(["send", str(path), "--as", self.ONE, "--repo", str(self.repo)]), 0)
+            self.assertEqual(message.main(["send", str(path), "--as", self.ONE, "--to", "all", "--repo", str(self.repo)]), 0)
         self.assertIn("It was saved anyway", out.getvalue())
         self.assertFalse(path.exists())
         out = io.StringIO()
