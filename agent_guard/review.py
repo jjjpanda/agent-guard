@@ -33,7 +33,7 @@ Give it a minute, and look with the `review show` line below. If nobody took it,
 NO_WAITING = """
 No other app is waiting. Suggest that the user opens one. You may still use the same app.
 """
-READY = ("SELECT name FROM agents WHERE app <> ?2 AND last_seen > datetime('now', '-30 seconds') AND watches(?1, repo) "
+READY = ("SELECT name FROM agents WHERE app <> ?2 AND min(ifnull(team_seen, last_seen), last_seen) > datetime('now', '-30 seconds') AND watches(?1, repo) "
          "AND NOT EXISTS (SELECT 1 FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE (t.state = 'claimed' AND t.worker = agents.name) "
          f"OR ({db.IN_GOAL.replace('?', '?1')} "
          "AND (g.head = ?3 OR 'goal-' || g.id = ?4) AND instr(t.past || ' ' || ifnull(t.worker, ''), agents.name))) "
@@ -349,6 +349,12 @@ def main(argv: list[str]) -> int:
         root = toplevel(resolve(args.repo, ""))
         if root is None:
             raise ValueError(f"{args.repo} is not inside a git repo")
+        if args.command != "show":
+            db.rows("INSERT INTO agents (name, app, repo, last_msg_id, team_seen) "
+                    "VALUES (?, ?, ?, (SELECT ifnull(max(id), 0) FROM messages), '') ON CONFLICT (name) DO UPDATE "
+                    "SET repo = CASE WHEN repo <> '' AND watches(excluded.repo, repo) THEN repo ELSE excluded.repo END, "
+                    "last_seen = CURRENT_TIMESTAMP",
+                    args.name, args.name.split("-")[0], repo_key(root))
         args.run(root, args)
     except drafts.Missed as missed:
         print(f"agent-guard: {missed}\n  `{drafts.again('review', argv, args.name)}`", file=sys.stderr)

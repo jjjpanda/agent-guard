@@ -287,3 +287,33 @@ class FreezeTest(RepoCase):
             self.assertEqual(rows, [(1, None), (2, None)])
         found = db.rows("SELECT t.*, g.repo FROM tasks t JOIN goals g ON g.id = t.goal_id")
         self.assertEqual([row["repo"] for row in found], ["/r", "/r"])
+
+    def test_old_messages_gain_a_nullable_integer_reply_reference(self):
+        store_dir().mkdir(parents=True)
+        schema = next(table for table in db.TABLES if table.startswith("CREATE TABLE IF NOT EXISTS messages"))
+        with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
+            con.execute(schema.replace("  reply_to   INTEGER REFERENCES messages(id),\n", ""))
+            con.execute("INSERT INTO messages (author, text) VALUES ('user', 'old message')")
+        for _ in range(2):
+            with db.opened() as con:
+                self.assertEqual(con.execute("SELECT reply_to FROM messages WHERE id = 1").fetchone(), (None,))
+                columns = {row[1]: row[2] for row in con.execute("PRAGMA table_info(messages)")}
+                self.assertEqual(columns["reply_to"], "INTEGER")
+                self.assertTrue(any(row[2:5] == ("messages", "reply_to", "id") for row in con.execute("PRAGMA foreign_key_list(messages)")))
+        with db.opened() as con:
+            con.execute("INSERT INTO messages (author, text, reply_to) VALUES ('codex-0001', 'reply', 1)")
+        self.assertEqual(db.rows("SELECT reply_to FROM messages ORDER BY id"), [{"reply_to": None}, {"reply_to": 1}])
+
+    def test_old_agents_gain_an_integer_message_cursor(self):
+        store_dir().mkdir(parents=True)
+        schema = next(table for table in db.TABLES if table.startswith("CREATE TABLE IF NOT EXISTS agents"))
+        with closing(sqlite3.connect(store_dir() / "agent-guard.db")) as con, con:
+            con.execute(schema.replace("  last_msg_id INTEGER NOT NULL DEFAULT 0,\n", ""))
+            con.execute("INSERT INTO agents (name, app, repo) VALUES ('codex-0001', 'codex', '/r')")
+            con.execute(next(table for table in db.TABLES if table.startswith("CREATE TABLE IF NOT EXISTS messages")))
+            con.execute("INSERT INTO messages (author, text) VALUES ('user', 'pause')")
+        for _ in range(2):
+            with db.opened() as con:
+                self.assertEqual(con.execute("SELECT last_msg_id FROM agents").fetchone(), (1,))
+                column = next(row for row in con.execute("PRAGMA table_info(agents)") if row[1] == "last_msg_id")
+                self.assertEqual(column[2:5], ("INTEGER", 1, "0"))
