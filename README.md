@@ -122,10 +122,10 @@ The app ends a stuck guard at 15 seconds.
 
 Never reinvent the wheel.
 Use the standard library, current dependencies and tools like `gh` first.
-Old behavior need not be kept unless asked.
 
-6. Code is the documentation.
+6. Code is the documentation. Version control is the history.
 
+Keep no backups or old behavior unless asked. Outside Git, ask first.
 No new comments, docstrings or debug leftovers on edited lines.
 Keep functions and files small, and other text rare.
 `gate` checks this before a push and in Git hooks, not mid-edit.
