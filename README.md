@@ -125,10 +125,11 @@ Use the standard library, current dependencies and tools like `gh` first.
 
 6. Code is the documentation. Version control is the history.
 
-Keep no backups or old behavior unless asked. Outside Git, ask first.
 No new comments, docstrings or debug leftovers on edited lines.
 Keep functions and files small, and other text rare.
 `gate` checks this before a push and in Git hooks, not mid-edit.
+
+Keep no backups or old behavior unless asked. Outside Git, ask first.
 
 7. No "done" without proof.
 
