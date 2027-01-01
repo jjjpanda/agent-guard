@@ -22,6 +22,7 @@ RULES = {
     "block_words": "Keep each paragraph or list to {} words.",
     "block_lines": "Keep each paragraph or list to {} lines. Separate them with blank lines.",
     "peak_live": "Keep at most {} topics active at once. Finish one before starting another.",
+    "code_spans": "Use at most {} inline code terms. Use plain words instead.",
 }
 MANTRAS = (
     "\nMantras that support these axioms (context only; do not translate):\n"
