@@ -44,6 +44,10 @@ def limits_file(root):
     return session_file(str(root or ""), "limits")
 
 
+def habits_file(app: str):
+    return session_file(app, "habits")
+
+
 def check_command(args: list[str]) -> str:
     if "score" not in args:
         return ""
@@ -82,20 +86,21 @@ def score(reply: str, args: list[str], cwd, timeout: int = 20) -> dict:
     return result if isinstance(result, dict) else {"error": out.stderr.strip() or "strata gave no valid result"}
 
 
-def check(reply: str, command: str, cwd) -> tuple[list[str], dict | None]:
+def check(reply: str, command: str, cwd) -> tuple[list[str], dict | None, list[str]]:
     if not command or not reply.strip():
-        return [], None
+        return [], None, []
     args = split(command)
     result = score(reply, args, cwd)
     if result.get("error"):
-        return [f"{UNSCORED} {result['error']}"], None
+        return [f"{UNSCORED} {result['error']}"], None, []
     if not isinstance(result.get("passed"), bool):
-        return [], None
+        return [], None, []
     limits = result.get("limits")
     limits = limits if isinstance(limits, dict) else {}
     if result["passed"]:
-        return [], limits
-    return [f"{NEXT_TURN}\n{result.get('report', '')}{fixes(result)}{detail(args)}"], limits
+        return [], limits, []
+    missed = sorted({problem["rule"] for problem in result.get("problems") or []})
+    return [f"{NEXT_TURN}\n{result.get('report', '')}{fixes(result)}{detail(args)}"], limits, missed
 
 
 def sections(text: str) -> list[tuple[int, int, str]]:

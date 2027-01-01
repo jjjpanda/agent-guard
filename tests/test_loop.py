@@ -1,9 +1,11 @@
+import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from agent_guard.adapters import antigravity, claude, codex, opencode
-from agent_guard.core import loop, state
+from agent_guard.core import brevity, loop, state
+from agent_guard.core.event import Event
 
 from .helpers import RepoCase
 
@@ -18,6 +20,30 @@ class LoopTest(RepoCase):
         self.assertEqual(opencode.handle({"event": "stop", "session": "s1", "cwd": cwd}), {})
         stop = {"hookEventName": "Stop", "conversationId": "s1", "cwd": cwd, "terminationReason": "NO_TOOL_CALL"}
         self.assertEqual(antigravity.handle(stop), {})
+
+    def test_a_repeated_miss_becomes_the_only_rule_until_it_stops(self):
+        self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
+        cwd = str(self.repo)
+
+        def reply(*missed, app="claude"):
+            problems = [{"rule": rule, "line": 1, "fix": "fix"} for rule in missed]
+            result = {"passed": not missed, "limits": {"reply_words": 150, "line_ideas": 4}, "problems": problems}
+            self.write("check.py", f"print({json.dumps(result)!r})\n")
+            loop.score_reply(Event("", reply="hi", cwd=cwd, app=app))
+            return brevity.prompt(cwd, app)
+
+        for app in ("claude", "codex", "opencode", "antigravity"):
+            with self.subTest(app):
+                first = reply("line_ideas", app=app)
+                self.assertIn("at most 150 words", first)
+                self.assertNotIn("clauses", first)
+                second = reply("line_ideas", "reply_words", app=app)
+                self.assertIn("in 2 of your last 2 replies", second)
+                self.assertIn("at most 4 clauses", second)
+                self.assertNotIn("at most 150 words", second)
+                for _ in range(3):
+                    self.assertIn("at most 4 clauses", reply(app=app))
+                self.assertNotIn("clauses", reply(app=app))
 
     def test_state_save_is_atomic(self):
         path = state.session_file("s1", "edits")
