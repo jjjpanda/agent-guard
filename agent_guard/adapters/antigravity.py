@@ -87,7 +87,7 @@ def pre_invocation(payload: dict) -> dict:
     if user_prompt:
         if payload.get("initialNumSteps", 0) <= 1:
             messages += [brevity.session_prompt(cwd), notes.start(cwd, session), sync_global(cwd)]
-        messages.append(brevity.prompt(cwd))
+        messages.append(brevity.prompt(cwd, "antigravity"))
     messages = [text for text in messages if text]
     return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(messages)}}]} if messages else {}
 

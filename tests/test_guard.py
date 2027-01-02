@@ -544,11 +544,12 @@ class GuardTest(RepoCase):
                     {"rule": "code_spans", "line": None, "fix": "Cut inline code terms: a, b."}]
         failed = {"passed": False, "report": "FAIL", "limits": {}, "problems": problems, "outline": "1. L1 main 3w: Run it"}
         with mock.patch.object(prose, "score", return_value=failed):
-            (note,), _ = prose.check("Run the test.", "strata score -", ".")
+            (note,), _, missed = prose.check("Run the test.", "strata score -", ".")
         self.assertTrue(note.startswith(
             f"{prose.NEXT_TURN}\nFAIL\n- Line 3: Break before 'and'.\n- Reply: Cut inline code terms: a, b."))
         self.assertNotIn("Break before 'but'", note)
         self.assertNotIn("1. L1", note)
+        self.assertEqual(missed, ["code_spans", "line_ideas"])
 
     def test_approves_only_exact_gate_and_draft_commands(self):
         cwd = str(self.repo)

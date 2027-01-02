@@ -52,7 +52,7 @@ def context(payload: dict) -> dict:
     db.clear_stopped("opencode", session)
     warnings = [*loop.take_warnings(session), db.freeze_note("opencode", session), *mail.for_caller(event), *notes.context(event)]
     texts = [brevity.session_prompt(cwd), notes.start(cwd, session), sync_global(cwd)] if payload.get("first") else []
-    return {"text": "\n".join(t for t in [*warnings, *texts, brevity.prompt(cwd)] if t)}
+    return {"text": "\n".join(t for t in [*warnings, *texts, brevity.prompt(cwd, "opencode")] if t)}
 
 
 def handle(payload: dict) -> dict:

@@ -123,13 +123,13 @@ class AdapterTest(RepoCase):
         self.assertEqual(antigravity.handle(invocation | {"invocationNum": 0}), {})
 
     def test_limits_from_stop_reach_prompt(self):
-        self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
+        self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'reply_words': 150}}))\n")
         self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
         transcript = self.write("t.jsonl", json.dumps({"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "hi"}) + "\n")
         antigravity.handle({"hookEventName": "Stop", "conversationId": "c1", "cwd": str(self.repo),
                             "transcriptPath": str(transcript), "terminationReason": "NO_TOOL_CALL"})
         first = {"hookEventName": "PreInvocation", "conversationId": "c1", "cwd": str(self.repo), "invocationNum": 0}
-        self.assertIn("at most 4 clauses on one line", antigravity.handle(first)["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.assertIn("at most 150 words", antigravity.handle(first)["injectSteps"][0]["systemMessage"]["systemMessage"])
         self.assertEqual(antigravity.handle(first | {"invocationNum": 1}), {})
 
     def test_prose_warns_next_turn_without_double_output(self):

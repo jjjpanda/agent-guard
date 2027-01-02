@@ -1,3 +1,5 @@
+from collections import Counter
+
 from . import prose
 from .allow import guard_command
 from .config import GUARD_ROOT, enabled, for_path, trusted_repo
@@ -8,7 +10,7 @@ PROMPT = (
     "Will this overwhelm the user? If yes, cut it down to what the user needs. "
     "Lead with one plain answer. Hold details until asked."
 )
-SELF_CHECK = "\nDraft the reply in your thinking first. Aim for short, clear, scannable lines (strata warns on misses):"
+HABIT = "agent-guard: fix this habit first. You missed it in {count} of your last {total} replies:"
 RULES = {
     "reply_words": "Use at most {} words.",
     "hard_words": "Keep rare words of 3+ syllables under {:.0%} of all words.",
@@ -20,6 +22,7 @@ RULES = {
     "block_words": "Keep each paragraph or list to {} words.",
     "block_lines": "Keep each paragraph or list to {} lines. Separate them with blank lines.",
     "peak_live": "Keep at most {} topics active at once. Finish one before starting another.",
+    "code_spans": "Use at most {} inline code terms. Use plain words instead.",
 }
 MANTRAS = (
     "\nMantras that support these axioms (context only; do not translate):\n"
@@ -54,12 +57,20 @@ UNTRUSTED = ("agent-guard: {root} is not in trusted_repos, so verification that 
              "Before you edit, ask the user whether to add it to trusted_repos in ~/.agents/guard.toml.")
 
 
-def rules(limits: dict) -> str:
-    return "\n".join(f"- {RULES[key].format(value)}" if key in RULES else f"- {key} <= {value}"
-                     for key, value in limits.items())
+def rule(limits: dict, key: str) -> str:
+    return f"- {RULES[key].format(limits[key])}" if key in RULES else f"- {key} <= {limits[key]}"
 
 
-def prompt(cwd: str) -> str:
+def coaching(limits: dict, app: str) -> str:
+    past = load(prose.habits_file(app), [])
+    seen = Counter(key for missed in past for key in missed if key in limits)
+    key, count = next(iter(seen.most_common(1)), ("", 0))
+    if count > 1:
+        return f"{HABIT.format(count=count, total=len(past))}\n{rule(limits, key)}"
+    return rule(limits, "reply_words") if "reply_words" in limits else ""
+
+
+def prompt(cwd: str, app: str) -> str:
     cfg = for_path(cwd or ".")
     if not enabled(cfg, "brevity"):
         return ""
@@ -68,7 +79,7 @@ def prompt(cwd: str) -> str:
         return PROMPT
     command = prose.check_command(prose.split(prose.configured(cfg)))
     tail = prose.draft_hint(command, "\n\nRun strata freely as needed; for a long reply")
-    return f"{PROMPT}\n{SELF_CHECK}\n{rules(limits)}{tail}"
+    return f"{PROMPT}\n{coaching(limits, app)}{tail}"
 
 
 def session_prompt(cwd: str) -> str:

@@ -144,7 +144,7 @@ class AdapterTest(RepoCase):
 
     def test_unscored_reply_warns_and_coref_can_be_off(self):
         self.write("check.py", "import json, sys\nif '--no-coref' not in sys.argv:\n    sys.exit('strata: not ready')\n"
-                               "print(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
+                               "print(json.dumps({'passed': True, 'limits': {'reply_words': 150}}))\n")
         stop = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"}
         prompt = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)}
         self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
@@ -157,21 +157,21 @@ class AdapterTest(RepoCase):
         self.assertEqual(claude.handle(stop), {})
         text = claude.handle(prompt)["hookSpecificOutput"]["additionalContext"]
         self.assertNotIn("not scored", text)
-        self.assertIn("at most 4 clauses on one line", text)
+        self.assertIn("at most 150 words", text)
 
     def test_limits_from_stop_reach_prompt(self):
-        self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
+        self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'reply_words': 150}}))\n")
         self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
         claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"})
         out = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
-        self.assertIn("at most 4 clauses on one line", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("at most 150 words", out["hookSpecificOutput"]["additionalContext"])
         other = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s2", "cwd": str(self.repo)})
         self.assertEqual(other, out)
         claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": ""})
         self.write("../.agents/guard.toml", 'prose_command = "missing-strata score"\n')
         claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"})
         kept = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
-        self.assertIn("at most 4 clauses on one line", kept["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("at most 150 words", kept["hookSpecificOutput"]["additionalContext"])
         self.write(".agents/guard.toml", 'disable = ["prose"]\n')
         claude.handle({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo), "last_assistant_message": "hi"})
         out = claude.handle({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": str(self.repo)})
@@ -191,7 +191,7 @@ class AdapterTest(RepoCase):
         self.assertEqual(claude.handle(stop | {"last_assistant_message": ""}), {})
         self.assertTrue(any(w.startswith(prose.UNSCORED) for w in load(session_file("s1", "warnings"), [])))
         self.write("../.agents/guard.toml", 'prose_command = "python check.py"\n')
-        self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'line_ideas': 4}}))\n")
+        self.write("check.py", "import json\nprint(json.dumps({'passed': True, 'limits': {'reply_words': 150}}))\n")
         self.assertEqual(claude.handle(stop), {})
         self.assertFalse(any(w.startswith(prose.UNSCORED) for w in load(session_file("s1", "warnings"), [])))
 
