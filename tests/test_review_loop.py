@@ -8,6 +8,7 @@ from agent_guard import cli, squash, team
 from agent_guard.core import config, db
 from agent_guard.core.config import repo_key
 
+from .helpers import require_git_sh
 from .review_cases import FOUND, ReviewCase
 
 
@@ -348,6 +349,7 @@ class ReviewLoopTest(ReviewCase):
         self.assertIn("Tell whoever started you the result, once", out)
 
     def test_approved_command_quotes_the_brief_and_a_new_base_still_asks(self):
+        require_git_sh()
         self._loop_findings()
         self.git("push", "-q", "origin", "main")
         self.change(2)

@@ -169,7 +169,7 @@ class GateMoreTest(RepoCase):
         self.assertIn("agent attribution", caught.exception.stdout + caught.exception.stderr)
 
     def test_tests_past_the_limit_fail(self):
-        self.write(".agents/guard.toml", 'test_command = "python -c \\"import time; time.sleep(5)\\""\ntest_timeout = 1\n')
+        self.write(".agents/guard.toml", 'test_command = "python -c \\"import time; time.sleep(3)\\""\ntest_timeout = 1\n')
         with contextlib.redirect_stdout(io.StringIO()):
             cfg = load(self.repo)
             tests = verification.test_commands(self.repo, cfg)
