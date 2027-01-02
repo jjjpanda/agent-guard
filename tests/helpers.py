@@ -44,6 +44,12 @@ def template():
     return root
 
 
+class GitError(subprocess.CalledProcessError):
+    def __str__(self):
+        detail = (self.stderr or self.stdout or "").strip()
+        return f"{super().__str__()}\n{detail}" if detail else super().__str__()
+
+
 class RepoCase(unittest.TestCase):
     def setUp(self):
         real_home, bases = Path.home(), config.bases
@@ -65,7 +71,10 @@ class RepoCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def git(self, *args):
-        return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, check=True).stdout
+        result = subprocess.run(["git", "-C", str(self.repo), *args], check=False, capture_output=True, text=True)
+        if result.returncode:
+            raise GitError(result.returncode, result.args, output=result.stdout, stderr=result.stderr)
+        return result.stdout
 
     def write(self, rel, text):
         path = self.repo / rel

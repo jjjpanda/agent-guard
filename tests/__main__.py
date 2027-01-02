@@ -54,6 +54,7 @@ SLOW_FIRST = (
 
 
 def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     failed = []
     rank = {name: i for i, name in enumerate(SLOW_FIRST)}
     names = sorted((p.stem for p in HERE.glob("test_*.py")), key=lambda n: (rank.get(n, len(rank)), n))
